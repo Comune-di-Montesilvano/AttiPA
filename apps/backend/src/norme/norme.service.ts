@@ -27,7 +27,7 @@ import { LlmService } from '../llm/llm.service.js';
 import { chunkMarkdown } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
-import { referenceFromUrn, todayRome, vigenzaDate } from './references.js';
+import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
 
 /** File caricato (multer, in memoria). */
@@ -268,7 +268,7 @@ export class NormeService implements OnApplicationShutdown {
         await em.insert(Document, {
           id,
           kind: 'legge',
-          title: text.title.slice(0, 500) || text.urn,
+          title: lawTitle(text.title).slice(0, 500) || text.urn,
           reference: (reference || referenceFromUrn(text.urn)).slice(0, 255),
           source: 'normattiva',
           normattivaUrn: text.urn,

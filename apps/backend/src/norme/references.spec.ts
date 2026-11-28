@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { referenceFromUrn, vigenzaDate } from './references.js';
+import { lawTitle, referenceFromUrn, vigenzaDate } from './references.js';
 
 describe('referenceFromUrn', () => {
   it('estremi brevi dai tipi più comuni', () => {
@@ -22,5 +22,13 @@ describe('vigenzaDate', () => {
     expect(vigenzaDate('')).toBeNull();
     expect(vigenzaDate(null)).toBeNull();
     expect(vigenzaDate('2026-11-28')).toBe('2026-11-28');
+  });
+});
+
+describe('lawTitle', () => {
+  it('toglie il codice redazionale in coda', () => {
+    expect(lawTitle('Codice dei contratti pubblici. (23G00044)')).toBe('Codice dei contratti pubblici.');
+    expect(lawTitle('Approvazione del testo del Codice civile. (042U0262)')).toBe('Approvazione del testo del Codice civile.');
+    expect(lawTitle('Legge (prova)')).toBe('Legge (prova)');
   });
 });

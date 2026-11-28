@@ -100,12 +100,15 @@ services:
       LDAP_ADMIN_USERNAMES: ${LDAP_ADMIN_USERNAMES:-}
       TINN_GATEWAY_URL: http://tinn-gateway:8000
       DOCGEN_URL: http://docgen:8000
+      NORMATTIVA_GATEWAY_URL: http://normattiva-gateway:8000
+      NORME_SYNC_HOUR: ${NORME_SYNC_HOUR:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai-compatible}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
       LLM_MAX_STEPS: ${LLM_MAX_STEPS:-}
+      LLM_EMBED_MODEL: ${LLM_EMBED_MODEL:-}
       MCP_ENABLED: ${MCP_ENABLED:-false}
       MCP_TOKEN_MAX_DAYS: ${MCP_TOKEN_MAX_DAYS:-}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}

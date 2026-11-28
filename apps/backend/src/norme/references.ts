@@ -30,3 +30,8 @@ export function vigenzaDate(value: string | null | undefined): string | null {
 export function todayRome(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(now);
 }
+
+/** Titolo di Normattiva senza il codice redazionale della GU in coda («… (23G00044)»). */
+export function lawTitle(title: string): string {
+  return title.trim().replace(/ ?\(\d{2,3}[A-Z]\d{4,5}\)$/, '');
+}

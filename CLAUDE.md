@@ -179,6 +179,26 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `docker run --rm attipa/normattiva-gateway:dev python -c "from app.source import fetch; r=fetch('urn:nir:stato:decreto.legislativo:2023-03-31;36', None); print(r['dataVigenza'], r['markdown'].count('#### Art.'))"`
   (2026-11-28: 233 articoli in 1,3 s).
 
+### Norme (backend, modulo `norme`)
+
+- Tabelle `documents` (kind `legge`|`regolamento`|`modello`|`atto_tipo`, source `normattiva`|`upload`,
+  `normattiva_urn` unico), `document_versions` (`valid_from`, `draft`|`published`, Markdown, sha256,
+  originale in `bytea`), `document_chunks` (un passaggio per articolo, articoli > 2.000 caratteri spezzati per comma;
+  `embedding vector` senza dimensione + `embedding_model`). Full-text: indice GIN a espressione
+  `to_tsvector('italian', coalesce(heading,'') || ' ' || text)` (`FTS_EXPR` in `norme/search.ts`, stessa espressione).
+- Vigente alla data D: versione `published` con `valid_from <= D` più recente, documento non archiviato.
+- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = data del download. Controllo giornaliero
+  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**, non per
+  `dataVigenza` (Normattiva restituisce la data richiesta, cioè oggi); stessa data dell'ultima versione → aggiornata.
+- Regolamenti: `POST /norme/upload` (docgen → bozza), `PUT /norme/versioni/:id`, `POST …/pubblica` (serve `validFrom`;
+  una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori.
+- Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint) **in coda nel processo** dopo la pubblicazione,
+  a lotti di 32: la pubblicazione non aspetta il modello. Stato in `GET /norme/:id` (`chunks`, `embedded`). Endpoint
+  giù o modello cambiato → `POST /norme/embedding/ricalcola`. Coseno solo tra vettori dello stesso `embedding_model`.
+- Ricerca `GET /norme/cerca?q=&data=&kind=&limit=`: `websearch_to_tsquery('italian')` + coseno esatto (top 50 ciascuno),
+  fusione RRF (k = 60). Senza modello o con l'endpoint giù: solo full-text.
+- JSON fino a 10 MB (`setup-app.ts`, usato anche dai test): le bozze in Markdown superano i 100 kB di Express.
+
 ## Sviluppo
 
 ```bash
