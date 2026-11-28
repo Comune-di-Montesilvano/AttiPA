@@ -72,6 +72,12 @@ jobs:
           api="orgs/$ORG/packages/container/$PKG/versions"
           image="ghcr.io/$ORG/$PKG"
 
+          # Pacchetto nuovo, mai pubblicato (servizio aggiunto, primo rilascio non ancora fatto): niente da pulire.
+          if ! gh api "orgs/$ORG/packages/container/$PKG" --silent 2>/dev/null; then
+            echo "::notice::$PKG non ancora pubblicato su GHCR: pulizia saltata"
+            exit 0
+          fi
+
           gh api --paginate "$api?per_page=100" \
             -q '.[] | [.id, .name, .created_at, (.metadata.container.tags | join(","))] | @tsv' > versions.tsv
           echo "Versioni totali: $(wc -l < versions.tsv)"

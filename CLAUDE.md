@@ -161,8 +161,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 
 - `POST /fetch {ref, date?}` → `{urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256}`:
   testo vigente alla data (`!vig=AAAA-MM-GG`, assente = oggi). `ref` = URN
-  (`urn:nir:stato:decreto.legislativo:2023-03-31;36`) o permalink `https://www.normattiva.it/uri-res/N2Ls?urn:…`;
-  altro o `@originale` → 400 senza chiamate in rete; data anteriore alla data dell'atto → 422; Normattiva
+  (`urn:nir:stato:decreto.legislativo:2023-03-31;36`, anche maiuscolo) o permalink
+  `https://[www.]normattiva.it/uri-res/N2Ls?urn:…`; allegato (`;262:2`, codice civile) → XML dell'atto che lo
+  approva, `urn` della risposta = URN di quell'atto (`;262`); altro o `@originale` → 400 senza chiamate in rete; data anteriore alla data dell'atto → 422; Normattiva
   irraggiungibile o atto non convertibile → 502; altro download in corso da 90 s → 503.
 - **Normattiva risolve gli URN in modo largo**: tipo o data sbagliati restituiscono comunque un atto
   (`urn:nir:stato:legge:2023-03-31;36` → D.Lgs. 36/2023; `urn:nir:regione.abruzzo:legge:2020-06-08;14` → D.L.

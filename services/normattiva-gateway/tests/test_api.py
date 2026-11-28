@@ -113,3 +113,27 @@ def test_richieste_serializzate(monkeypatch):
     for t in ts:
         t.join()
     assert peak[0] == 1
+
+
+def test_file_temporanei_rimossi(monkeypatch):
+    # La libreria scrive <xml>.debug.html se la risposta non è XML: tutto nella cartella temporanea.
+    seen = []
+
+    def download(url, path):
+        seen.append(path)
+        with open(path + '.debug.html', 'w') as f:
+            f.write('<html>errore</html>')
+        return None
+
+    setup(monkeypatch, download)
+    assert client.post('/fetch', json={'ref': URN}).status_code == 502
+    import os
+    assert seen and not os.path.exists(os.path.dirname(seen[0]))
+
+
+def test_allegato_restituisce_atto_principale(monkeypatch):
+    # Normattiva serve l'allegato (es. codice civile, ;262:2) dentro l'XML dell'atto che lo approva.
+    setup(monkeypatch, fake_download())
+    r = client.post('/fetch', json={'ref': URN + ':1'})
+    assert r.status_code == 200, r.text
+    assert r.json()['urn'] == URN

@@ -10,6 +10,7 @@ import tempfile
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 import pypdfium2 as pdfium
 
 from app.markdown import normalize
@@ -78,7 +79,8 @@ def pandoc_to_markdown(src, fmt, workdir):
     # --sandbox: nessun accesso a rete o file oltre all'input (un <iframe src> di un HTML
     # caricato verrebbe scaricato e copiato nel testo). gfm-raw_html: niente HTML grezzo
     # (immagini con attributi, script, tabelle complesse) nel Markdown.
-    cmd = [PANDOC, '--sandbox', '--from', fmt, '--to', 'gfm-raw_html', '--wrap=none', '-o', out]
+    # +RTS -M512m: tetto alla memoria di pandoc (un file malformato non esaurisce quella del container).
+    cmd = [PANDOC, '+RTS', '-M512m', '-RTS', '--sandbox', '--from', fmt, '--to', 'gfm-raw_html', '--wrap=none', '-o', out]
     if fmt in ('docx', 'odt'):
         cmd += ['--standalone', '--template', TITLE_TEMPLATE]
     res = subprocess.run(
@@ -106,7 +108,8 @@ async def markdown(file: UploadFile):
     with tempfile.TemporaryDirectory() as work:
         src = save(work, ext, data)
         try:
-            raw, warnings = to_markdown(src, ext, work)
+            # In un thread: la conversione dura secondi e bloccherebbe /health e le altre richieste.
+            raw, warnings = await run_in_threadpool(to_markdown, src, ext, work)
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         except pdfium.PdfiumError as e:
@@ -127,7 +130,7 @@ async def convert(file: UploadFile, target: str = 'pdf'):
     with tempfile.TemporaryDirectory() as work:
         src = save(work, ext, data)
         try:
-            out = convert_file(src, target, work)
+            out = await run_in_threadpool(convert_file, src, target, work)
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         with open(out, 'rb') as f:
