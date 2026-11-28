@@ -20,7 +20,6 @@ from normattiva2md.normattiva_api import download_akoma_ntoso, extract_params_fr
 PERMALINK = 'https://www.normattiva.it/uri-res/N2Ls?'
 URN_RE = re.compile(r'^urn:nir:[a-z]+(\.[a-z]+)*:[a-z]+(\.[a-z]+)*:(\d{4}-\d{2}-\d{2})(;[0-9]+[a-z]*)?$')
 VIG_RE = re.compile(r'!vig=(\d{4}-\d{2}-\d{2})?')
-SUFFIX_RE = re.compile(r'(!vig=[0-9-]*|~art[0-9a-z]+)+$')
 BAD_REF = "riferimento non valido: indicare l'URN Normattiva (urn:nir:…)"
 
 SUFFIXES = ('bis|ter|quater|quinquies|sexies|septies|octies|novies|decies|undecies|duodecies|terdecies|'
@@ -61,7 +60,9 @@ def parse_ref(ref):
         ref = ref[len(PERMALINK):]
     if '@originale' in ref:
         raise ValueError('testo originale non supportato: indicare la data di vigenza')
-    ref = SUFFIX_RE.sub('', ref)
+    # Suffissi `!vig=…`, `~art…` tolti tagliando al primo `!` o `~` (assenti negli URN): un taglio
+    # lineare, non una regex con ripetizioni annidate (CodeQL py/polynomial-redos).
+    ref = ref.split('!', 1)[0].split('~', 1)[0]
     if not URN_RE.match(ref):
         raise ValueError(BAD_REF)
     return ref
