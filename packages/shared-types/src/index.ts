@@ -98,6 +98,11 @@ export interface CreatedApiToken extends ApiTokenInfo {
   token: string;
 }
 
+/** Tipo di documento importato (leggi e regolamenti ora; modelli e atti tipo in seguito). */
+export type DocumentKind = 'legge' | 'regolamento' | 'modello' | 'atto_tipo';
+/** Origine del testo: Normattiva (non ufficiale, fa fede la GU) o file caricato. */
+export type DocumentSource = 'normattiva' | 'upload';
+
 /**
  * Importo in formato italiano: 1.234,56 €. A mano e non con Intl: in it-IT
  * Intl non separa le migliaia sotto 10.000 (1234,56).
