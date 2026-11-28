@@ -20,11 +20,12 @@ import type {
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
+  NormaSearchHit,
   NormaSummary,
   NormaSyncResult,
 } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
-import { DateQuery, ListQuery, NormattivaDto, UpdateDraftDto, UploadDto } from './dto/norme.dto.js';
+import { DateQuery, ListQuery, NormattivaDto, SearchQuery, UpdateDraftDto, UploadDto } from './dto/norme.dto.js';
 import { NormeService, type UploadedDoc } from './norme.service.js';
 
 /** Dimensione massima di un file caricato (come docgen). */
@@ -40,6 +41,11 @@ export class NormeController {
   @Get()
   list(@Query() q: ListQuery, @Request() req: Req): Promise<NormaSummary[]> {
     return this.norme.list(req.user, { kind: q.kind, date: q.data });
+  }
+
+  @Get('cerca')
+  search(@Query() q: SearchQuery): Promise<NormaSearchHit[]> {
+    return this.norme.search(q.q, { date: q.data, kind: q.kind, limit: q.limit });
   }
 
   @Get('versioni/:id')

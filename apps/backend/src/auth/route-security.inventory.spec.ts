@@ -56,6 +56,7 @@ describe('Inventario sicurezza route', () => {
       GET /norme | auth | roles=- | guards=-
       GET /norme/:id | auth | roles=- | guards=-
       POST /norme/:id/archivia | auth | roles=admin | guards=-
+      GET /norme/cerca | auth | roles=- | guards=-
       POST /norme/embedding/ricalcola | auth | roles=admin | guards=-
       POST /norme/normattiva | auth | roles=admin | guards=-
       POST /norme/normattiva/aggiorna | auth | roles=admin | guards=-

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchHit, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 
 /** Legge finta servita dal gateway finto. Testi fittizi. */
@@ -259,6 +259,50 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(d.body.markdown).toContain('Testo corretto');
     expect((await api<NormaDetail>(`/norme/${a.id}?data=2026-02-01`, operator)).body.markdown).toContain('Testo della legge.');
     expect(b.status).toBe(201);
+  });
+
+  it('ricerca: parole, significato, vigenza, tipo, input strani', async () => {
+    fake.docgenMarkdown = '# Regolamento ricerca\n\n#### Art. 4 – Fondo\n\nIl fondo per le funzioni tecniche è ripartito tra RUP e DEC.\n\n#### Art. 5\n\nGli incentivi sono liquidati a consuntivo.\n';
+    const v = await upload(admin);
+    await publish(v.body.id, '2025-05-01');
+    await idle();
+    const cerca = (q: string, extra = '') => api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent(q)}${extra}`, operator);
+
+    const words = await cerca('ripartizione del fondo');
+    expect(words.status).toBe(200);
+    expect(words.body.find((h) => h.documentId === v.body.documentId)).toMatchObject({ documentId: v.body.documentId, article: '4', heading: 'Art. 4 – Fondo', kind: 'regolamento', validFrom: '2025-05-01' });
+
+    // Nessuna parola in comune: lo trova solo il vettore (finto) di «compensi tecnici» = «incentivi».
+    const meaning = await cerca('compensi tecnici');
+    expect(meaning.body.some((h) => h.documentId === v.body.documentId && h.article === '5')).toBe(true);
+
+    expect((await cerca('ripartizione del fondo', '&data=2025-04-01')).body.some((h) => h.documentId === v.body.documentId)).toBe(false);
+    expect((await cerca('ripartizione del fondo', '&kind=legge')).body.some((h) => h.documentId === v.body.documentId)).toBe(false);
+    expect((await cerca('fondo', '&limit=1')).body).toHaveLength(1);
+
+    const odd = await cerca('"il" & : " ) (');
+    expect(odd.status).toBe(200);
+    expect((await cerca('x')).status).toBe(400);
+    fake.docgenMarkdown = '# Regolamento incentivi\n\n#### Art. 1 – Oggetto\n\nIl fondo incentivi è ripartito.\n\n#### Art. 2\n\nAltro.\n';
+  });
+
+  it('ricerca senza embedding (endpoint giù): solo parole, nessun errore', async () => {
+    fake.embedDown = true;
+    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
+    expect(r.status).toBe(200);
+    expect(r.body.some((h) => h.article === '4')).toBe(true);
+  });
+
+  it('chunk di un altro modello (dimensione diversa) esclusi dal coseno, senza errori', async () => {
+    const { DataSource } = await import('typeorm');
+    const ds = app.get(DataSource);
+    await ds.query(`UPDATE document_chunks SET embedding = '[1,0]'::vector, embedding_model = 'vecchio' WHERE ordinal = 0`);
+    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('compensi tecnici')}`, operator);
+    expect(r.status).toBe(200);
+    expect((await post<{ chunks: number }>('/norme/embedding/ricalcola', admin)).body.chunks).toBeGreaterThan(0);
+    await idle();
+    const [{ n }] = (await ds.query(`SELECT count(*)::int AS n FROM document_chunks WHERE embedding_model IS DISTINCT FROM 'emb'`)) as { n: number }[];
+    expect(n).toBe(0);
   });
 
   it('archiviazione', async () => {

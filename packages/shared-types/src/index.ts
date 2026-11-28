@@ -175,3 +175,18 @@ export interface NormaSyncResult {
   updated: number;
   errors: { title: string; error: string }[];
 }
+
+/** GET /norme/cerca: passaggio di una norma vigente alla data. */
+export interface NormaSearchHit {
+  documentId: string;
+  title: string;
+  reference: string;
+  kind: DocumentKind;
+  source: DocumentSource;
+  versionId: string;
+  validFrom: string;
+  heading: string;
+  article: string | null;
+  text: string;
+  score: number;
+}

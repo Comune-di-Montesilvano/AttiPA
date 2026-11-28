@@ -15,6 +15,7 @@ import type {
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
+  NormaSearchHit,
   NormaSummary,
   NormaSyncResult,
   NormaVersionInfo,
@@ -27,6 +28,7 @@ import { chunkMarkdown } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { referenceFromUrn, todayRome, vigenzaDate } from './references.js';
+import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
 
 /** File caricato (multer, in memoria). */
 export interface UploadedDoc {
@@ -175,6 +177,81 @@ export class NormeService implements OnApplicationShutdown {
       warnings: v.warnings,
       articles: articlesOf(v.markdown),
     };
+  }
+
+  // ---------------------------------------------------------------- ricerca
+
+  /**
+   * Ricerca ibrida nei testi vigenti alla data: full-text italiano e coseno sugli embedding del
+   * modello attuale (ricerca esatta: corpus piccolo), fusi con RRF. Senza modello o con
+   * l'endpoint giù: solo full-text.
+   */
+  async search(q: string, opts: { date?: string; kind?: DocumentKind; limit?: number }): Promise<NormaSearchHit[]> {
+    const date = opts.date ?? todayRome();
+    const kind = opts.kind ?? null;
+    const limit = opts.limit ?? 8;
+    const scope = `WITH vig AS (${VIGENTI})
+      SELECT c.id FROM document_chunks c
+      JOIN vig ON vig.id = c.version_id JOIN documents d ON d.id = vig.document_id
+      WHERE ($2::varchar IS NULL OR d.kind = $2)`;
+    const fts = (await this.ds.query(
+      `${scope} AND ${FTS_EXPR} @@ websearch_to_tsquery('italian', $3)
+       ORDER BY ts_rank(${FTS_EXPR}, websearch_to_tsquery('italian', $3)) DESC, c.id LIMIT ${CANDIDATES}`,
+      [date, kind, q],
+    )) as { id: string }[];
+    let semantic: { id: string }[] = [];
+    if (this.llm.embedModel) {
+      try {
+        const [vector] = await this.llm.embed([q]);
+        semantic = (await this.ds.query(
+          `${scope} AND c.embedding IS NOT NULL AND c.embedding_model = $4
+           ORDER BY c.embedding <=> $3::vector, c.id LIMIT ${CANDIDATES}`,
+          [date, kind, `[${vector!.join(',')}]`, this.llm.embedModel],
+        )) as { id: string }[];
+      } catch (e) {
+        this.log.warn(`Ricerca solo full-text: embedding della domanda non riuscito (${e instanceof Error ? e.message : String(e)})`);
+      }
+    }
+    const ranked = rrf([fts.map((r) => r.id), semantic.map((r) => r.id)]).slice(0, limit);
+    if (ranked.length === 0) return [];
+    const rows = (await this.ds.query(
+      `SELECT c.id, c.heading, c.article, c.text, c.version_id, v.valid_from::text AS valid_from,
+         d.id AS document_id, d.title, d.reference, d.kind, d.source
+       FROM document_chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id
+       WHERE c.id = ANY($1::uuid[])`,
+      [ranked.map((r) => r.id)],
+    )) as {
+      id: string;
+      heading: string;
+      article: string | null;
+      text: string;
+      version_id: string;
+      valid_from: string;
+      document_id: string;
+      title: string;
+      reference: string;
+      kind: DocumentKind;
+      source: 'normattiva' | 'upload';
+    }[];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ranked.flatMap(({ id, score }) => {
+      const r = byId.get(id);
+      return r
+        ? [{
+            documentId: r.document_id,
+            title: r.title,
+            reference: r.reference,
+            kind: r.kind,
+            source: r.source,
+            versionId: r.version_id,
+            validFrom: r.valid_from,
+            heading: r.heading,
+            article: r.article,
+            text: r.text,
+            score,
+          }]
+        : [];
+    });
   }
 
   // ---------------------------------------------------------------- Normattiva
