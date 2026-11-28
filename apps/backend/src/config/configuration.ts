@@ -47,6 +47,16 @@ export interface AppConfiguration {
     timeoutMs: number;
     /** Chiamate al modello per una risposta dell'assistente (strumenti compresi). */
     maxSteps: number;
+    /** Modello di embedding sullo stesso endpoint (/embeddings), es. bge-m3; vuoto = ricerca solo full-text. */
+    embedModel: string;
+  };
+  /** Servizio interno che scarica le leggi vigenti da Normattiva. */
+  normattivaGatewayUrl: string;
+  norme: {
+    /** Ora (Europe/Rome) del controllo giornaliero delle leggi su Normattiva. */
+    syncHour: number;
+    /** Attesa massima dell'embedding della domanda di ricerca, poi solo full-text. */
+    queryEmbedTimeoutMs: number;
   };
 }
 
@@ -90,5 +100,11 @@ export default (): AppConfiguration => ({
     apiKey: process.env['LLM_API_KEY'] || '',
     timeoutMs: Number(process.env['LLM_TIMEOUT_MS'] || 120_000),
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
+    embedModel: process.env['LLM_EMBED_MODEL'] || '',
+  },
+  normattivaGatewayUrl: process.env['NORMATTIVA_GATEWAY_URL'] || 'http://normattiva-gateway:8000',
+  norme: {
+    syncHour: Number(process.env['NORME_SYNC_HOUR'] || 5),
+    queryEmbedTimeoutMs: Number(process.env['NORME_QUERY_EMBED_TIMEOUT_MS'] || 5000),
   },
 });

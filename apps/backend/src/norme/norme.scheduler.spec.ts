@@ -1,0 +1,36 @@
+import { describe, expect, it, vi } from 'vitest';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import type { ConfigService } from '@nestjs/config';
+import type { AppConfiguration } from '../config/configuration.js';
+import { NormeScheduler } from './norme.scheduler.js';
+import type { NormeService } from './norme.service.js';
+
+const config = (syncHour: number) => ({ get: () => ({ syncHour }) }) as unknown as ConfigService<AppConfiguration, true>;
+
+describe('NormeScheduler', () => {
+  it('job giornaliero all\'ora configurata, fuso Europe/Rome', () => {
+    const registry = new SchedulerRegistry();
+    const s = new NormeScheduler(config(7), registry, { syncNormattiva: vi.fn() } as unknown as NormeService);
+    s.onModuleInit();
+    const job = registry.getCronJob('norme-normattiva');
+    expect(job.cronTime.source).toBe('0 0 7 * * *');
+    expect(job.cronTime.timeZone).toBe('Europe/Rome');
+    s.onModuleDestroy();
+  });
+
+  it('due esecuzioni insieme: una sola chiamata', async () => {
+    let release!: () => void;
+    const sync = vi.fn(() => new Promise<{ checked: number; updated: number; errors: never[] }>((r) => (release = () => r({ checked: 0, updated: 0, errors: [] }))));
+    const s = new NormeScheduler(config(5), new SchedulerRegistry(), { syncNormattiva: sync } as unknown as NormeService);
+    const a = s.run();
+    const b = s.run();
+    release();
+    await Promise.all([a, b]);
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('errore del controllo: loggato, non propagato', async () => {
+    const s = new NormeScheduler(config(5), new SchedulerRegistry(), { syncNormattiva: vi.fn().mockRejectedValue(new Error('giù')) } as unknown as NormeService);
+    await expect(s.run()).resolves.toBeUndefined();
+  });
+});

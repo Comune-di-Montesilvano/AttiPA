@@ -5,6 +5,9 @@ import type { AppConfiguration } from '../config/configuration.js';
 import { LlmError, type ChatRequest, type ChatResult, type LlmProvider } from './llm.types.js';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
 
+/** Testi per chiamata a /embeddings. */
+export const EMBED_BATCH = 32;
+
 /** Punto unico verso il modello: provider scelto da LLM_PROVIDER. */
 @Injectable()
 export class LlmService {
@@ -17,6 +20,22 @@ export class LlmService {
       this.cfg.provider === 'openai-compatible'
         ? new OpenAiCompatibleProvider({ baseUrl: this.cfg.baseUrl, model: this.cfg.model, apiKey: this.cfg.apiKey, timeoutMs: this.cfg.timeoutMs })
         : null;
+  }
+
+  /** Modello di embedding (LLM_EMBED_MODEL); vuoto = ricerca solo full-text. */
+  get embedModel(): string {
+    return this.cfg.embedModel;
+  }
+
+  /** Embedding a lotti di EMBED_BATCH testi; `timeoutMs` per chiamata (default LLM_TIMEOUT_MS). */
+  async embed(texts: string[], timeoutMs?: number): Promise<number[][]> {
+    if (!this.provider) throw new LlmError(this.configError() ?? 'Provider non disponibile');
+    if (!this.cfg.embedModel) throw new LlmError('LLM_EMBED_MODEL non configurato');
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += EMBED_BATCH) {
+      out.push(...(await this.provider.embed(this.cfg.embedModel, texts.slice(i, i + EMBED_BATCH), timeoutMs)));
+    }
+    return out;
   }
 
   get maxSteps(): number {
@@ -43,7 +62,7 @@ export class LlmService {
     } catch {
       endpoint = '(LLM_BASE_URL non valido)';
     }
-    const base = { provider: this.cfg.provider, model: this.cfg.model, endpoint, reachable: false, modelAvailable: false };
+    const base = { provider: this.cfg.provider, model: this.cfg.model, endpoint, embedModel: this.cfg.embedModel, reachable: false, modelAvailable: false };
     const err = this.configError();
     if (err) return { ...base, error: err };
     try {

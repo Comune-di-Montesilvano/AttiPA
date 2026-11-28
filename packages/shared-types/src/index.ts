@@ -46,6 +46,8 @@ export interface LlmStatus {
   reachable: boolean;
   /** Il modello configurato è tra quelli offerti dall'endpoint. */
   modelAvailable: boolean;
+  /** Modello di embedding (LLM_EMBED_MODEL); vuoto = ricerca nelle norme solo full-text. */
+  embedModel: string;
   error?: string;
 }
 
@@ -98,6 +100,11 @@ export interface CreatedApiToken extends ApiTokenInfo {
   token: string;
 }
 
+/** Tipo di documento importato (leggi e regolamenti ora; modelli e atti tipo in seguito). */
+export type DocumentKind = 'legge' | 'regolamento' | 'modello' | 'atto_tipo';
+/** Origine del testo: Normattiva (non ufficiale, fa fede la GU) o file caricato. */
+export type DocumentSource = 'normattiva' | 'upload';
+
 /**
  * Importo in formato italiano: 1.234,56 €. A mano e non con Intl: in it-IT
  * Intl non separa le migliaia sotto 10.000 (1234,56).
@@ -106,4 +113,80 @@ export function formatEuro(value: number): string {
   const [int = '0', dec = '00'] = Math.abs(value).toFixed(2).split('.');
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `${value < 0 ? '-' : ''}${grouped},${dec} €`;
+}
+
+/** Versione di un documento (elenco nello storico). */
+export interface NormaVersionInfo {
+  id: string;
+  status: 'draft' | 'published';
+  /** AAAA-MM-GG; null nelle bozze non datate. */
+  validFrom: string | null;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+/** GET /norme: documento con la versione vigente alla data. */
+export interface NormaSummary {
+  id: string;
+  kind: DocumentKind;
+  title: string;
+  reference: string;
+  source: DocumentSource;
+  /** Versione vigente; null se il documento ha solo bozze (visibile solo agli admin). */
+  versionId: string | null;
+  validFrom: string | null;
+  draft: boolean;
+}
+
+/** GET /norme/:id: testo vigente e storico (bozze solo per gli admin). */
+export interface NormaDetail extends NormaSummary {
+  markdown: string;
+  versions: NormaVersionInfo[];
+  /** Passaggi indicizzati della versione vigente e quanti hanno l'embedding del modello attuale. */
+  chunks: number;
+  embedded: number;
+}
+
+/** Bozza (o versione) in revisione: GET/PUT /norme/versioni/:id, POST /norme/upload. */
+export interface NormaDraft {
+  id: string;
+  documentId: string;
+  kind: DocumentKind;
+  status: 'draft' | 'published';
+  validFrom: string | null;
+  title: string;
+  reference: string;
+  markdown: string;
+  /** Avvisi della conversione del file. */
+  warnings: string[];
+  /** Articoli riconosciuti nel Markdown («1», «2-bis»…), per il controllo prima di pubblicare. */
+  articles: string[];
+}
+
+/** POST /norme/versioni/:id/pubblica. Embedding calcolati dopo, in coda. */
+export interface NormaPublishResult {
+  versionId: string;
+  chunks: number;
+}
+
+/** POST /norme/normattiva/aggiorna e controllo giornaliero. */
+export interface NormaSyncResult {
+  checked: number;
+  updated: number;
+  errors: { title: string; error: string }[];
+}
+
+/** GET /norme/cerca: passaggio di una norma vigente alla data. */
+export interface NormaSearchHit {
+  documentId: string;
+  title: string;
+  reference: string;
+  kind: DocumentKind;
+  source: DocumentSource;
+  versionId: string;
+  validFrom: string;
+  heading: string;
+  article: string | null;
+  text: string;
+  score: number;
 }

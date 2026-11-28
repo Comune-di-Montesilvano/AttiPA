@@ -18,7 +18,7 @@ describe('describeStep', () => {
 });
 
 describe('describeLlmStatus', () => {
-  const base = { provider: 'openai-compatible', model: 'qwen3:8b', endpoint: 'ollama:11434', reachable: true, modelAvailable: true };
+  const base = { provider: 'openai-compatible', model: 'qwen3:8b', endpoint: 'ollama:11434', embedModel: '', reachable: true, modelAvailable: true };
   it('pronto o con errore', () => {
     expect(describeLlmStatus(base)).toBe('Modello qwen3:8b su ollama:11434: pronto');
     expect(describeLlmStatus({ ...base, model: '', reachable: false, error: 'LLM_MODEL non configurato' })).toBe(

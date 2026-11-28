@@ -185,6 +185,22 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     return { content: message.content ?? '', toolCalls };
   }
 
+  async embed(model: string, texts: string[], timeoutMs = this.opts.timeoutMs): Promise<number[][]> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const res = await this.request('/embeddings', { method: 'POST', body: JSON.stringify({ model, input: texts }) }, signal);
+    let data: { data?: { index?: number; embedding?: number[] }[] };
+    try {
+      data = (await res.json()) as typeof data;
+    } catch (e) {
+      throw this.networkError(e);
+    }
+    const items = [...(data.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    if (items.length !== texts.length || items.some((i) => !Array.isArray(i.embedding))) {
+      throw new LlmError(`Embedding: attesi ${texts.length} vettori, ricevuti ${items.length}`);
+    }
+    return items.map((i) => i.embedding!);
+  }
+
   async models(): Promise<string[]> {
     const res = await this.request('/models', { method: 'GET' }, AbortSignal.timeout(Math.min(this.opts.timeoutMs, 15_000)));
     let data: { data?: { id?: string }[] };

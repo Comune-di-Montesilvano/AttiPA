@@ -53,6 +53,18 @@ describe('Inventario sicurezza route', () => {
       GET /auth/me | auth | roles=- | guards=-
       GET /llm/status | auth | roles=- | guards=-
       ALL /mcp | public | roles=- | guards=-
+      GET /norme | auth | roles=- | guards=-
+      GET /norme/:id | auth | roles=- | guards=-
+      POST /norme/:id/archivia | auth | roles=admin | guards=-
+      GET /norme/cerca | auth | roles=- | guards=-
+      POST /norme/embedding/ricalcola | auth | roles=admin | guards=-
+      POST /norme/normattiva | auth | roles=admin | guards=-
+      POST /norme/normattiva/aggiorna | auth | roles=admin | guards=-
+      POST /norme/upload | auth | roles=admin | guards=-
+      DELETE /norme/versioni/:id | auth | roles=admin | guards=-
+      GET /norme/versioni/:id | auth | roles=admin | guards=-
+      PUT /norme/versioni/:id | auth | roles=admin | guards=-
+      POST /norme/versioni/:id/pubblica | auth | roles=admin | guards=-
       GET /tinn/info | auth | roles=- | guards=-
       GET /tokens | auth | roles=- | guards=-
       POST /tokens | auth | roles=- | guards=-
