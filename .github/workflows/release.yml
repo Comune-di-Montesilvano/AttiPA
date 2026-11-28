@@ -488,7 +488,7 @@ jobs:
       - name: Smoke test
         env:
           COMPOSE: docker compose -f docker-compose.yml -p smoke --env-file smoke.env
-        run: scripts/smoke-stack.sh
+        run: bash scripts/smoke-stack.sh
 
       - name: Stop stack
         if: always()
