@@ -26,7 +26,7 @@ else
   echo "AVVISO: gh non trovato, verifico solo la firma cosign (niente provenance/SBOM)." >&2
 fi
 
-for app in backend frontend-admin tinn-gateway docgen; do
+for app in backend frontend-admin tinn-gateway docgen normattiva-gateway; do
   ref="${REGISTRY}/attipa-${app}:${TAG}"
   # La verifica risolve il tag in digest e verifica quello: il digest stampato e' quello firmato.
   out=$("$CLI" run --rm "$COSIGN" verify \

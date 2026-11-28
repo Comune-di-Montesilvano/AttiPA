@@ -6,6 +6,7 @@ misconfigurations:
       - "apps/frontend-admin/Dockerfile.dev"
       - "services/tinn-gateway/Dockerfile.dev"
       - "services/docgen/Dockerfile.dev"
+      - "services/normattiva-gateway/Dockerfile.dev"
     statement: >-
       Immagini solo per sviluppo locale (bind mount + hot-reload, volumi node_modules
       scritti dal container): root voluto. Le immagini di produzione girano non-root.

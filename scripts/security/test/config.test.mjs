@@ -23,6 +23,7 @@ test('config del repo: valida e con pip', () => {
   assert.equal(c.pip.dir, 'services/docgen');
   assert.equal(c.dockerfiles['tinn-gateway'], 'services/tinn-gateway/Dockerfile');
   assert.equal(c.dockerfiles.docgen, 'services/docgen/Dockerfile');
+  assert.equal(c.dockerfiles['normattiva-gateway'], 'services/normattiva-gateway/Dockerfile');
 });
 
 test('parseConfig: rifiuta config senza pnpmDirs o con chiavi sconosciute', () => {

@@ -18,7 +18,7 @@ Prima di aprire una PR:
 
 ## Test automatici (policy)
 
-**Ogni nuova funzionalità e ogni bugfix includono test automatici** che ne coprono il comportamento: unit test Vitest per backend e frontend, pytest per tinn-gateway e docgen. Un bugfix aggiunge un test di regressione che fallisce senza la correzione. Una PR senza test va motivata nella descrizione (es. sola documentazione o configurazione).
+**Ogni nuova funzionalità e ogni bugfix includono test automatici** che ne coprono il comportamento: unit test Vitest per backend e frontend, pytest per tinn-gateway, docgen e normattiva-gateway. Un bugfix aggiunge un test di regressione che fallisce senza la correzione. Una PR senza test va motivata nella descrizione (es. sola documentazione o configurazione).
 
 ## Stile del codice
 
