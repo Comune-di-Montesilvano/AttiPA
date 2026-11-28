@@ -1,0 +1,447 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, IsNull, QueryFailedError, type EntityManager } from 'typeorm';
+import type {
+  DocumentKind,
+  JwtOperatorPayload,
+  NormaDetail,
+  NormaDraft,
+  NormaPublishResult,
+  NormaSummary,
+  NormaSyncResult,
+  NormaVersionInfo,
+} from '@attipa/shared-types';
+import { Document } from '../entities/document.entity.js';
+import { DocumentChunk } from '../entities/document-chunk.entity.js';
+import { DocumentVersion } from '../entities/document-version.entity.js';
+import { LlmService } from '../llm/llm.service.js';
+import { chunkMarkdown } from './chunks.js';
+import { DocgenClient, extensionOf } from './docgen.client.js';
+import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
+import { referenceFromUrn, todayRome, vigenzaDate } from './references.js';
+
+/** File caricato (multer, in memoria). */
+export interface UploadedDoc {
+  originalname: string;
+  buffer: Buffer;
+}
+
+/** Chunk inseriti per statement (limite di parametri di Postgres). */
+const INSERT_BATCH = 500;
+/** Testi per chiamata di embedding (anche LlmService.embed lavora a lotti di 32). */
+const EMBED_BATCH = 32;
+
+const isAdmin = (user: JwtOperatorPayload): boolean => user.role === 'admin';
+const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
+const isUniqueViolation = (e: unknown): boolean =>
+  e instanceof QueryFailedError && (e.driverError as { code?: string } | undefined)?.code === '23505';
+const articlesOf = (md: string): string[] => [...md.matchAll(/^####\s+Art\.\s+(\S+)/gm)].map((m) => m[1]!);
+const titleOf = (md: string): string | undefined => /^#\s+(.+?)\s*$/m.exec(md)?.[1];
+
+/** Versioni vigenti alla data $1: la più recente pubblicata per documento non archiviato. */
+const VIGENTI = `
+  SELECT DISTINCT ON (v.document_id) v.id, v.document_id, v.valid_from::text AS valid_from
+  FROM document_versions v JOIN documents d ON d.id = v.document_id
+  WHERE v.status = 'published' AND v.valid_from <= $1::date AND d.archived_at IS NULL
+  ORDER BY v.document_id, v.valid_from DESC`;
+
+interface SummaryRow {
+  id: string;
+  kind: DocumentKind;
+  title: string;
+  reference: string;
+  source: 'normattiva' | 'upload';
+  version_id: string | null;
+  valid_from: string | null;
+}
+
+const toSummary = (r: SummaryRow): NormaSummary => ({
+  id: r.id,
+  kind: r.kind,
+  title: r.title,
+  reference: r.reference,
+  source: r.source,
+  versionId: r.version_id,
+  validFrom: r.valid_from,
+  draft: r.version_id === null,
+});
+
+@Injectable()
+export class NormeService implements OnApplicationShutdown {
+  private readonly log = new Logger('NormeService');
+  /** Embedding in coda, uno alla volta: una pubblicazione non aspetta il modello. */
+  private queue: Promise<void> = Promise.resolve();
+  private stopping = false;
+
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly docgen: DocgenClient,
+    private readonly normattiva: NormattivaClient,
+    private readonly llm: LlmService,
+  ) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    this.stopping = true;
+    await this.queue;
+  }
+
+  /** Coda degli embedding vuota (test e comandi admin). */
+  idle(): Promise<void> {
+    return this.queue;
+  }
+
+  // ---------------------------------------------------------------- lettura
+
+  async list(user: JwtOperatorPayload, opts: { kind?: DocumentKind; date?: string }): Promise<NormaSummary[]> {
+    const rows = (await this.ds.query(
+      `WITH vig AS (${VIGENTI})
+       SELECT d.id, d.kind, d.title, d.reference, d.source, vig.id AS version_id, vig.valid_from
+       FROM documents d LEFT JOIN vig ON vig.document_id = d.id
+       WHERE d.archived_at IS NULL AND ($2::varchar IS NULL OR d.kind = $2)
+         AND (vig.id IS NOT NULL OR ($3::boolean AND EXISTS (
+           SELECT 1 FROM document_versions x WHERE x.document_id = d.id AND x.status = 'draft')))
+       ORDER BY d.kind, d.title`,
+      [opts.date ?? todayRome(), opts.kind ?? null, isAdmin(user)],
+    )) as SummaryRow[];
+    return rows.map(toSummary);
+  }
+
+  async detail(user: JwtOperatorPayload, id: string, date?: string): Promise<NormaDetail> {
+    const [row] = (await this.ds.query(
+      `WITH vig AS (${VIGENTI})
+       SELECT d.id, d.kind, d.title, d.reference, d.source, vig.id AS version_id, vig.valid_from
+       FROM documents d LEFT JOIN vig ON vig.document_id = d.id
+       WHERE d.id = $2 AND d.archived_at IS NULL`,
+      [date ?? todayRome(), id],
+    )) as SummaryRow[];
+    if (!row || (!row.version_id && !isAdmin(user))) throw new NotFoundException('Nessuna versione vigente alla data');
+    const versions = (await this.ds.query(
+      `SELECT id, status, valid_from::text AS valid_from, created_at, published_at FROM document_versions
+       WHERE document_id = $1 AND (status = 'published' OR $2::boolean)
+       ORDER BY (status = 'draft') DESC, valid_from DESC NULLS FIRST, created_at DESC`,
+      [id, isAdmin(user)],
+    )) as { id: string; status: 'draft' | 'published'; valid_from: string | null; created_at: Date; published_at: Date | null }[];
+    let markdown = '';
+    let chunks = 0;
+    let embedded = 0;
+    if (row.version_id) {
+      const [v] = (await this.ds.query(
+        `SELECT v.markdown,
+           (SELECT count(*)::int FROM document_chunks c WHERE c.version_id = v.id) AS chunks,
+           (SELECT count(*)::int FROM document_chunks c WHERE c.version_id = v.id
+              AND c.embedding IS NOT NULL AND c.embedding_model = $2) AS embedded
+         FROM document_versions v WHERE v.id = $1`,
+        [row.version_id, this.llm.embedModel],
+      )) as { markdown: string; chunks: number; embedded: number }[];
+      ({ markdown, chunks, embedded } = v!);
+    }
+    return {
+      ...toSummary(row),
+      markdown,
+      chunks,
+      embedded,
+      versions: versions.map(
+        (v): NormaVersionInfo => ({
+          id: v.id,
+          status: v.status,
+          validFrom: v.valid_from,
+          createdAt: new Date(v.created_at).toISOString(),
+          publishedAt: v.published_at ? new Date(v.published_at).toISOString() : null,
+        }),
+      ),
+    };
+  }
+
+  async version(id: string): Promise<NormaDraft> {
+    const v = await this.ds.getRepository(DocumentVersion).findOne({ where: { id }, relations: { document: true } });
+    if (!v || !v.document) throw new NotFoundException('Versione non trovata');
+    return {
+      id: v.id,
+      documentId: v.documentId,
+      kind: v.document.kind,
+      status: v.status,
+      validFrom: v.validFrom,
+      title: v.document.title,
+      reference: v.document.reference,
+      markdown: v.markdown,
+      warnings: v.warnings,
+      articles: articlesOf(v.markdown),
+    };
+  }
+
+  // ---------------------------------------------------------------- Normattiva
+
+  /** Legge dal suo URN: testo vigente oggi, pubblicato subito. */
+  async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail> {
+    const text = await this.normattiva.fetch(ref);
+    const docs = this.ds.getRepository(Document);
+    if (await docs.exists({ where: { normattivaUrn: text.urn } })) throw new ConflictException('Legge già presente');
+    const id = randomUUID();
+    let versionId = '';
+    try {
+      await this.ds.transaction(async (em) => {
+        await em.insert(Document, {
+          id,
+          kind: 'legge',
+          title: text.title.slice(0, 500) || text.urn,
+          reference: (reference || referenceFromUrn(text.urn)).slice(0, 255),
+          source: 'normattiva',
+          normattivaUrn: text.urn,
+          owner: null,
+          createdBy: user.username,
+          archivedAt: null,
+        });
+        versionId = await this.insertNormattivaVersion(em, id, text, user.username);
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException('Legge già presente');
+      throw e;
+    }
+    this.enqueue([versionId]);
+    return this.detail(user, id);
+  }
+
+  private async insertNormattivaVersion(em: EntityManager, documentId: string, t: NormattivaText, by: string): Promise<string> {
+    const id = randomUUID();
+    await em.insert(DocumentVersion, {
+      id,
+      documentId,
+      validFrom: vigenzaDate(t.dataVigenza) ?? todayRome(),
+      status: 'published',
+      markdown: t.markdown,
+      sourceHash: t.sha256,
+      sourceMeta: this.normattivaMeta(t),
+      original: null,
+      originalName: null,
+      originalType: null,
+      warnings: [],
+      createdBy: by,
+      publishedAt: new Date(),
+    });
+    await this.insertChunks(em, id, t.markdown);
+    return id;
+  }
+
+  private normattivaMeta(t: NormattivaText): Record<string, string | null> {
+    return { dataGU: t.dataGU, codiceRedaz: t.codiceRedaz, dataVigenza: t.dataVigenza, url: t.url };
+  }
+
+  /**
+   * Controlla ogni legge su Normattiva. Testo cambiato (sha256) → versione nuova dalla data di
+   * vigenza restituita; stessa data dell'ultima versione → quella versione si aggiorna.
+   * `dataVigenza` da sola non basta: Normattiva restituisce la data richiesta (oggi).
+   */
+  async syncNormattiva(): Promise<NormaSyncResult> {
+    const laws = await this.ds.getRepository(Document).find({ where: { source: 'normattiva', archivedAt: IsNull() }, order: { title: 'ASC' } });
+    const result: NormaSyncResult = { checked: 0, updated: 0, errors: [] };
+    for (const doc of laws.filter((d) => d.normattivaUrn)) {
+      result.checked++;
+      try {
+        if (await this.syncLaw(doc)) result.updated++;
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        this.log.warn(`Aggiornamento di «${doc.title}» non riuscito: ${error}`);
+        result.errors.push({ title: doc.title, error });
+      }
+    }
+    return result;
+  }
+
+  private async syncLaw(doc: Document): Promise<boolean> {
+    const text = await this.normattiva.fetch(doc.normattivaUrn!);
+    const versions = this.ds.getRepository(DocumentVersion);
+    const latest = await versions.findOne({ where: { documentId: doc.id, status: 'published' }, order: { validFrom: 'DESC' } });
+    if (latest?.sourceHash === text.sha256) return false;
+    const validFrom = vigenzaDate(text.dataVigenza) ?? todayRome();
+    let versionId = '';
+    await this.ds.transaction(async (em) => {
+      if (latest && latest.validFrom === validFrom) {
+        await em.update(DocumentVersion, latest.id, { markdown: text.markdown, sourceHash: text.sha256, sourceMeta: this.normattivaMeta(text) });
+        await em.delete(DocumentChunk, { versionId: latest.id });
+        await this.insertChunks(em, latest.id, text.markdown);
+        versionId = latest.id;
+      } else {
+        versionId = await this.insertNormattivaVersion(em, doc.id, text, 'normattiva');
+      }
+    });
+    this.enqueue([versionId]);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- regolamenti
+
+  /** File → bozza in Markdown, da rivedere e pubblicare. */
+  async upload(user: JwtOperatorPayload, file: UploadedDoc | undefined, documentId?: string): Promise<NormaDraft> {
+    if (!file?.buffer?.length) throw new BadRequestException('File mancante');
+    const docs = this.ds.getRepository(Document);
+    let doc: Document | null = null;
+    if (documentId) {
+      doc = await docs.findOne({ where: { id: documentId } });
+      if (!doc || doc.archivedAt) throw new NotFoundException('Documento non trovato');
+      if (doc.source !== 'upload') throw new BadRequestException('Le leggi si aggiornano da Normattiva');
+    }
+    const { markdown, warnings } = await this.docgen.markdown({ name: file.originalname, data: file.buffer });
+    const versionId = randomUUID();
+    await this.ds.transaction(async (em) => {
+      if (!doc) {
+        doc = {
+          id: randomUUID(),
+          kind: 'regolamento',
+          title: (titleOf(markdown) ?? file.originalname.replace(/\.[^.]+$/, '')).slice(0, 500),
+          reference: '',
+          source: 'upload',
+          normattivaUrn: null,
+          owner: null,
+          createdBy: user.username,
+          createdAt: new Date(),
+          archivedAt: null,
+        };
+        await em.insert(Document, doc);
+      }
+      await em.insert(DocumentVersion, {
+        id: versionId,
+        documentId: doc.id,
+        validFrom: null,
+        status: 'draft',
+        markdown,
+        sourceHash: sha256(file.buffer),
+        sourceMeta: {},
+        original: file.buffer,
+        originalName: file.originalname.slice(0, 255),
+        originalType: extensionOf(file.originalname).slice(1) || null,
+        warnings,
+        createdBy: user.username,
+        publishedAt: null,
+      });
+    });
+    return this.version(versionId);
+  }
+
+  private async draftOrFail(id: string): Promise<DocumentVersion> {
+    const v = await this.ds.getRepository(DocumentVersion).findOne({ where: { id } });
+    if (!v) throw new NotFoundException('Versione non trovata');
+    if (v.status !== 'draft') throw new ConflictException('Versione già pubblicata: caricare una nuova versione');
+    return v;
+  }
+
+  async updateDraft(id: string, dto: { title?: string; reference?: string; validFrom?: string; markdown?: string }): Promise<NormaDraft> {
+    const v = await this.draftOrFail(id);
+    await this.ds.transaction(async (em) => {
+      if (dto.title !== undefined || dto.reference !== undefined) {
+        await em.update(Document, v.documentId, {
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.reference !== undefined ? { reference: dto.reference } : {}),
+        });
+      }
+      if (dto.validFrom !== undefined || dto.markdown !== undefined) {
+        await em.update(DocumentVersion, id, {
+          ...(dto.validFrom !== undefined ? { validFrom: dto.validFrom } : {}),
+          ...(dto.markdown !== undefined ? { markdown: dto.markdown } : {}),
+        });
+      }
+    });
+    return this.version(id);
+  }
+
+  async publish(id: string): Promise<NormaPublishResult> {
+    const v = await this.draftOrFail(id);
+    if (!v.validFrom) throw new BadRequestException('Indicare la data da cui il testo è vigente');
+    let chunks = 0;
+    try {
+      await this.ds.transaction(async (em) => {
+        const clash = await em.exists(DocumentVersion, { where: { documentId: v.documentId, validFrom: v.validFrom!, status: 'published' } });
+        if (clash) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
+        const updated = await em.update(DocumentVersion, { id, status: 'draft' }, { status: 'published', publishedAt: new Date() });
+        if (!updated.affected) throw new ConflictException('Versione già pubblicata');
+        chunks = await this.insertChunks(em, id, v.markdown);
+        if (chunks === 0) throw new BadRequestException('Nessun testo da pubblicare');
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
+      throw e;
+    }
+    this.enqueue([id]);
+    return { versionId: id, chunks };
+  }
+
+  async deleteDraft(id: string): Promise<void> {
+    const v = await this.draftOrFail(id);
+    await this.ds.transaction(async (em) => {
+      await em.delete(DocumentVersion, { id, status: 'draft' });
+      if (!(await em.exists(DocumentVersion, { where: { documentId: v.documentId } }))) await em.delete(Document, v.documentId);
+    });
+  }
+
+  async archive(id: string): Promise<void> {
+    const res = await this.ds.getRepository(Document).update({ id, archivedAt: IsNull() }, { archivedAt: new Date() });
+    if (!res.affected) throw new NotFoundException('Documento non trovato');
+  }
+
+  // ---------------------------------------------------------------- chunk ed embedding
+
+  private async insertChunks(em: EntityManager, versionId: string, markdown: string): Promise<number> {
+    const rows = chunkMarkdown(markdown).map((c) => ({
+      id: randomUUID(),
+      versionId,
+      ordinal: c.ordinal,
+      heading: c.heading,
+      article: c.article?.slice(0, 32) ?? null,
+      text: c.text,
+      embedding: null,
+      embeddingModel: null,
+    }));
+    for (let i = 0; i < rows.length; i += INSERT_BATCH) await em.insert(DocumentChunk, rows.slice(i, i + INSERT_BATCH));
+    return rows.length;
+  }
+
+  /** Ricalcolo degli embedding mancanti o di un altro modello (cambio di LLM_EMBED_MODEL). */
+  async reembed(): Promise<{ chunks: number }> {
+    if (!this.llm.embedModel) throw new BadRequestException('LLM_EMBED_MODEL non configurato');
+    const rows = (await this.ds.query(
+      `SELECT c.version_id, count(*)::int AS n FROM document_chunks c
+       WHERE c.embedding IS NULL OR c.embedding_model IS DISTINCT FROM $1 GROUP BY c.version_id`,
+      [this.llm.embedModel],
+    )) as { version_id: string; n: number }[];
+    this.enqueue(rows.map((r) => r.version_id));
+    return { chunks: rows.reduce((s, r) => s + r.n, 0) };
+  }
+
+  private enqueue(versionIds: string[]): void {
+    if (!this.llm.embedModel || versionIds.length === 0) return;
+    this.queue = this.queue
+      .then(() => this.embedVersions(versionIds))
+      .catch((e: unknown) => this.log.warn(`Embedding non riuscito: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /** Embedding dei chunk senza vettore del modello attuale. Il primo errore ferma il giro. */
+  private async embedVersions(versionIds: string[]): Promise<void> {
+    const model = this.llm.embedModel;
+    for (const versionId of versionIds) {
+      const chunks = (await this.ds.query(
+        `SELECT c.id, d.title, c.heading, c.text FROM document_chunks c
+         JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id
+         WHERE c.version_id = $1 AND (c.embedding IS NULL OR c.embedding_model IS DISTINCT FROM $2)
+         ORDER BY c.ordinal`,
+        [versionId, model],
+      )) as { id: string; title: string; heading: string; text: string }[];
+      for (let i = 0; i < chunks.length; i += EMBED_BATCH) {
+        if (this.stopping) return;
+        const batch = chunks.slice(i, i + EMBED_BATCH);
+        const vectors = await this.llm.embed(batch.map((c) => `${c.title}\n${c.heading}\n${c.text}`));
+        await this.ds.query(
+          `UPDATE document_chunks c SET embedding = u.e::vector, embedding_model = $3
+           FROM unnest($1::uuid[], $2::text[]) AS u(id, e) WHERE c.id = u.id`,
+          [batch.map((c) => c.id), vectors.map((v) => `[${v.join(',')}]`), model],
+        );
+      }
+    }
+  }
+}

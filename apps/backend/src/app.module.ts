@@ -11,6 +11,7 @@ import { LlmModule } from './llm/llm.module.js';
 import { AssistantModule } from './assistant/assistant.module.js';
 import { TokensModule } from './tokens/tokens.module.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { NormeModule } from './norme/norme.module.js';
 import configuration from './config/configuration.js';
 
 @Module({
@@ -26,6 +27,7 @@ import configuration from './config/configuration.js';
     AssistantModule,
     TokensModule,
     McpModule,
+    NormeModule,
   ],
   controllers: [AppController],
   providers: [

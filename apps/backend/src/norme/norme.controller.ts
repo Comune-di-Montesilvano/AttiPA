@@ -1,0 +1,106 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Request,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type {
+  JwtOperatorPayload,
+  NormaDetail,
+  NormaDraft,
+  NormaPublishResult,
+  NormaSummary,
+  NormaSyncResult,
+} from '@attipa/shared-types';
+import { Roles } from '../auth/decorators/roles.decorator.js';
+import { DateQuery, ListQuery, NormattivaDto, UpdateDraftDto, UploadDto } from './dto/norme.dto.js';
+import { NormeService, type UploadedDoc } from './norme.service.js';
+
+/** Dimensione massima di un file caricato (come docgen). */
+const MAX_UPLOAD = 20 * 1024 * 1024;
+
+type Req = { user: JwtOperatorPayload };
+
+/** Leggi e regolamenti: lettura per tutti, import e pubblicazione per gli admin. */
+@Controller('norme')
+export class NormeController {
+  constructor(private readonly norme: NormeService) {}
+
+  @Get()
+  list(@Query() q: ListQuery, @Request() req: Req): Promise<NormaSummary[]> {
+    return this.norme.list(req.user, { kind: q.kind, date: q.data });
+  }
+
+  @Get('versioni/:id')
+  @Roles('admin')
+  version(@Param('id', new ParseUUIDPipe()) id: string): Promise<NormaDraft> {
+    return this.norme.version(id);
+  }
+
+  @Get(':id')
+  detail(@Param('id', new ParseUUIDPipe()) id: string, @Query() q: DateQuery, @Request() req: Req): Promise<NormaDetail> {
+    return this.norme.detail(req.user, id, q.data);
+  }
+
+  @Post('normattiva')
+  @Roles('admin')
+  addNormattiva(@Body() dto: NormattivaDto, @Request() req: Req): Promise<NormaDetail> {
+    return this.norme.addNormattiva(req.user, dto.ref, dto.reference);
+  }
+
+  @Post('normattiva/aggiorna')
+  @Roles('admin')
+  sync(): Promise<NormaSyncResult> {
+    return this.norme.syncNormattiva();
+  }
+
+  @Post('upload')
+  @Roles('admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
+  upload(@UploadedFile() file: UploadedDoc | undefined, @Body() dto: UploadDto, @Request() req: Req): Promise<NormaDraft> {
+    return this.norme.upload(req.user, file, dto.documentId);
+  }
+
+  @Put('versioni/:id')
+  @Roles('admin')
+  update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateDraftDto): Promise<NormaDraft> {
+    return this.norme.updateDraft(id, dto);
+  }
+
+  @Post('versioni/:id/pubblica')
+  @Roles('admin')
+  publish(@Param('id', new ParseUUIDPipe()) id: string): Promise<NormaPublishResult> {
+    return this.norme.publish(id);
+  }
+
+  @Delete('versioni/:id')
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteDraft(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.norme.deleteDraft(id);
+  }
+
+  @Post(':id/archivia')
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  archive(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.norme.archive(id);
+  }
+
+  @Post('embedding/ricalcola')
+  @Roles('admin')
+  reembed(): Promise<{ chunks: number }> {
+    return this.norme.reembed();
+  }
+}

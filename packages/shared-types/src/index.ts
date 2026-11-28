@@ -114,3 +114,64 @@ export function formatEuro(value: number): string {
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `${value < 0 ? '-' : ''}${grouped},${dec} €`;
 }
+
+/** Versione di un documento (elenco nello storico). */
+export interface NormaVersionInfo {
+  id: string;
+  status: 'draft' | 'published';
+  /** AAAA-MM-GG; null nelle bozze non datate. */
+  validFrom: string | null;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+/** GET /norme: documento con la versione vigente alla data. */
+export interface NormaSummary {
+  id: string;
+  kind: DocumentKind;
+  title: string;
+  reference: string;
+  source: DocumentSource;
+  /** Versione vigente; null se il documento ha solo bozze (visibile solo agli admin). */
+  versionId: string | null;
+  validFrom: string | null;
+  draft: boolean;
+}
+
+/** GET /norme/:id: testo vigente e storico (bozze solo per gli admin). */
+export interface NormaDetail extends NormaSummary {
+  markdown: string;
+  versions: NormaVersionInfo[];
+  /** Passaggi indicizzati della versione vigente e quanti hanno l'embedding del modello attuale. */
+  chunks: number;
+  embedded: number;
+}
+
+/** Bozza (o versione) in revisione: GET/PUT /norme/versioni/:id, POST /norme/upload. */
+export interface NormaDraft {
+  id: string;
+  documentId: string;
+  kind: DocumentKind;
+  status: 'draft' | 'published';
+  validFrom: string | null;
+  title: string;
+  reference: string;
+  markdown: string;
+  /** Avvisi della conversione del file. */
+  warnings: string[];
+  /** Articoli riconosciuti nel Markdown («1», «2-bis»…), per il controllo prima di pubblicare. */
+  articles: string[];
+}
+
+/** POST /norme/versioni/:id/pubblica. Embedding calcolati dopo, in coda. */
+export interface NormaPublishResult {
+  versionId: string;
+  chunks: number;
+}
+
+/** POST /norme/normattiva/aggiorna e controllo giornaliero. */
+export interface NormaSyncResult {
+  checked: number;
+  updated: number;
+  errors: { title: string; error: string }[];
+}

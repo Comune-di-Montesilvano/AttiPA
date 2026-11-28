@@ -38,7 +38,7 @@ export class DocumentVersion {
 
   /** Normattiva: dataGU, codiceRedaz, dataVigenza, url. */
   @Column({ name: 'source_meta', type: 'jsonb', default: () => `'{}'` })
-  sourceMeta!: Record<string, unknown>;
+  sourceMeta!: Record<string, string | null>;
 
   /** File originale (solo upload), per poterlo riconvertire. */
   @Column({ type: 'bytea', nullable: true, select: false })
