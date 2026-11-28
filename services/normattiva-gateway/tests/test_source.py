@@ -39,6 +39,13 @@ def test_relevel_titoli_vari():
     assert 'Testo # non titolo' in md
 
 
+def test_relevel_suffissi_lunghi_e_articolo_unico():
+    md = relevel('# Legge\n\n### Articolo 1-undecies. - Prova\n\n### Art. 3 quaterdecies\n\n### Articolo unico')
+    assert '#### Art. 1-undecies – Prova' in md
+    assert '#### Art. 3-quaterdecies\n' in md
+    assert '#### Art. unico' in md
+
+
 def test_relevel_formato_reale_della_libreria():
     # Visto sul D.Lgs. 36/2023 scaricato da Normattiva (2026-11-28).
     md = relevel('# Codice\n\n## LIBRO I DEI PRINCIPI PARTE I Titolo I\n\n'

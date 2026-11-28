@@ -162,11 +162,17 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - `POST /fetch {ref, date?}` → `{urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256}`:
   testo vigente alla data (`!vig=AAAA-MM-GG`, assente = oggi). `ref` = URN
   (`urn:nir:stato:decreto.legislativo:2023-03-31;36`) o permalink `https://www.normattiva.it/uri-res/N2Ls?urn:…`;
-  altro → 400 senza chiamate in rete; Normattiva irraggiungibile o atto non convertibile → 502.
-- `normattiva2md` (MIT) solo dentro `app/source.py`: scarica l'Akoma Ntoso (link `caricaAKN`, non documentato,
-  poi API open data) e lo converte; `no_notes=True` (senza blocchi AGGIORNAMENTO, restano i `((…))`).
+  altro o `@originale` → 400 senza chiamate in rete; data anteriore alla data dell'atto → 422; Normattiva
+  irraggiungibile o atto non convertibile → 502; altro download in corso da 90 s → 503.
+- **Normattiva risolve gli URN in modo largo**: tipo o data sbagliati restituiscono comunque un atto
+  (`urn:nir:stato:legge:2023-03-31;36` → D.Lgs. 36/2023; `urn:nir:regione.abruzzo:legge:2020-06-08;14` → D.L.
+  14/2020, verificato 2026-11-28). L'URN dell'XML (`FRBRalias urn:nir`) deve coincidere con quello chiesto,
+  altrimenti 404. Le leggi regionali non sono su Normattiva: si caricano come file.
+- `normattiva2md` (MIT) solo dentro `app/source.py`: permalink → link `caricaAKN` (non documentato) → Akoma Ntoso →
+  `convert_xml`; `no_notes=True` (senza blocchi AGGIORNAMENTO, restano i `((…))`). Il fallback open data della
+  libreria non si usa: cerca per numero e anno (altro atto possibile) e il polling dura minuti.
   `relevel()` riallinea i soli titoli alla convenzione di docgen (la libreria scrive «### Articolo 1. - …»).
-- Una richiesta alla volta, 2 s tra due richieste. Unico servizio che esce verso normattiva.it; nessuno stato.
+- Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per richiesta HTTP. Unico servizio che esce verso normattiva.it; nessuno stato.
 - Il testo Normattiva non ha carattere di ufficialità (fa fede la Gazzetta Ufficiale): l'interfaccia lo dice.
 - Test CI senza rete (fixture Akoma Ntoso in `tests/fixtures/`). Prova reale solo in locale:
   `docker run --rm attipa/normattiva-gateway:dev python -c "from app.source import fetch; r=fetch('urn:nir:stato:decreto.legislativo:2023-03-31;36', None); print(r['dataVigenza'], r['markdown'].count('#### Art.'))"`

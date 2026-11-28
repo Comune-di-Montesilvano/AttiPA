@@ -26,8 +26,15 @@ def fetch(req: FetchRequest):
     # Funzione sincrona: FastAPI la esegue in un thread, il lock di source serializza le richieste.
     try:
         return source.fetch(req.ref, req.date.isoformat() if req.date else None)
+    except source.DateError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except source.NotFound as e:
+        log.warning('fetch %s: Normattiva ha restituito %s', req.ref, e)
+        raise HTTPException(status_code=404, detail='atto non trovato su Normattiva (URN di un altro atto)') from e
+    except source.Busy as e:
+        raise HTTPException(status_code=503, detail='un altro download da Normattiva è in corso: riprovare') from e
     except source.FetchError as e:
         log.warning('fetch %s non riuscito: %s', req.ref, e)
         raise HTTPException(status_code=502, detail='Normattiva non raggiungibile o atto non trovato') from e
