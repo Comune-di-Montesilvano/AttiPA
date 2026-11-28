@@ -4,7 +4,7 @@ import re
 
 import pypdfium2 as pdfium
 
-from app.markdown import ITEM_RE, is_structural
+from app.markdown import ARTICLE_RE, ITEM_RE, is_structural
 
 PAGE_NUMBER_RE = re.compile(r'^\s*(pag\.?\s*)?\d+(\s*(/|di)\s*\d+)?\s*$', re.I)
 EDGE_LINES = 3
@@ -46,7 +46,9 @@ def _running_keys(pages):
         return set()
     counts = {}
     for lines in pages:
-        keys = {_key(lines[i]) for i in _edges(lines) if not is_structural(lines[i])}
+        # Commi e lettere («1. …», «a) …») non sono testate anche se si ripetono.
+        keys = {_key(lines[i]) for i in _edges(lines)
+                if not is_structural(lines[i]) and not ITEM_RE.match(lines[i])}
         for k in keys:
             counts[k] = counts.get(k, 0) + 1
     need = max(MIN_PAGES_RUNNING, math.ceil(len(pages) / 2))
@@ -67,6 +69,12 @@ def pages_to_text(pages):
     title_slot = False  # ultimo paragrafo = riga subito dopo un articolo/capo (forse il titolo)
     for line in lines:
         prev = paragraphs[-1] if paragraphs else None
+        art = ARTICLE_RE.match(prev) if prev else None
+        if art and art.group(3).strip() and line[0].islower() and not ITEM_RE.match(line) \
+                and not prev.endswith(('.', ':', ';')) and len(prev) <= MAX_TITLE:
+            # «Art. 12 – Ripartizione del fondo tra il» + «personale interessato»: titolo su due righe.
+            paragraphs[-1] = prev + ' ' + line
+            continue
         if prev is None or is_structural(line) or ITEM_RE.match(line) or is_structural(prev):
             title_slot = prev is not None and is_structural(prev) and not is_structural(line) \
                 and not ITEM_RE.match(line)

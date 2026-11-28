@@ -91,3 +91,42 @@ def test_titolo_del_docx_conservato(tmp_path):
     subprocess.run(['pandoc', str(src), '-o', str(out)], check=True)
     md = client.post('/markdown', files={'file': ('t.docx', out.read_bytes())}).json()['markdown']
     assert md.startswith('# Regolamento incentivi\n')
+
+
+def test_health_risponde_durante_una_conversione(monkeypatch):
+    import threading
+    import time
+
+    from app import main
+
+    def slow(src, ext, work):
+        time.sleep(1.5)
+        return 'Art. 1', []
+
+    monkeypatch.setattr(main, 'to_markdown', slow)
+    with TestClient(app) as c:
+        t = threading.Thread(target=lambda: c.post('/markdown', files={'file': ('a.rtf', b'x')}))
+        t.start()
+        time.sleep(0.2)
+        start = time.monotonic()
+        assert c.get('/health').status_code == 200
+        assert time.monotonic() - start < 1.0
+        t.join()
+
+
+def test_pandoc_con_limite_di_memoria(monkeypatch):
+    import subprocess
+
+    from app import main
+    seen = []
+    real = subprocess.run
+
+    def spy(cmd, **kw):
+        seen.append(cmd)
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(main.subprocess, 'run', spy)
+    r = client.post('/markdown', files={'file': ('a.html', b'<p>Art. 1</p>')})
+    assert r.status_code == 200, r.text
+    cmd = [c for c in seen if c[0].endswith('pandoc')][0]
+    assert cmd[1:4] == ['+RTS', '-M512m', '-RTS']

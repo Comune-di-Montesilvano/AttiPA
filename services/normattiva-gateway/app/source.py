@@ -18,7 +18,9 @@ from normattiva2md import convert_xml
 from normattiva2md.normattiva_api import download_akoma_ntoso, extract_params_from_normattiva_url
 
 PERMALINK = 'https://www.normattiva.it/uri-res/N2Ls?'
-URN_RE = re.compile(r'^urn:nir:[a-z]+(\.[a-z]+)*:[a-z]+(\.[a-z]+)*:(\d{4}-\d{2}-\d{2})(;[0-9]+[a-z]*)?$')
+# Permalink accettati in ingresso (anche senza www); si scrive sempre PERMALINK.
+PERMALINKS = (PERMALINK, 'https://normattiva.it/uri-res/N2Ls?')
+URN_RE = re.compile(r'^urn:nir:[a-z]+(\.[a-z]+)*:[a-z]+(\.[a-z]+)*:(?P<date>\d{4}-\d{2}-\d{2})(;[0-9]+[a-z]*(:[0-9]+)?)?$')
 VIG_RE = re.compile(r'!vig=(\d{4}-\d{2}-\d{2})?')
 BAD_REF = "riferimento non valido: indicare l'URN Normattiva (urn:nir:…)"
 
@@ -26,7 +28,7 @@ SUFFIXES = ('bis|ter|quater|quinquies|sexies|septies|octies|novies|decies|undeci
             'quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|octiesdecies|noviesdecies|vicies')
 HEADING_RE = re.compile(r'^#{1,6}\s+(.*)$')
 ARTICLE_RE = re.compile(
-    r'^(?:Art\.|Articolo)\s*(\d+|unico)\s*[-‐–]?\s*(' + SUFFIXES + r')?\b\.?\s*[-–—]?\s*(.*)$', re.I)
+    r'^(?:Art\.|Articolo)\s*(\d+|unico)\s*[-‐–]?\s*(' + SUFFIXES + r')?\b((?:\.\d+)*)\.?\s*[-–—]?\s*(.*)$', re.I)
 PART_RE = re.compile(r'^(Parte|Libro|Titolo|Capo)\b', re.I)
 
 # Una richiesta alla volta e una pausa tra due richieste: Normattiva non è un servizio a consumo.
@@ -55,9 +57,12 @@ class Busy(Exception):
 
 def parse_ref(ref):
     """URN canonico da un URN o dal permalink di Normattiva; ValueError altrimenti."""
-    ref = ref.strip()
-    if ref.startswith(PERMALINK):
-        ref = ref[len(PERMALINK):]
+    # URN in minuscolo (Normattiva li scrive così); `;262:2` = allegato (es. codice civile).
+    ref = ref.strip().lower()
+    for prefix in PERMALINKS:
+        if ref.startswith(prefix.lower()):
+            ref = ref[len(prefix):]
+            break
     if '@originale' in ref:
         raise ValueError('testo originale non supportato: indicare la data di vigenza')
     # Suffissi `!vig=…`, `~art…` tolti tagliando al primo `!` o `~` (assenti negli URN): un taglio
@@ -101,8 +106,8 @@ def relevel(md):
             out.append('# ' + text)
             first = False
         elif a:
-            num = a.group(1).lower() + ('-' + a.group(2).lower() if a.group(2) else '')
-            title = a.group(3).strip()
+            num = a.group(1).lower() + ('-' + a.group(2).lower() if a.group(2) else '') + a.group(3)
+            title = a.group(4).strip()
             out.append('#### Art. ' + num + (' – ' + title if title else ''))
         elif PART_RE.match(text):
             out.append('## ' + text)
@@ -136,7 +141,7 @@ def fetch(ref, date):
     """Testo vigente alla data (None = oggi o `!vig=` del permalink) con metadati."""
     urn = parse_ref(ref)
     date = date or ref_date(ref)
-    if date and date < URN_RE.match(urn).group(3):
+    if date and date < URN_RE.match(urn).group('date'):
         raise DateError("data di vigenza anteriore alla data dell'atto")
     url = law_url(urn, date)
     with tempfile.TemporaryDirectory() as work:
@@ -151,8 +156,12 @@ def fetch(ref, date):
     if result is None or not result.markdown.strip():
         raise FetchError('download o conversione non riusciti')
     meta = result.metadata or {}
-    if (meta.get('urn_nir') or '').strip().lower() != urn:
-        raise NotFound(meta.get('urn_nir') or 'URN assente')
+    real = (meta.get('urn_nir') or '').strip().lower()
+    # Un allegato (`;262:2`, codice civile) arriva dentro l'XML dell'atto che lo approva: si restituisce
+    # l'URN di quell'atto, così lo stesso testo non si importa due volte.
+    if not real or (real != urn and not urn.startswith(real + ':')):
+        raise NotFound(real or 'URN assente')
+    urn = real
     md = relevel(result.markdown)
     title = result.title or next((l[2:] for l in md.split('\n') if l.startswith('# ')), '')
     return {

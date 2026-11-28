@@ -42,3 +42,14 @@ def test_pdf_solo_timbro_di_firma_e_senza_testo():
     pages = ['Documento firmato digitalmente da Mario Rossi il 0%d/11/2025' % i for i in range(1, 5)]
     with pytest.raises(RuntimeError, match=NO_TEXT.replace('(', r'\(').replace(')', r'\)').replace('?', r'\?')):
         pdf_markdown(pages)
+
+
+def test_titolo_articolo_su_due_righe():
+    t = pages_to_text(['Art. 12 – Ripartizione del fondo tra il\npersonale interessato\n1. Il fondo è ripartito.'])
+    assert t == 'Art. 12 – Ripartizione del fondo tra il personale interessato\n\n1. Il fondo è ripartito.'
+
+
+def test_comma_ripetuto_ai_bordi_resta():
+    pages = ['1. Il Comune provvede.\nTesto pagina %d.\nAltra riga.\nUltima riga %d.' % (i, i) for i in range(1, 5)]
+    t = pages_to_text(pages)
+    assert t.count('1. Il Comune provvede.') == 4

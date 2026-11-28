@@ -54,3 +54,17 @@ def test_relevel_formato_reale_della_libreria():
     assert '#### Art. 6\n' in md
     assert '#### Art. 16-bis – Prova' in md
     assert '## LIBRO I DEI PRINCIPI PARTE I Titolo I' in md
+
+
+def test_parse_ref_varianti():
+    assert parse_ref('URN:NIR:STATO:LEGGE:1990-08-07;241') == 'urn:nir:stato:legge:1990-08-07;241'
+    assert parse_ref('https://normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241') == \
+        'urn:nir:stato:legge:1990-08-07;241'
+    # Codice civile: allegato 2 del R.D. 262/1942.
+    assert parse_ref('urn:nir:stato:regio.decreto:1942-03-16;262:2') == 'urn:nir:stato:regio.decreto:1942-03-16;262:2'
+
+
+def test_relevel_articoli_con_punto():
+    md = relevel('# Legge\n\n### Articolo 2-ter.1. - Prova\n\n### Art. 12.1')
+    assert '#### Art. 2-ter.1 – Prova' in md
+    assert '#### Art. 12.1\n' in md
