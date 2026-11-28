@@ -46,6 +46,8 @@ export interface LlmStatus {
   reachable: boolean;
   /** Il modello configurato è tra quelli offerti dall'endpoint. */
   modelAvailable: boolean;
+  /** Modello di embedding (LLM_EMBED_MODEL); vuoto = ricerca nelle norme solo full-text. */
+  embedModel: string;
   error?: string;
 }
 

@@ -4,7 +4,7 @@ import type { AppConfiguration } from '../config/configuration.js';
 import { LlmService } from './llm.service.js';
 
 type Llm = AppConfiguration['llm'];
-const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6 };
+const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6, embedModel: '' };
 const service = (llm: Partial<Llm> = {}) => new LlmService({ get: () => ({ ...base, ...llm }) } as unknown as ConfigService<AppConfiguration, true>);
 const models = (ids: string[]) => vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: ids.map((id) => ({ id })) })));
 
@@ -14,7 +14,7 @@ describe('LlmService.status', () => {
   it('raggiungibile, modello senza tag = :latest; nessuna credenziale nella risposta', async () => {
     vi.stubGlobal('fetch', models(['qwen3:latest', 'llama3:8b']));
     const s = await service().status();
-    expect(s).toEqual({ provider: 'openai-compatible', model: 'qwen3', endpoint: 'ollama:11434', reachable: true, modelAvailable: true });
+    expect(s).toEqual({ provider: 'openai-compatible', model: 'qwen3', endpoint: 'ollama:11434', embedModel: '', reachable: true, modelAvailable: true });
     expect(JSON.stringify(s)).not.toContain('segreta');
   });
 
@@ -34,6 +34,31 @@ describe('LlmService.status', () => {
     await expect(service({ model: '' }).status()).resolves.toMatchObject({ error: 'LLM_MODEL non configurato' });
     await expect(service({ provider: 'altro' }).status()).resolves.toMatchObject({ error: expect.stringContaining("'altro' non supportato") });
     await expect(service({ model: '' }).chat({ messages: [] })).rejects.toThrow('LLM_MODEL non configurato');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('LlmService.embed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lotti da 32 testi', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const { input } = JSON.parse(init.body as string) as { input: string[] };
+      return new Response(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [index] })) }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const texts = Array.from({ length: 70 }, (_, i) => `t${i}`);
+    const res = await service({ embedModel: 'bge-m3' }).embed(texts);
+    expect(res).toHaveLength(70);
+    expect(fetchMock.mock.calls.map(([, init]) => (JSON.parse((init as RequestInit).body as string) as { input: string[] }).input.length)).toEqual([32, 32, 6]);
+  });
+
+  it('senza LLM_EMBED_MODEL: errore chiaro, nessuna chiamata', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const s = service({ embedModel: '' });
+    expect(s.embedModel).toBe('');
+    await expect(s.embed(['a'])).rejects.toThrow('LLM_EMBED_MODEL non configurato');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -126,3 +126,24 @@ describe('OpenAiCompatibleProvider', () => {
     await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow('non leggibile');
   });
 });
+
+describe('OpenAiCompatibleProvider.embed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('POST /embeddings con modello e testi; vettori in ordine di index', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ data: [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await new OpenAiCompatibleProvider(opts).embed('bge-m3', ['a', 'b']);
+    expect(res).toEqual([[1, 0], [0, 1]]);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://ollama:11434/v1/embeddings');
+    expect(JSON.parse(init.body as string)).toEqual({ model: 'bge-m3', input: ['a', 'b'] });
+  });
+
+  it('errore HTTP o numero di vettori sbagliato → LlmError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ error: 'x' }, 500)));
+    await expect(new OpenAiCompatibleProvider(opts).embed('m', ['a'])).rejects.toBeInstanceOf(LlmError);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ data: [] })));
+    await expect(new OpenAiCompatibleProvider(opts).embed('m', ['a'])).rejects.toBeInstanceOf(LlmError);
+  });
+});
