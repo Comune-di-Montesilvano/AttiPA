@@ -228,6 +228,8 @@ jobs:
             dockerfile: services/tinn-gateway/Dockerfile
           - app: docgen
             dockerfile: services/docgen/Dockerfile
+          - app: normattiva-gateway
+            dockerfile: services/normattiva-gateway/Dockerfile
     steps:
       # Traffico in uscita registrato (audit, non bloccato): host contattati nel log del
       # post-step e nella pagina insights StepSecurity della run.

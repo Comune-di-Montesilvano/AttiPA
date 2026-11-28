@@ -18,7 +18,8 @@ contributo ANAC, CIG/CUP, oggetto entro 255 caratteri.
 | `frontend-admin` | React + Vite, nginx | interfaccia operatori |
 | `backend` | NestJS | API, orchestrazione, assistente IA (provider compatibili OpenAI), server MCP con token personali |
 | `tinn-gateway` | FastAPI + Firebird 5 embedded | sync giornaliera del backup Tinn, query in sola lettura |
-| `docgen` | FastAPI + LibreOffice | conversione documenti (RTF/DOCX/ODT → PDF) |
+| `docgen` | FastAPI + LibreOffice + pandoc | conversione documenti (RTF/DOCX/ODT → PDF) e import in Markdown |
+| `normattiva-gateway` | FastAPI + normattiva2md | leggi vigenti da Normattiva in Markdown |
 | `postgres` | Postgres 18 + pgvector | operatori, impostazioni, (in arrivo) atti e regolamenti |
 | `ollama` | Ollama (facoltativo, profilo `llm-locale`) | modello locale: i dati non escono dal server |
 

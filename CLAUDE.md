@@ -154,7 +154,23 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `toolchain-version-check.yml`.
 - Test locali come in CI (app e test dal working tree, nell'immagine dev; il container dev
   monta solo `app/`):
-  `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/services/docgen:/src:ro" attipa/docgen:dev sh -ec 'pip install -q --require-hashes --no-deps -r /src/requirements-dev.txt; rm -rf app; cp -r /src/app /src/tests .; python -m pytest tests -q'`.
+  `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/services/docgen:/src:ro" attipa/docgen:dev sh -ec 'pip install -q --require-hashes --no-deps -r /src/requirements-dev.txt; rm -rf app; cp -r /src/app /src/tests .; python -m pytest tests -q'`
+  (stesso comando per gli altri servizi Python, cambiando cartella e immagine).
+
+### normattiva-gateway
+
+- `POST /fetch {ref, date?}` → `{urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256}`:
+  testo vigente alla data (`!vig=AAAA-MM-GG`, assente = oggi). `ref` = URN
+  (`urn:nir:stato:decreto.legislativo:2023-03-31;36`) o permalink `https://www.normattiva.it/uri-res/N2Ls?urn:…`;
+  altro → 400 senza chiamate in rete; Normattiva irraggiungibile o atto non convertibile → 502.
+- `normattiva2md` (MIT) solo dentro `app/source.py`: scarica l'Akoma Ntoso (link `caricaAKN`, non documentato,
+  poi API open data) e lo converte; `no_notes=True` (senza blocchi AGGIORNAMENTO, restano i `((…))`).
+  `relevel()` riallinea i soli titoli alla convenzione di docgen (la libreria scrive «### Articolo 1. - …»).
+- Una richiesta alla volta, 2 s tra due richieste. Unico servizio che esce verso normattiva.it; nessuno stato.
+- Il testo Normattiva non ha carattere di ufficialità (fa fede la Gazzetta Ufficiale): l'interfaccia lo dice.
+- Test CI senza rete (fixture Akoma Ntoso in `tests/fixtures/`). Prova reale solo in locale:
+  `docker run --rm attipa/normattiva-gateway:dev python -c "from app.source import fetch; r=fetch('urn:nir:stato:decreto.legislativo:2023-03-31;36', None); print(r['dataVigenza'], r['markdown'].count('#### Art.'))"`
+  (2026-11-28: 233 articoli in 1,3 s).
 
 ## Sviluppo
 

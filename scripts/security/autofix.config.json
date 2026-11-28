@@ -4,13 +4,15 @@
     "backend": "apps/backend/Dockerfile",
     "frontend-admin": "apps/frontend-admin/Dockerfile",
     "tinn-gateway": "services/tinn-gateway/Dockerfile",
-    "docgen": "services/docgen/Dockerfile"
+    "docgen": "services/docgen/Dockerfile",
+    "normattiva-gateway": "services/normattiva-gateway/Dockerfile"
   },
   "extraDockerfiles": [
     "apps/backend/Dockerfile.dev",
     "apps/frontend-admin/Dockerfile.dev",
     "services/tinn-gateway/Dockerfile.dev",
-    "services/docgen/Dockerfile.dev"
+    "services/docgen/Dockerfile.dev",
+    "services/normattiva-gateway/Dockerfile.dev"
   ],
   "allowedFiles": [
     "pnpm-lock.yaml",

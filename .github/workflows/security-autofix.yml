@@ -116,7 +116,7 @@ jobs:
           trivy fs --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --ignorefile .trivyignore.yaml --skip-dirs .cache --format json --output "$W/fs.json" .
           : > "$W/images.args"
-          for app in backend frontend-admin tinn-gateway docgen; do
+          for app in backend frontend-admin tinn-gateway docgen normattiva-gateway; do
             ref="ghcr.io/comune-di-montesilvano/attipa-$app:latest"
             if docker pull --quiet "$ref" >/dev/null 2>&1; then
               trivy image --quiet --skip-db-update --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \

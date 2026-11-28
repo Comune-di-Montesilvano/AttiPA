@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        app: [backend, frontend-admin, tinn-gateway, docgen]
+        app: [backend, frontend-admin, tinn-gateway, docgen, normattiva-gateway]
     env:
       ORG: comune-di-montesilvano
       PKG: attipa-${{ matrix.app }}

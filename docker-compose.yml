@@ -50,7 +50,8 @@ services:
           --certificate-identity-regexp '^https://github\.com/Comune-di-Montesilvano/AttiPA/\.github/workflows/release\.yml@refs/(tags/v.*|heads/main)$$' \
           --certificate-oidc-issuer https://token.actions.githubusercontent.com \
           "$$R-backend:$$IMAGE_TAG" "$$R-frontend-admin:$$IMAGE_TAG" \
-          "$$R-tinn-gateway:$$IMAGE_TAG" "$$R-docgen:$$IMAGE_TAG" >/dev/null
+          "$$R-tinn-gateway:$$IMAGE_TAG" "$$R-docgen:$$IMAGE_TAG" \
+          "$$R-normattiva-gateway:$$IMAGE_TAG" >/dev/null
         echo "Firme verificate: $$IMAGE_TAG"
 
   # Postgres 18 con pgvector (ricerca semantica su regolamenti e atti).
@@ -159,6 +160,26 @@ services:
     tmpfs:
       # Profilo LibreOffice e file di lavoro delle conversioni.
       - /tmp:size=512m
+    depends_on:
+      verify-images:
+        condition: service_completed_successfully
+    networks:
+      - attipa-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Leggi vigenti da Normattiva (Akoma Ntoso → Markdown) per l'import nel backend.
+  # Senza stato; unico servizio che chiama normattiva.it (nessuna porta sull'host).
+  normattiva-gateway:
+    <<: *hardening
+    image: ghcr.io/comune-di-montesilvano/attipa-normattiva-gateway:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
     depends_on:
       verify-images:
         condition: service_completed_successfully

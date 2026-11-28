@@ -43,6 +43,15 @@ services:
     volumes:
       - ./services/docgen/app:/svc/app:delegated
 
+  normattiva-gateway:
+    image: attipa/normattiva-gateway:dev
+    read_only: false
+    build:
+      context: .
+      dockerfile: services/normattiva-gateway/Dockerfile.dev
+    volumes:
+      - ./services/normattiva-gateway/app:/svc/app:delegated
+
   frontend-admin:
     image: attipa/frontend-admin:dev
     read_only: false

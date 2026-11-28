@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/smoke-stack.sh — smoke test dello stack di produzione (docker-compose.yml) gia'
 # avviato: servizi su, frontend e API attraverso nginx, backend → tinn-gateway, conversione
-# docgen, Firebird embedded da utente non root, filesystem in sola lettura, Postgres migrato,
+# docgen, normattiva-gateway (riferimento non valido), Firebird embedded da utente non root, filesystem in sola lettura, Postgres migrato,
 # login obbligatorio sulle API.
 # Usato da release.yml prima di pubblicare i tag; in locale:
 #   docker compose -f docker-compose.yml -p smoke --env-file <env> up -d
@@ -28,7 +28,7 @@ done
 version=$(curl -fsS "$ADMIN/api/version") || fail "backend non raggiungibile da $ADMIN/api/version entro ${TIMEOUT}s"
 ok "versione $version"
 
-for svc in postgres backend tinn-gateway docgen frontend-admin; do
+for svc in postgres backend tinn-gateway docgen normattiva-gateway frontend-admin; do
   state=$($COMPOSE ps -a --format '{{.State}}' "$svc")
   [ "$state" = running ] || fail "$svc in stato '$state'"
 done
@@ -125,7 +125,20 @@ assert '#### Art. 1 – Oggetto' in json.load(urllib.request.urlopen(req, timeou
 EOF
 ok "docgen: RTF → Markdown"
 
-for svc in postgres backend tinn-gateway docgen; do
+# Riferimento non valido: 400 senza chiamare Normattiva (lo smoke non dipende dalla rete esterna).
+$COMPOSE exec -T normattiva-gateway python - <<'EOF' || fail "normattiva-gateway /fetch"
+import json, urllib.error, urllib.request
+req = urllib.request.Request('http://localhost:8000/fetch', data=json.dumps({'ref': 'http://evil.example/x'}).encode(),
+                             headers={'Content-Type': 'application/json'})
+try:
+    urllib.request.urlopen(req, timeout=30)
+    raise SystemExit('atteso 400')
+except urllib.error.HTTPError as e:
+    assert e.code == 400, e.code
+EOF
+ok "normattiva-gateway: riferimento non valido → 400"
+
+for svc in postgres backend tinn-gateway docgen normattiva-gateway; do
   if $COMPOSE exec -T "$svc" sh -c 'touch /smoke' 2>/dev/null; then
     fail "filesystem di $svc scrivibile: read_only non applicato"
   fi

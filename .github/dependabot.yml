@@ -45,6 +45,7 @@ updates:
     directories:
       - "/services/tinn-gateway"
       - "/services/docgen"
+      - "/services/normattiva-gateway"
     schedule:
       interval: "daily"
       time: "01:00"
@@ -70,6 +71,7 @@ updates:
       - "/apps/frontend-admin"
       - "/services/tinn-gateway"
       - "/services/docgen"
+      - "/services/normattiva-gateway"
     schedule:
       interval: "daily"
       time: "01:00"

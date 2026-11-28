@@ -2,9 +2,9 @@
 
 > **Ereditata da ComunicaPA (2026-11-26).** In AttiPA non ci sono ancora Postgres/Redis
 > (niente `images`/`integration-tests`) né test e2e Playwright: i job corrispondenti sono
-> stati tolti da `tests.yml` e `release.yml`. I servizi Python sono `tinn-gateway` e `docgen`
+> stati tolti da `tests.yml` e `release.yml`. I servizi Python sono `tinn-gateway`, `docgen` e `normattiva-gateway`
 > (job `python-tests`, matrice); l'autofix pip copre `services/docgen` (unico `pip.dir`),
-> `tinn-gateway` è aggiornato da Dependabot. Le voci sotto che citano pdf-extractor,
+> `tinn-gateway` e `normattiva-gateway` sono aggiornati da Dependabot. Le voci sotto che citano pdf-extractor,
 > frontend-citizen, e2e o Postgres descrivono ComunicaPA.
 
 Riferimento per la supply chain di AttiPA (stato al 2026-11-03) e checklist per

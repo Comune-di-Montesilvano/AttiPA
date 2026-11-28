@@ -134,7 +134,7 @@ jobs:
             echo "check=$check"
             echo "code_changed=$code_changed"
             echo "reasons=$(jq -cn --arg r "$reason" \
-              '{backend: $r, "frontend-admin": $r, "tinn-gateway": $r, "docgen": $r}')"
+              '{backend: $r, "frontend-admin": $r, "tinn-gateway": $r, "docgen": $r, "normattiva-gateway": $r}')"
             echo "version=${version:-dev}"
             echo "auto_tag=latest-$(date -u +%Y%m%d)"
             # Data del giorno: invalida una volta al giorno il layer `apk/apt upgrade` dei
@@ -183,6 +183,8 @@ jobs:
             dockerfile: services/tinn-gateway/Dockerfile
           - app: docgen
             dockerfile: services/docgen/Dockerfile
+          - app: normattiva-gateway
+            dockerfile: services/normattiva-gateway/Dockerfile
     env:
       IMAGE: ghcr.io/comune-di-montesilvano/attipa-${{ matrix.app }}
     permissions:
@@ -468,7 +470,7 @@ jobs:
       - name: Avvio stack
         run: |
           set -euo pipefail
-          for app in backend frontend-admin tinn-gateway docgen; do
+          for app in backend frontend-admin tinn-gateway docgen normattiva-gateway; do
             img=ghcr.io/comune-di-montesilvano/attipa-$app
             digest=$(cat "handoff/release-$app/digest")
             docker pull -q "$img@$digest"
@@ -504,7 +506,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [backend, frontend-admin, tinn-gateway, docgen]
+        app: [backend, frontend-admin, tinn-gateway, docgen, normattiva-gateway]
     env:
       IMAGE: ghcr.io/comune-di-montesilvano/attipa-${{ matrix.app }}
     permissions:
