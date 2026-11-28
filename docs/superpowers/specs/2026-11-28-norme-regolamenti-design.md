@@ -93,8 +93,10 @@ assistente / MCP ──► backend: strumenti norme_cerca, norme_articolo
 - `POST /fetch {urn, date?}` → `{markdown, title, dataGU, codiceRedaz, dataVigenza, urnCanonica}`.
   `date` assente = vigente oggi.
 - Usa la libreria `normattiva2md` (MIT, PyPI) dietro un modulo nostro (`app/source.py`), così si
-  sostituisce se Normattiva cambia. Strade: link `caricaAKN` del permalink, poi API open data
-  `api.normattiva.it/.../bff-opendata/v1` (ZIP con le versioni `VIGENZA_*`).
+  sostituisce se Normattiva cambia. Solo il link `caricaAKN` del permalink: il fallback open data
+  della libreria cerca per numero e anno (può dare un altro atto) e il polling dura minuti
+  (revisione PR 2). L'URN dell'XML deve coincidere con quello chiesto: Normattiva risolve gli URN
+  in modo largo.
 - Nessuno stato: la lista delle leggi e le versioni stanno in Postgres.
 - Rete: `attipa-net` + una rete con uscita; nessuna porta. User-Agent generico, una richiesta alla
   volta, pausa tra le richieste.
