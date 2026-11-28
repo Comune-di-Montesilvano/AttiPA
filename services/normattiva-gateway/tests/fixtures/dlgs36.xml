@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+  <act name="decreto.legislativo">
+    <meta>
+      <identification source="#normattiva">
+        <FRBRWork><FRBRthis value="/akn/it/act/decretoLegislativo/stato/2023-03-31/36/!main"/>
+          <FRBRuri value="/akn/it/act/decretoLegislativo/stato/2023-03-31/36/!main"/>
+          <FRBRalias name="urn:nir" value="urn:nir:stato:decreto.legislativo:2023-03-31;36"/>
+          <FRBRdate date="2023-03-31" name=""/><FRBRauthor href="#"/><FRBRcountry value="it"/></FRBRWork>
+      </identification>
+    </meta>
+    <preface><docTitle>Codice dei contratti pubblici di prova.</docTitle></preface>
+    <body>
+      <chapter eId="capo_1"><heading>Capo I PRINCIPI</heading>
+        <article eId="art_1"><num>Art. 1.</num><heading>Principio del risultato</heading>
+          <paragraph eId="art_1-com_1"><num>1.</num><content><p>Le stazioni appaltanti perseguono il risultato.</p></content></paragraph>
+          <paragraph eId="art_1-com_2"><num>2.</num><content><p>((Testo modificato)).</p></content></paragraph>
+        </article>
+        <article eId="art_2"><num>Art. 2-bis.</num><heading>Fiducia</heading>
+          <paragraph eId="art_2-com_1"><num>1.</num><content><p>Il codice si fonda sulla fiducia.</p></content></paragraph>
+        </article>
+      </chapter>
+    </body>
+  </act>
+</akomaNtoso>
