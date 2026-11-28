@@ -7,6 +7,7 @@ import {
   NotFoundException,
   type OnApplicationShutdown,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull, QueryFailedError, type EntityManager } from 'typeorm';
 import type {
@@ -20,6 +21,7 @@ import type {
   NormaSyncResult,
   NormaVersionInfo,
 } from '@attipa/shared-types';
+import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
 import { DocumentChunk } from '../entities/document-chunk.entity.js';
 import { DocumentVersion } from '../entities/document-version.entity.js';
@@ -82,13 +84,17 @@ export class NormeService implements OnApplicationShutdown {
   /** Embedding in coda, uno alla volta: una pubblicazione non aspetta il modello. */
   private queue: Promise<void> = Promise.resolve();
   private stopping = false;
+  private readonly queryEmbedTimeoutMs: number;
 
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
     private readonly docgen: DocgenClient,
     private readonly normattiva: NormattivaClient,
     private readonly llm: LlmService,
-  ) {}
+    config: ConfigService<AppConfiguration, true>,
+  ) {
+    this.queryEmbedTimeoutMs = config.get('norme', { infer: true }).queryEmbedTimeoutMs;
+  }
 
   async onApplicationShutdown(): Promise<void> {
     this.stopping = true;
@@ -202,7 +208,8 @@ export class NormeService implements OnApplicationShutdown {
     let semantic: { id: string }[] = [];
     if (this.llm.embedModel) {
       try {
-        const [vector] = await this.llm.embed([q]);
+        // Timeout breve: un endpoint lento o occupato dalla coda non blocca la ricerca.
+        const [vector] = await this.llm.embed([q], this.queryEmbedTimeoutMs);
         semantic = (await this.ds.query(
           `${scope} AND c.embedding IS NOT NULL AND c.embedding_model = $4
            ORDER BY c.embedding <=> $3::vector, c.id LIMIT ${CANDIDATES}`,
@@ -260,7 +267,14 @@ export class NormeService implements OnApplicationShutdown {
   async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail> {
     const text = await this.normattiva.fetch(ref);
     const docs = this.ds.getRepository(Document);
-    if (await docs.exists({ where: { normattivaUrn: text.urn } })) throw new ConflictException('Legge già presente');
+    const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
+    if (existing && !existing.archivedAt) throw new ConflictException('Legge già presente');
+    if (existing) {
+      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato).
+      await docs.update(existing.id, { archivedAt: null });
+      await this.syncLaw(existing, text);
+      return this.detail(user, existing.id);
+    }
     const id = randomUUID();
     let versionId = '';
     try {
@@ -332,8 +346,8 @@ export class NormeService implements OnApplicationShutdown {
     return result;
   }
 
-  private async syncLaw(doc: Document): Promise<boolean> {
-    const text = await this.normattiva.fetch(doc.normattivaUrn!);
+  private async syncLaw(doc: Document, fetched?: NormattivaText): Promise<boolean> {
+    const text = fetched ?? (await this.normattiva.fetch(doc.normattivaUrn!));
     const versions = this.ds.getRepository(DocumentVersion);
     const latest = await versions.findOne({ where: { documentId: doc.id, status: 'published' }, order: { validFrom: 'DESC' } });
     if (latest?.sourceHash === text.sha256) return false;
@@ -409,9 +423,17 @@ export class NormeService implements OnApplicationShutdown {
     return v;
   }
 
+  /** Bozza bloccata per la transazione: modifica e pubblicazione non si sovrappongono. */
+  private async lockDraft(em: EntityManager, id: string): Promise<DocumentVersion> {
+    const v = await em.findOne(DocumentVersion, { where: { id }, lock: { mode: 'pessimistic_write' } });
+    if (!v) throw new NotFoundException('Versione non trovata');
+    if (v.status !== 'draft') throw new ConflictException('Versione già pubblicata: caricare una nuova versione');
+    return v;
+  }
+
   async updateDraft(id: string, dto: { title?: string; reference?: string; validFrom?: string; markdown?: string }): Promise<NormaDraft> {
-    const v = await this.draftOrFail(id);
     await this.ds.transaction(async (em) => {
+      const v = await this.lockDraft(em, id);
       if (dto.title !== undefined || dto.reference !== undefined) {
         await em.update(Document, v.documentId, {
           ...(dto.title !== undefined ? { title: dto.title } : {}),
@@ -419,7 +441,7 @@ export class NormeService implements OnApplicationShutdown {
         });
       }
       if (dto.validFrom !== undefined || dto.markdown !== undefined) {
-        await em.update(DocumentVersion, id, {
+        await em.update(DocumentVersion, { id, status: 'draft' }, {
           ...(dto.validFrom !== undefined ? { validFrom: dto.validFrom } : {}),
           ...(dto.markdown !== undefined ? { markdown: dto.markdown } : {}),
         });
@@ -429,11 +451,13 @@ export class NormeService implements OnApplicationShutdown {
   }
 
   async publish(id: string): Promise<NormaPublishResult> {
-    const v = await this.draftOrFail(id);
-    if (!v.validFrom) throw new BadRequestException('Indicare la data da cui il testo è vigente');
     let chunks = 0;
+    let validFrom: string | null = null;
     try {
       await this.ds.transaction(async (em) => {
+        const v = await this.lockDraft(em, id);
+        validFrom = v.validFrom;
+        if (!v.validFrom) throw new BadRequestException('Indicare la data da cui il testo è vigente');
         const clash = await em.exists(DocumentVersion, { where: { documentId: v.documentId, validFrom: v.validFrom!, status: 'published' } });
         if (clash) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
         const updated = await em.update(DocumentVersion, { id, status: 'draft' }, { status: 'published', publishedAt: new Date() });
@@ -442,7 +466,7 @@ export class NormeService implements OnApplicationShutdown {
         if (chunks === 0) throw new BadRequestException('Nessun testo da pubblicare');
       });
     } catch (e) {
-      if (isUniqueViolation(e)) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
+      if (isUniqueViolation(e)) throw new ConflictException(`Esiste già una versione vigente dal ${validFrom}`);
       throw e;
     }
     this.enqueue([id]);
@@ -498,7 +522,7 @@ export class NormeService implements OnApplicationShutdown {
       .catch((e: unknown) => this.log.warn(`Embedding non riuscito: ${e instanceof Error ? e.message : String(e)}`));
   }
 
-  /** Embedding dei chunk senza vettore del modello attuale. Il primo errore ferma il giro. */
+  /** Embedding dei chunk senza vettore del modello attuale; un errore salta solo la sua versione. */
   private async embedVersions(versionIds: string[]): Promise<void> {
     const model = this.llm.embedModel;
     for (const versionId of versionIds) {
@@ -509,15 +533,20 @@ export class NormeService implements OnApplicationShutdown {
          ORDER BY c.ordinal`,
         [versionId, model],
       )) as { id: string; title: string; heading: string; text: string }[];
-      for (let i = 0; i < chunks.length; i += EMBED_BATCH) {
-        if (this.stopping) return;
-        const batch = chunks.slice(i, i + EMBED_BATCH);
-        const vectors = await this.llm.embed(batch.map((c) => `${c.title}\n${c.heading}\n${c.text}`));
-        await this.ds.query(
-          `UPDATE document_chunks c SET embedding = u.e::vector, embedding_model = $3
-           FROM unnest($1::uuid[], $2::text[]) AS u(id, e) WHERE c.id = u.id`,
-          [batch.map((c) => c.id), vectors.map((v) => `[${v.join(',')}]`), model],
-        );
+      try {
+        for (let i = 0; i < chunks.length; i += EMBED_BATCH) {
+          if (this.stopping) return;
+          const batch = chunks.slice(i, i + EMBED_BATCH);
+          const vectors = await this.llm.embed(batch.map((c) => `${c.title}\n${c.heading}\n${c.text}`));
+          await this.ds.query(
+            `UPDATE document_chunks c SET embedding = u.e::vector, embedding_model = $3
+             FROM unnest($1::uuid[], $2::text[]) AS u(id, e) WHERE c.id = u.id`,
+            [batch.map((c) => c.id), vectors.map((v) => `[${v.join(',')}]`), model],
+          );
+        }
+      } catch (e) {
+        // Una versione che il modello rifiuta non ferma le altre.
+        this.log.warn(`Embedding della versione ${versionId} non riuscito: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
   }

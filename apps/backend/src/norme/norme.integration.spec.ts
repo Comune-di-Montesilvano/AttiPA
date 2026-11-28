@@ -32,6 +32,10 @@ const fake = {
   laws: new Map<string, FakeLaw>(),
   gatewayDown: new Set<string>(),
   embedDown: false,
+  /** Ritardo delle risposte di embedding a un solo testo (domanda di ricerca). */
+  queryEmbedDelayMs: 0,
+  /** Testi che il modello rifiuta (500) sempre. */
+  rejectText: '',
   embedCalls: 0,
   docgenMarkdown: '# Regolamento incentivi\n\n#### Art. 1 – Oggetto\n\nIl fondo incentivi è ripartito.\n\n#### Art. 2\n\nAltro.\n',
 };
@@ -66,6 +70,11 @@ function fakeServices(): Server {
         fake.embedCalls++;
         if (fake.embedDown) return send(500, { error: 'giù' });
         const { input } = JSON.parse(raw.toString()) as { input: string[] };
+        if (fake.rejectText && input.some((t) => t.includes(fake.rejectText))) return send(500, { error: 'rifiutato' });
+        if (input.length === 1 && fake.queryEmbedDelayMs) {
+          setTimeout(() => send(200, { data: input.map((t, index) => ({ index, embedding: vector(t) })) }), fake.queryEmbedDelayMs);
+          return;
+        }
         return send(200, { data: input.map((t, index) => ({ index, embedding: vector(t) })) });
       }
       send(404, {});
@@ -121,6 +130,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     vi.stubEnv('LLM_BASE_URL', `${url}/v1`);
     vi.stubEnv('LLM_MODEL', 'chat');
     vi.stubEnv('LLM_EMBED_MODEL', 'emb');
+    vi.stubEnv('NORME_QUERY_EMBED_TIMEOUT_MS', '300');
     const { AppModule } = await import('../app.module.js');
     const { setupApp } = await import('../setup-app.js');
     const { NormeService } = await import('./norme.service.js');
@@ -150,6 +160,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
   beforeEach(() => {
     fake.embedDown = false;
+    fake.queryEmbedDelayMs = 0;
+    fake.rejectText = '';
     fake.gatewayDown.clear();
   });
 
@@ -305,6 +317,81 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     await idle();
     const [{ n }] = (await ds.query(`SELECT count(*)::int AS n FROM document_chunks WHERE embedding_model IS DISTINCT FROM 'emb'`)) as { n: number }[];
     expect(n).toBe(0);
+  });
+
+  it('endpoint embedding lento: la ricerca ripiega sulle parole senza aspettare', async () => {
+    fake.queryEmbedDelayMs = 5000;
+    const start = Date.now();
+    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
+    expect(r.status).toBe(200);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(r.body.some((h) => h.article === '4')).toBe(true);
+  });
+
+  it('testo grande: pubblicato a lotti, chunk entro il limite, tutti con embedding', async () => {
+    const commi = Array.from({ length: 1200 }, (_, i) => `${i + 1}. ${'Disposizione del testo unico molto lungo. '.repeat(20).trim()}`);
+    fake.docgenMarkdown = `# Testo unico\n\n#### Art. 1\n\n${commi.join('\n\n')}\n`;
+    const v = await upload(admin);
+    const pub = await publish(v.body.id, '2025-02-01');
+    expect(pub.status).toBe(201);
+    expect(pub.body.chunks).toBeGreaterThan(500);
+    await idle();
+    const d = await api<NormaDetail>(`/norme/${v.body.documentId}`, operator);
+    expect(d.body).toMatchObject({ chunks: pub.body.chunks, embedded: pub.body.chunks });
+    const { DataSource } = await import('typeorm');
+    const [{ max }] = (await app.get(DataSource).query(`SELECT max(length(text))::int AS max FROM document_chunks WHERE version_id = $1`, [v.body.id])) as { max: number }[];
+    expect(max).toBeLessThanOrEqual(2000);
+    fake.docgenMarkdown = '# Regolamento incentivi\n\n#### Art. 1 – Oggetto\n\nIl fondo incentivi è ripartito.\n\n#### Art. 2\n\nAltro.\n';
+  }, 60000);
+
+  it('ricalcolo: una versione che il modello rifiuta non blocca le altre', async () => {
+    fake.embedDown = true;
+    const docs: string[] = [];
+    for (const text of ['Testo RIFIUTATO dal modello.', 'Primo accettato.', 'Secondo accettato.', 'Terzo accettato.', 'Quarto accettato.']) {
+      fake.docgenMarkdown = `# Ricalcolo\n\n#### Art. 1\n\n${text}\n`;
+      const v = await upload(admin);
+      await publish(v.body.id, '2025-02-01');
+      docs.push(v.body.documentId);
+    }
+    await idle();
+    fake.embedDown = false;
+    fake.rejectText = 'RIFIUTATO';
+    await post('/norme/embedding/ricalcola', admin);
+    await idle();
+    const embedded = await Promise.all(docs.map(async (id) => (await api<NormaDetail>(`/norme/${id}`, operator)).body.embedded));
+    expect(embedded).toEqual([0, 1, 1, 1, 1]);
+    fake.docgenMarkdown = '# Regolamento incentivi\n\n#### Art. 1 – Oggetto\n\nIl fondo incentivi è ripartito.\n\n#### Art. 2\n\nAltro.\n';
+  });
+
+  it('bozza modificata mentre si pubblica: chunk sempre uguali al testo pubblicato', async () => {
+    const { DataSource } = await import('typeorm');
+    const ds = app.get(DataSource);
+    for (let i = 0; i < 15; i++) {
+      const v = await upload(admin);
+      await api(`/norme/versioni/${v.body.id}`, admin, { method: 'PUT', body: JSON.stringify({ validFrom: '2025-02-01' }) });
+      await Promise.all([
+        post(`/norme/versioni/${v.body.id}/pubblica`, admin),
+        api(`/norme/versioni/${v.body.id}`, admin, { method: 'PUT', body: JSON.stringify({ markdown: `# Nuovo\n\n#### Art. 9\n\nTesto NUOVO ${i}.\n` }) }),
+      ]);
+      const [row] = (await ds.query(
+        `SELECT v.status, v.markdown, coalesce(string_agg(c.text, '|'), '') AS chunks FROM document_versions v
+         LEFT JOIN document_chunks c ON c.version_id = v.id WHERE v.id = $1 GROUP BY v.id`,
+        [v.body.id],
+      )) as { status: string; markdown: string; chunks: string }[];
+      if (row!.status === 'published') {
+        for (const t of row!.chunks.split('|')) expect(row!.markdown, `giro ${i}`).toContain(t);
+      }
+    }
+  }, 60000);
+
+  it('legge archiviata: aggiunta di nuovo, torna visibile', async () => {
+    const a = (await api<NormaSummary[]>('/norme?kind=legge', admin)).body.find((n) => n.title === 'Legge di prova A')!;
+    expect((await post(`/norme/${a.id}/archivia`, admin)).status).toBe(204);
+    const again = await post<NormaDetail>('/norme/normattiva', admin, { ref: URN_A });
+    expect(again.status).toBe(201);
+    expect(again.body.id).toBe(a.id);
+    expect((await api<NormaSummary[]>('/norme?kind=legge', operator)).body.some((n) => n.id === a.id)).toBe(true);
+    expect((await post('/norme/normattiva', admin, { ref: URN_A })).status).toBe(409);
   });
 
   it('archiviazione', async () => {

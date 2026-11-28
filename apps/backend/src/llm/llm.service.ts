@@ -27,13 +27,13 @@ export class LlmService {
     return this.cfg.embedModel;
   }
 
-  /** Embedding a lotti di EMBED_BATCH testi. */
-  async embed(texts: string[]): Promise<number[][]> {
+  /** Embedding a lotti di EMBED_BATCH testi; `timeoutMs` per chiamata (default LLM_TIMEOUT_MS). */
+  async embed(texts: string[], timeoutMs?: number): Promise<number[][]> {
     if (!this.provider) throw new LlmError(this.configError() ?? 'Provider non disponibile');
     if (!this.cfg.embedModel) throw new LlmError('LLM_EMBED_MODEL non configurato');
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += EMBED_BATCH) {
-      out.push(...(await this.provider.embed(this.cfg.embedModel, texts.slice(i, i + EMBED_BATCH))));
+      out.push(...(await this.provider.embed(this.cfg.embedModel, texts.slice(i, i + EMBED_BATCH), timeoutMs)));
     }
     return out;
   }

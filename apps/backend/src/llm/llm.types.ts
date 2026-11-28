@@ -38,7 +38,7 @@ export interface LlmProvider {
   /** Modelli offerti dall'endpoint. */
   models(): Promise<string[]>;
   /** Un vettore per testo, nello stesso ordine. */
-  embed(model: string, texts: string[]): Promise<number[][]>;
+  embed(model: string, texts: string[], timeoutMs?: number): Promise<number[][]>;
 }
 
 export class LlmError extends Error {

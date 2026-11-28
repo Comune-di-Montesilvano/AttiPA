@@ -55,6 +55,8 @@ export interface AppConfiguration {
   norme: {
     /** Ora (Europe/Rome) del controllo giornaliero delle leggi su Normattiva. */
     syncHour: number;
+    /** Attesa massima dell'embedding della domanda di ricerca, poi solo full-text. */
+    queryEmbedTimeoutMs: number;
   };
 }
 
@@ -103,5 +105,6 @@ export default (): AppConfiguration => ({
   normattivaGatewayUrl: process.env['NORMATTIVA_GATEWAY_URL'] || 'http://normattiva-gateway:8000',
   norme: {
     syncHour: Number(process.env['NORME_SYNC_HOUR'] || 5),
+    queryEmbedTimeoutMs: Number(process.env['NORME_QUERY_EMBED_TIMEOUT_MS'] || 5000),
   },
 });

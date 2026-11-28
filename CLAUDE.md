@@ -196,7 +196,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   a lotti di 32: la pubblicazione non aspetta il modello. Stato in `GET /norme/:id` (`chunks`, `embedded`). Endpoint
   giù o modello cambiato → `POST /norme/embedding/ricalcola`. Coseno solo tra vettori dello stesso `embedding_model`.
 - Ricerca `GET /norme/cerca?q=&data=&kind=&limit=`: `websearch_to_tsquery('italian')` + coseno esatto (top 50 ciascuno),
-  fusione RRF (k = 60). Senza modello o con l'endpoint giù: solo full-text.
+  fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text.
+- Bozze: modifica e pubblicazione bloccano la riga (`FOR UPDATE`). Legge archiviata aggiunta di nuovo → ripristinata.
 - JSON fino a 10 MB (`setup-app.ts`, usato anche dai test): le bozze in Markdown superano i 100 kB di Express.
 
 ## Sviluppo

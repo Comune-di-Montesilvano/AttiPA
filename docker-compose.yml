@@ -102,6 +102,7 @@ services:
       DOCGEN_URL: http://docgen:8000
       NORMATTIVA_GATEWAY_URL: http://normattiva-gateway:8000
       NORME_SYNC_HOUR: ${NORME_SYNC_HOUR:-}
+      NORME_QUERY_EMBED_TIMEOUT_MS: ${NORME_QUERY_EMBED_TIMEOUT_MS:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai-compatible}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
