@@ -299,6 +299,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     await ds.query(`UPDATE document_chunks SET embedding = '[1,0]'::vector, embedding_model = 'vecchio' WHERE ordinal = 0`);
     const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('compensi tecnici')}`, operator);
     expect(r.status).toBe(200);
+    // L'art. 5 si trova solo col vettore: un errore di dimensione farebbe ripiegare sul full-text.
+    expect(r.body.some((h) => h.article === '5' && h.text.includes('consuntivo'))).toBe(true);
     expect((await post<{ chunks: number }>('/norme/embedding/ricalcola', admin)).body.chunks).toBeGreaterThan(0);
     await idle();
     const [{ n }] = (await ds.query(`SELECT count(*)::int AS n FROM document_chunks WHERE embedding_model IS DISTINCT FROM 'emb'`)) as { n: number }[];
