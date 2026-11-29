@@ -205,4 +205,6 @@ export interface NormaArticle {
   /** Percorso dei titoli: «Capo II › Art. 12 – Incentivi». */
   heading: string;
   text: string;
+  /** Avvisi sul testo restituito (es. altri articoli con lo stesso numero). */
+  note?: string;
 }

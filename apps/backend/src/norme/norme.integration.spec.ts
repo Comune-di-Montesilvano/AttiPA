@@ -406,10 +406,22 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(long.text.startsWith('1. Disposizione')).toBe(true);
     expect(long.text).toContain('\n\n1200. Disposizione');
 
-    await expect(svc.article('Regolamento ricerca', '4', '2025-04-01')).rejects.toThrow(/non vigente|nessun documento/i);
+    await expect(svc.article('Regolamento ricerca', '4', '2025-04-01')).rejects.toThrow(/vigente dal 2025-05-01/);
     await expect(svc.article('Regolamento ricerca', '99')).rejects.toThrow(/art\. 99/i);
     await expect(svc.article('Regolamento incentivi', '1')).rejects.toThrow(/più documenti/i);
     await expect(svc.article('tributi locali', '1')).rejects.toThrow(/nessun documento/i);
+    await expect(svc.article('Regolamento incentivi', '1')).rejects.toThrow(/\(id [0-9a-f-]{36}\)/);
+    await expect(svc.article('tributi locali', '1')).rejects.toThrow(/Documenti vigenti: Legge di prova A .* \(id [0-9a-f-]{36}\)/);
+  });
+
+  it('numerazione che riparte: primo articolo, nota con gli altri', async () => {
+    fake.docgenMarkdown = '# Disciplinare servizi\n\n## Parte I\n\n#### Art. 1 – Oggetto\n\nPrima parte.\n\n#### Art. 2\n\nAltro.\n\n## Parte II\n\n#### Art. 1 – Oggetto della seconda parte\n\nSeconda parte.\n';
+    const v = await upload(admin);
+    await publish(v.body.id, '2025-06-01');
+    const a1 = await svc.article('Disciplinare servizi', '1');
+    expect(a1.text).toBe('Prima parte.');
+    expect(a1.note).toMatch(/Parte II/);
+    expect((await svc.article('Disciplinare servizi', '2')).note).toBeUndefined();
   });
 
   it('ricerca: come è stato trovato ogni passaggio', async () => {

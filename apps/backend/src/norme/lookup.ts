@@ -5,7 +5,10 @@
 
 const SUFFIXES = 'bis|ter|quater|quinquies|sexies|septies|octies|novies|[a-z]*ies';
 const ARTICLE_RE = new RegExp(`^(\\d+)\\s*-?\\s*(${SUFFIXES})?((?:\\.\\d+)*)$`);
-const STOPWORDS = new Set(['del', 'dei', 'della', 'delle', 'dello', 'degli', 'per', 'con', 'sul', 'sulla', 'nel', 'nella', 'testo']);
+const STOPWORDS = new Set(
+  ('del dei della delle dello degli dell agli all alle allo dal dai dalla dalle dagli nel nei nella nelle nell sul sui sulla '
+    + 'sulle sugli sull per con tra fra gli una uno che testo sensi comunale comunali ente').split(' '),
+);
 
 /** «art. 12 bis», «12bis», «Articolo 12-Bis» → «12-bis»; «Articolo unico» → «unico»; altro → null. */
 export function normalizeArticle(input: string): string | null {
@@ -40,9 +43,11 @@ const tokens = (s: string): string[] =>
     .filter(Boolean);
 
 /**
- * Documenti che corrispondono a una descrizione. I numeri della domanda (numero e anno
- * dell'atto) devono esserci tutti negli estremi o nel titolo; senza numeri devono esserci tutte
- * le parole. Conta una parola per ogni parola trovata (anche al plurale o abbreviata).
+ * Documenti che corrispondono a una descrizione, ordinati per punteggio. I numeri della domanda
+ * (numero e anno dell'atto) devono esserci tutti: negli estremi valgono più che nel titolo, così un
+ * regolamento che cita «legge 241/1990» non prende il posto della legge. Poi conta ogni parola
+ * della domanda trovata (anche al plurale o abbreviata); senza numeri basta una parola, e a pari
+ * punteggio decide chi chiama (ambiguità).
  */
 export function matchDocuments<T extends { id: string; title: string; reference: string }>(
   query: string,
@@ -54,16 +59,17 @@ export function matchDocuments<T extends { id: string; title: string; reference:
   const out: { id: string; score: number }[] = [];
   for (const d of docs) {
     const dt = tokens(`${d.reference} ${d.title}`);
-    const dn = new Set(dt.filter((t) => /^\d+$/.test(t)).map(Number));
-    if (!numbers.every((n) => dn.has(n))) continue;
+    const nums = (ts: string[]) => new Set(ts.filter((t) => /^\d+$/.test(t)).map(Number));
+    const inRef = nums(tokens(d.reference));
+    const inAll = nums(dt);
+    const level = numbers.every((n) => inRef.has(n)) ? 2 : numbers.every((n) => inAll.has(n)) ? 1 : 0;
+    if (numbers.length > 0 && level === 0) continue;
     const dw = dt.filter((t) => !/^\d+$/.test(t));
     const hits = words.filter((w) => {
       const stem = w.slice(0, Math.max(3, w.length - 2));
       return dw.some((t) => t.startsWith(stem));
     }).length;
-    // Senza numeri tutte le parole devono esserci: «regolamento ricerca» non è «regolamento incentivi».
-    if (numbers.length === 0 && hits < words.length) continue;
-    const score = numbers.length * 10 + hits;
+    const score = (numbers.length > 0 ? level * 100 : 0) + hits;
     if (score > 0) out.push({ id: d.id, score });
   }
   return out.sort((a, b) => b.score - a.score);

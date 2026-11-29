@@ -1,13 +1,9 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import type { AssistantStep, DocumentKind } from '@attipa/shared-types';
 import type { ToolOutcome } from '../tools/tinn-tools.service.js';
-import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
 import { parseToolDate } from './lookup.js';
 import { NormeService } from './norme.service.js';
 import { NORME_ARTICOLO, NORME_CERCA, SEARCH_KINDS, SEARCH_LIMIT, articleForModel, searchForModel } from './norme-tools.js';
-
-/** Spazio per i campi del risultato oltre al testo dell'articolo. */
-const ARTICLE_TEXT_CHARS = MAX_CHARS_TO_MODEL - 1500;
 
 function text(args: Record<string, unknown>, name: string, opts: { required: boolean; min?: number; max?: number }): string | undefined {
   const v = args[name];
@@ -53,7 +49,15 @@ export class NormeToolsService {
           limit: SEARCH_LIMIT,
         });
         step.rows = hits.length;
-        return { text: JSON.stringify(searchForModel(hits)), step };
+        // Data anteriore ai testi caricati: dirlo, invece di un elenco vuoto che sembra «nessuna norma».
+        let note: string | undefined;
+        if (hits.length === 0 && data) {
+          const [later] = await this.norme.search(domanda, { ...(tipo ? { kind: tipo as DocumentKind } : {}), limit: 1 });
+          if (later) {
+            note = `Nessun testo vigente al ${data}. Ci sono risultati in versioni successive (es. «${later.title}» vigente dal ${later.validFrom}): versioni precedenti non caricate.`;
+          }
+        }
+        return { text: searchForModel(hits, note), step };
       }
       if (name === NORME_ARTICOLO) {
         const documento = text(args, 'documento', { required: true, max: 300 })!;
@@ -62,7 +66,7 @@ export class NormeToolsService {
         step.params = { documento, articolo, ...(data ? { data } : {}) };
         const a = await this.norme.article(documento, articolo, data);
         step.rows = 1;
-        return { text: JSON.stringify(articleForModel(a, ARTICLE_TEXT_CHARS)), step };
+        return { text: articleForModel(a), step };
       }
       throw new Error(`strumento inesistente: ${name}`);
     } catch (e) {

@@ -56,6 +56,7 @@ describe('strumenti norme', () => {
     expect(norme.search).toHaveBeenCalledWith('principio del risultato', { date: '2025-03-01', kind: 'legge', limit: 8 });
     const body = JSON.parse(out.text);
     expect(body.risultati[0]).toEqual({
+      id: 'd1',
       documento: 'Codice dei contratti pubblici',
       estremi: 'D.Lgs. 31/03/2023, n. 36',
       tipo: 'legge',
@@ -110,6 +111,7 @@ describe('strumenti norme', () => {
     const out = await svc.run('norme_articolo', { documento: 'regolamento incentivi', articolo: 4, data: '2026-01-15' });
     expect(norme.article).toHaveBeenCalledWith('regolamento incentivi', '4', '2026-01-15');
     expect(JSON.parse(out.text)).toEqual({
+      id: 'r1',
       documento: 'Regolamento incentivi funzioni tecniche',
       estremi: 'DGC n. 291 del 07/11/2025',
       tipo: 'regolamento',
@@ -123,6 +125,32 @@ describe('strumenti norme', () => {
     const missing = tools({ article: vi.fn().mockRejectedValue(new NotFoundException('«regolamento» corrisponde a più documenti: A; B')) });
     const err = await missing.svc.run('norme_articolo', { documento: 'regolamento', articolo: '1' });
     expect(JSON.parse(err.text)).toEqual({ error: '«regolamento» corrisponde a più documenti: A; B' });
+  });
+
+  it('limite sul JSON: titoli lunghi e testi pieni di a capo e virgolette', async () => {
+    const heavy = hit({ title: 'T'.repeat(800), heading: 'H'.repeat(300), matchedBy: ['significato'], text: '"a"\n'.repeat(500) });
+    const { svc } = tools({ search: vi.fn().mockResolvedValue(Array.from({ length: 8 }, () => heavy)) });
+    const out = await svc.run('norme_cerca', { domanda: 'tutto' });
+    expect(out.text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    expect(JSON.parse(out.text).risultati.length).toBeGreaterThan(0);
+    const art = tools({ article: vi.fn().mockResolvedValue({ ...article, title: 'T'.repeat(800), text: '"b"\n'.repeat(4000) }) });
+    const a = await art.svc.run('norme_articolo', { documento: 'x', articolo: '1' });
+    expect(a.text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    expect(JSON.parse(a.text).nota).toMatch(/tagliato/);
+  });
+
+  it('norme_cerca con data anteriore ai testi caricati: nota invece di un elenco vuoto muto', async () => {
+    const search = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([hit()]);
+    const { svc } = tools({ search });
+    const body = JSON.parse((await svc.run('norme_cerca', { domanda: 'risultato', data: '01/03/2025' })).text);
+    expect(body.risultati).toEqual([]);
+    expect(body.nota).toMatch(/vigente dal 2026-11-28/);
+    expect(search).toHaveBeenLastCalledWith('risultato', { limit: 1 });
+  });
+
+  it('norme_articolo: nota del servizio riportata (numerazione ripetuta)', async () => {
+    const { svc } = tools({ article: vi.fn().mockResolvedValue({ ...article, note: 'Altri articoli 1: Parte II' }) });
+    expect(JSON.parse((await svc.run('norme_articolo', { documento: 'x', articolo: '1' })).text).nota).toContain('Parte II');
   });
 
   it('norme_articolo: articolo lunghissimo tagliato entro il limite, con nota', async () => {
