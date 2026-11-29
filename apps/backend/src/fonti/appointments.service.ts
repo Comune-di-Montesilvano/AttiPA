@@ -60,8 +60,9 @@ export class AppointmentsService {
     if (dto.orgUnitId) {
       const u = await em.getRepository(OrgUnit).findOne({ where: { id: dto.orgUnitId }, lock: { mode: 'pessimistic_write' } });
       if (!u) throw new BadRequestException('Struttura non trovata');
-    } else {
-      // Ruoli unici senza struttura: lock consultivo per ruolo fino a fine transazione.
+    }
+    if (!RUOLI_PER_STRUTTURA.includes(dto.role)) {
+      // Ruoli unici nell'ente (con o senza struttura): lock consultivo per ruolo fino a fine transazione.
       await em.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`appointments:${dto.role}`]);
     }
   }
@@ -76,7 +77,7 @@ export class AppointmentsService {
     return this.ds.transaction(async (em) => {
       await this.lock(em, dto);
       const repo = em.getRepository(Appointment);
-      const unique = perUnit || (RUOLI_UNICI.includes(dto.role) && !dto.orgUnitId);
+      const unique = perUnit || RUOLI_UNICI.includes(dto.role);
       if (unique && !dto.interim) {
         const candidates = perUnit
           ? await repo.find({ where: RUOLI_PER_STRUTTURA.map((role) => ({ role, orgUnitId: dto.orgUnitId!, interim: false })) })

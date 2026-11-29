@@ -170,7 +170,10 @@ export class SourcesService {
         const s = await em.getRepository(Source).findOne({ where: { id: sourceId }, lock: { mode: 'pessimistic_write' } });
         if (!s) throw new NotFoundException('Fonte non trovata');
         const repo = em.getRepository(SourceVersion);
-        const others = (await repo.findBy({ sourceId })).filter((o) => o.id !== id);
+        const all = await repo.findBy({ sourceId });
+        const cur = id ? all.find((o) => o.id === id) : undefined;
+        if (id && !cur) throw new NotFoundException('Versione non trovata');
+        const others = all.filter((o) => o.id !== id);
         const selfId = id ?? randomUUID();
 
         let periodFrom: number | null = null;
@@ -193,6 +196,8 @@ export class SourcesService {
         }
 
         let closePrevious: SourceVersion | null = null;
+        // In modifica, la precedente chiusa da questa versione segue la nuova data di inizio.
+        const chained = cur ? others.find((o) => o.validTo === addDays(cur.validFrom, -1)) : undefined;
         if (s.validity === 'continua') {
           const end = (v: { validTo: string | null }) => v.validTo ?? '9999-12-31';
           const newEnd = dto.validTo ?? '9999-12-31';
@@ -200,13 +205,20 @@ export class SourcesService {
             const overlaps = o.validFrom <= newEnd && dto.validFrom <= end(o);
             if (!overlaps) continue;
             // Alla creazione la versione aperta precedente si chiude il giorno prima della nuova.
-            if (!id && !o.validTo && o.validFrom < dto.validFrom && !closePrevious) {
+            if (!closePrevious && o.validFrom < dto.validFrom && (id ? o.id === chained?.id : !o.validTo)) {
               closePrevious = o;
               continue;
             }
             throw new ConflictException(`Si sovrappone alla versione n. ${o.number} in vigore dal ${o.validFrom}`);
           }
-        } else if (s.validity === 'atto_annuale') {
+          // Inizio spostato in avanti: la precedente concatenata copre il periodo liberato.
+          if (!closePrevious && chained && chained.validFrom < dto.validFrom) closePrevious = chained;
+        }
+        if (s.validity === 'periodo' || s.validity === 'atto_annuale') {
+          const twin = others.find((o) => o.periodFrom === periodFrom && o.validFrom === dto.validFrom);
+          if (twin) throw new ConflictException(`Esiste già la versione n. ${twin.number} dello stesso periodo con effetto dal ${dto.validFrom}`);
+        }
+        if (s.validity === 'atto_annuale') {
           const same = others.filter((o) => o.periodFrom === periodFrom);
           if (same.length && !same.some((o) => o.id === dto.replacesId) && !same.some((o) => o.replacesId === selfId)) {
             throw new ConflictException(`Esiste già un atto per l'esercizio ${periodFrom}: indicare quale sostituisce`);
@@ -219,6 +231,8 @@ export class SourcesService {
           if (!dv || !s.documentId || dv.documentId !== s.documentId) {
             throw new BadRequestException('La versione di documento deve essere del documento collegato alla fonte');
           }
+          const user = others.find((o) => o.documentVersionId === documentVersionId);
+          if (user) throw new ConflictException(`Testo già collegato alla versione n. ${user.number} del ${user.validFrom}`);
         } else {
           documentVersionId = null;
         }
@@ -257,7 +271,14 @@ export class SourcesService {
         return saved;
       });
     } catch (e) {
-      if (isUniqueViolation(e)) throw new ConflictException('Esiste già una versione con la stessa data di effetto');
+      if (isUniqueViolation(e)) {
+        const constraint = (e as { driverError?: { constraint?: string } }).driverError?.constraint;
+        if (constraint === 'UQ_document_versions_published') {
+          throw new ConflictException(`Il testo collegato ha già un'altra versione pubblicata in vigore dal ${dto.validFrom}`);
+        }
+        if (constraint === 'UQ_source_versions_document_version') throw new ConflictException('Testo già collegato a un\'altra versione');
+        throw new ConflictException('Esiste già una versione con la stessa data di effetto');
+      }
       throw e;
     }
   }

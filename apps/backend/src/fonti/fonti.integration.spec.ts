@@ -256,4 +256,51 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await api('/fonti/checklist?data=2026-02-30', operator)).status).toBe(400);
     expect((await api('/fonti/vigenti?area=boh', operator)).status).toBe(400);
   });
+
+  it('revisione I-1: modifica di valida_dal di una continua sposta la chiusura della precedente', async () => {
+    const f = await fonte({ catalogKey: 'regolamento_uffici' });
+    const v1 = (await ver(f.id, { number: '1', validFrom: '2020-01-01' })).body;
+    const v2 = (await ver(f.id, { number: '2', validFrom: '2024-03-01' })).body;
+    const v1To = async () => (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.id)!.validTo;
+    expect(await v1To()).toBe('2024-02-29');
+    expect((await send('PUT', `/fonti/versioni/${v2.id}`, admin, { ...VER, number: '2', validFrom: '2024-04-01' })).status).toBe(200);
+    expect(await v1To()).toBe('2024-03-31');
+    expect((await send('PUT', `/fonti/versioni/${v2.id}`, admin, { ...VER, number: '2', validFrom: '2024-02-01' })).status).toBe(200);
+    expect(await v1To()).toBe('2024-01-31');
+    // Prima dell'inizio della precedente: sovrapposizione vera.
+    expect((await send('PUT', `/fonti/versioni/${v2.id}`, admin, { ...VER, number: '2', validFrom: '2019-06-01' })).status).toBe(409);
+  });
+
+  it('revisione I-2: periodo, stessa valida_dal e stesso periodo in parallelo → una sola', async () => {
+    const f = await fonte({ catalogKey: 'peg' });
+    const both = await Promise.all([
+      ver(f.id, { number: '5', validFrom: '2025-12-20', periodFrom: 2026 }),
+      ver(f.id, { number: '6', validFrom: '2025-12-20', periodFrom: 2026 }),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+
+  it('revisione I-3: ruolo unico con struttura indicata resta unico', async () => {
+    const unit = (await send<OrgUnitInfo>('POST', '/fonti/strutture', admin, { code: '03', name: 'Finanziario', validFrom: '2024-01-01' })).body;
+    const A = { actType: 'decreto del Sindaco', actNumber: '9', actDate: '2025-01-01' };
+    expect((await send('POST', '/fonti/incarichi', admin, { ...A, role: 'dpo', person: 'D1', validFrom: '2025-01-01' })).status).toBe(201);
+    expect((await send('POST', '/fonti/incarichi', admin, { ...A, role: 'dpo', person: 'D2', orgUnitId: unit.id, validFrom: '2025-06-01' })).status).toBe(409);
+  });
+
+  it('revisione I-4: una versione di documento collegata a una sola versione fonte', async () => {
+    const docId = randomUUID();
+    await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, 'regolamento', 'Codice di prova', 'upload', 'admin')`, [docId]);
+    const dv = randomUUID();
+    await ds.query(
+      `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by, published_at) VALUES ($1, $2, '2024-01-01', 'published', '', $3, 'admin', now())`,
+      [dv, docId, '0'.repeat(64)],
+    );
+    const f = await fonte({ catalogKey: 'codice_comportamento' });
+    expect((await send('PATCH', `/fonti/${f.id}`, admin, { documentId: docId })).status).toBe(200);
+    expect((await ver(f.id, { number: '1', validFrom: '2024-01-01', documentVersionId: dv })).status).toBe(201);
+    const second = await ver(f.id, { number: '2', validFrom: '2026-02-01', documentVersionId: dv });
+    expect(second.status).toBe(409);
+    const d = ((await ds.query(`SELECT to_char(valid_from, 'YYYY-MM-DD') AS d FROM document_versions WHERE id = $1`, [dv])) as { d: string }[])[0]!.d;
+    expect(d).toBe('2024-01-01');
+  });
 });

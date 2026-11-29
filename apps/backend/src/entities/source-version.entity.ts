@@ -55,6 +55,8 @@ export class SourceVersion {
   @Column({ name: 'at_url', type: 'varchar', length: 1000, nullable: true })
   atUrl!: string | null;
 
+  /** Una versione di documento è il testo di una sola versione fonte. */
+  @Index('UQ_source_versions_document_version', { unique: true, where: '"document_version_id" IS NOT NULL' })
   @Column({ name: 'document_version_id', type: 'uuid', nullable: true })
   documentVersionId!: string | null;
 

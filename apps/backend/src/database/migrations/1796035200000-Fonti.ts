@@ -30,6 +30,9 @@ export class Fonti1796035200000 implements MigrationInterface {
       `CREATE UNIQUE INDEX "UQ_source_versions_from" ON "source_versions" ("source_id", "valid_from", "number")`,
     );
     await queryRunner.query(
+      `CREATE UNIQUE INDEX "UQ_source_versions_document_version" ON "source_versions" ("document_version_id") WHERE "document_version_id" IS NOT NULL`,
+    );
+    await queryRunner.query(
       `CREATE UNIQUE INDEX "UQ_sources_catalog_key" ON "sources" ("catalog_key") WHERE "catalog_key" IS NOT NULL`,
     );
     await queryRunner.query(
