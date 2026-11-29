@@ -101,7 +101,7 @@ export interface CreatedApiToken extends ApiTokenInfo {
 }
 
 /** Tipo di documento importato (leggi e regolamenti ora; modelli e atti tipo in seguito). */
-export type DocumentKind = 'legge' | 'regolamento' | 'modello' | 'atto_tipo';
+export type DocumentKind = 'legge' | 'regolamento' | 'piano' | 'modello' | 'atto_tipo';
 /** Origine del testo: Normattiva (non ufficiale, fa fede la GU) o file caricato. */
 export type DocumentSource = 'normattiva' | 'upload';
 
@@ -207,4 +207,257 @@ export interface NormaArticle {
   text: string;
   /** Avvisi sul testo restituito (es. altri articoli con lo stesso numero). */
   note?: string;
+}
+
+// ---------------------------------------------------------------- Fonti dell'ente
+
+export type EnteTipo = 'comune' | 'provincia' | 'citta_metropolitana' | 'unione_comuni';
+export const ENTE_TIPI: EnteTipo[] = ['comune', 'provincia', 'citta_metropolitana', 'unione_comuni'];
+
+/** Come cambia nel tempo una fonte: per periodo, a vigenza continua, un atto per esercizio, atti liberi, incarichi. */
+export type FonteValidita = 'periodo' | 'continua' | 'atto_annuale' | 'atto' | 'incarico';
+export type FonteArea = 'statuto_regolamenti' | 'organizzazione' | 'bilancio' | 'performance' | 'incarichi';
+export type FonteLivello = 'obbligatorio' | 'condizionato' | 'facoltativo' | 'non_applicabile';
+export type FonteStato = 'presente' | 'continuita' | 'mancante' | 'scaduta' | 'non_applicabile' | 'facoltativa';
+
+export type AppointmentRole =
+  | 'dirigente'
+  | 'responsabile_servizio'
+  | 'eq'
+  | 'segretario'
+  | 'vicesegretario'
+  | 'rpct'
+  | 'rtd'
+  | 'dpo'
+  | 'datore_lavoro'
+  | 'gestore_antiriciclaggio'
+  | 'responsabile_conservazione'
+  | 'oiv_ndv'
+  | 'revisore'
+  | 'altro';
+
+/** Soglia su un dato dell'ente: il confronto è esplicito perché le norme dicono «fino a» o «inferiore a». */
+export interface FonteSoglia {
+  campo: 'popolazione' | 'dipendenti';
+  operatore: '<' | '<=' | '>=' | '>';
+  valore: number;
+}
+
+/** Livello per un tipo di ente; con `condizione`: se vera vale `livello`, altrimenti `altrimenti`. */
+export interface RegolaEnte {
+  livello: FonteLivello;
+  condizione?: FonteSoglia & { altrimenti: FonteLivello };
+  nota?: string;
+}
+
+/** Scadenza a giorno/mese fisso; `anno` relativo all'inizio del periodo o all'esercizio (-1, 0, +1). */
+export interface FonteScadenza {
+  testo: string;
+  giorno?: number;
+  mese?: number;
+  anno?: number;
+}
+
+export interface CatalogEntry {
+  key: string;
+  nome: string;
+  area: FonteArea;
+  validita: FonteValidita;
+  /** Durata del periodo in anni (solo `periodo`). */
+  periodoAnni?: 1 | 3;
+  regole: Record<EnteTipo, RegolaEnte>;
+  /** Forma variante dovuta sotto una soglia (DUP semplificato, PIAO semplificato, revisore unico). */
+  variante?: FonteSoglia & { testo: string };
+  /** Atto tipico con cui si adotta, per tipo di ente (es. «deliberazione del Consiglio comunale»). */
+  organo: Record<EnteTipo, string>;
+  scadenza?: FonteScadenza;
+  testo: 'richiesto' | 'no';
+  /** Dove cercarlo in Amministrazione Trasparente. */
+  at: { ramo: string; nota?: string };
+  /** Modello di citazione: {atto} {numero} {data} {periodo} {esercizio} {persona} {struttura}. */
+  citazione: string;
+  base: string;
+  /** Punti non verificati sulle fonti primarie. */
+  daVerificare?: string;
+  /** Solo `incarico`: ruoli che soddisfano la voce. */
+  ruoli?: AppointmentRole[];
+  /** Solo `incarico`: un incarico attivo per ogni struttura attiva. */
+  perStruttura?: boolean;
+}
+
+/** app_settings «ente». */
+export interface EnteSettings {
+  tipo: EnteTipo;
+  nome: string;
+  /** Home di Amministrazione Trasparente dell'ente. */
+  atUrl: string | null;
+  /** Fine del mandato degli organi (incarichi legati al mandato). */
+  fineMandato: string | null;
+}
+
+export interface EntityFactInfo {
+  id: string;
+  asOf: string;
+  population: number | null;
+  employees: number | null;
+  source: string;
+}
+
+/** GET /fonti/ente */
+export interface EnteResponse {
+  configurato: boolean;
+  ente: EnteSettings | null;
+  dati: EntityFactInfo[];
+}
+
+export interface OrgUnitInfo {
+  id: string;
+  code: string;
+  name: string;
+  validFrom: string;
+  validTo: string | null;
+}
+
+/** GET /fonti/catalogo: voce con il livello per l'ente alla data (null se l'ente non è impostato). */
+export interface CatalogoItem extends CatalogEntry {
+  livello: FonteLivello | null;
+  /** Testo della forma semplificata che si applica all'ente (`variante.testo`). */
+  varianteApplicata?: string;
+  avviso?: string;
+}
+
+/** GET /fonti: fonte dell'ente (voce del catalogo o propria). */
+export interface Fonte {
+  id: string;
+  catalogKey: string | null;
+  name: string;
+  area: FonteArea;
+  validity: FonteValidita;
+  textRequired: boolean;
+  notApplicableReason: string | null;
+  atUrl: string | null;
+  documentId: string | null;
+  versionCount: number;
+}
+
+/** Versione di una fonte: estremi dell'atto e validità. */
+export interface FonteVersione {
+  id: string;
+  sourceId: string;
+  periodFrom: number | null;
+  periodTo: number | null;
+  organ: string;
+  number: string;
+  register: 'generale' | 'settore';
+  registerUnit: string | null;
+  actDate: string;
+  executiveDate: string | null;
+  validFrom: string;
+  validTo: string | null;
+  subject: string;
+  atUrl: string | null;
+  documentVersionId: string | null;
+  /** Stato della versione di documento collegata (`published` / `draft`), null se nessuna. */
+  documentVersionStatus: string | null;
+  replacesId: string | null;
+  notes: string;
+}
+
+/** Ruoli coperti per struttura: un solo titolare non interim per struttura alla volta. */
+export const RUOLI_PER_STRUTTURA: AppointmentRole[] = ['dirigente', 'responsabile_servizio'];
+/** Ruoli con un solo titolare non interim nell'ente alla volta. */
+export const RUOLI_UNICI: AppointmentRole[] = [
+  'segretario',
+  'vicesegretario',
+  'rpct',
+  'rtd',
+  'dpo',
+  'datore_lavoro',
+  'gestore_antiriciclaggio',
+  'responsabile_conservazione',
+];
+
+/** Incarico di una persona con l'atto di conferimento. */
+export interface Incarico {
+  id: string;
+  role: AppointmentRole;
+  roleLabel: string | null;
+  person: string;
+  orgUnitId: string | null;
+  interim: boolean;
+  actType: string;
+  actNumber: string;
+  actDate: string;
+  validFrom: string;
+  validTo: string | null;
+  tiedToMandate: boolean;
+  revokedOn: string | null;
+  revokedByAct: string | null;
+  notes: string;
+}
+
+/** Estremi essenziali della versione vigente di una fonte. */
+export interface VersioneVigente {
+  id: string;
+  organ: string;
+  number: string;
+  actDate: string;
+  validFrom: string;
+  validTo: string | null;
+  periodFrom: number | null;
+  periodTo: number | null;
+}
+
+/** Voce della checklist delle fonti alla data. */
+export interface ChecklistItem {
+  /** Chiave del catalogo, o id della fonte per le fonti proprie. */
+  key: string;
+  nome: string;
+  area: FonteArea;
+  livello: FonteLivello;
+  stato: FonteStato;
+  organo: string;
+  sourceId: string | null;
+  versione?: VersioneVigente;
+  /** Strutture attive senza dirigente o responsabile. */
+  scoperte?: OrgUnitInfo[];
+  variante?: string;
+  avvisi: string[];
+  dove: { ramo: string; url?: string };
+  daVerificare?: string;
+  /** Fonte caricata per una voce che il tipo di ente non prevede (cambio del tipo). */
+  fuoriCatalogo?: boolean;
+  /** Fonte propria dell'ente, fuori dal catalogo. */
+  propria?: boolean;
+}
+
+/** GET /fonti/checklist */
+export interface ChecklistResponse {
+  data: string;
+  ente: EnteSettings | null;
+  items: ChecklistItem[];
+  avvisi: string[];
+}
+
+export interface FonteVigente {
+  key: string;
+  nome: string;
+  area: FonteArea;
+  stato: FonteStato;
+  versione: VersioneVigente;
+  /** Estremi pronti per le premesse di un atto. */
+  citazione: string;
+  avvisi: string[];
+}
+
+export interface IncaricoVigente extends Incarico {
+  struttura: string | null;
+  citazione: string;
+}
+
+/** GET /fonti/vigenti */
+export interface VigentiResponse {
+  data: string;
+  fonti: FonteVigente[];
+  incarichi: IncaricoVigente[];
 }

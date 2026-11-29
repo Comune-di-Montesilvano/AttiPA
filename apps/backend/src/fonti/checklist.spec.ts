@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import type { EnteSettings } from '@attipa/shared-types';
+import { buildChecklist, buildVigenti, type ChecklistInput, type SourceRow, type VersionRow } from './checklist.js';
+
+const comune: EnteSettings = { tipo: 'comune', nome: 'Comune di Prova', atUrl: 'https://prova.example/at', fineMandato: null };
+const input = (over: Partial<ChecklistInput> = {}): ChecklistInput => ({
+  ente: comune,
+  facts: { popolazione: 12000, dipendenti: 120 },
+  sources: [],
+  versions: [],
+  appointments: [],
+  units: [],
+  documentsPublished: new Set(),
+  publishedUnlinked: [],
+  ...over,
+});
+const src = (catalogKey: string, over: Partial<SourceRow> = {}): SourceRow => ({
+  id: `s-${catalogKey}`,
+  catalogKey,
+  name: catalogKey,
+  area: 'bilancio',
+  validity: 'continua',
+  textRequired: false,
+  notApplicableReason: null,
+  atUrl: null,
+  documentId: null,
+  ...over,
+});
+const ver = (sourceId: string, over: Partial<VersionRow>): VersionRow => ({
+  id: `v-${sourceId}-${over.validFrom}`,
+  sourceId,
+  periodFrom: null,
+  periodTo: null,
+  organ: 'deliberazione del Consiglio comunale',
+  number: '1',
+  actDate: '2024-01-01',
+  validFrom: '2024-01-01',
+  validTo: null,
+  atUrl: null,
+  documentVersionId: null,
+  ...over,
+});
+const item = (r: ReturnType<typeof buildChecklist>, key: string) => r.items.find((i) => i.key === key);
+const D = '2026-03-10';
+
+describe('buildChecklist', () => {
+  it('ente non configurato: solo un avviso', () => {
+    expect(buildChecklist(input({ ente: null }), D)).toEqual({ items: [], avvisi: ["Impostare tipo e nome dell'ente"] });
+  });
+
+  it('comune di 12.000 abitanti senza fonti', () => {
+    const r = buildChecklist(input(), D);
+    for (const k of ['bilancio_previsione', 'dup', 'peg', 'piao', 'statuto', 'regolamento_edilizio']) expect(item(r, k)?.stato, k).toBe('mancante');
+    expect(item(r, 'piano_strategico_metropolitano')).toBeUndefined();
+    expect(item(r, 'variazione_bilancio')?.stato).toBe('facoltativa');
+    expect(item(r, 'statuto')?.dove).toEqual({ ramo: 'Disposizioni generali › Atti generali', url: 'https://prova.example/at' });
+  });
+
+  it('provincia: voci comunali e metropolitane assenti, organo PIAO da verificare', () => {
+    const r = buildChecklist(input({ ente: { ...comune, tipo: 'provincia' } }), D);
+    expect(item(r, 'regolamento_edilizio')).toBeUndefined();
+    expect(item(r, 'piano_strategico_metropolitano')).toBeUndefined();
+    expect(item(r, 'piao')!.organo).toMatch(/decreto del Presidente/);
+    expect(item(r, 'piao')!.daVerificare).toBeTruthy();
+  });
+
+  it('non applicabile con motivo', () => {
+    const r = buildChecklist(input({ sources: [src('regolamento_polizia_locale', { notApplicableReason: 'nessun corpo di polizia locale' })] }), D);
+    expect(item(r, 'regolamento_polizia_locale')).toMatchObject({ stato: 'non_applicabile', avvisi: ['nessun corpo di polizia locale'] });
+  });
+
+  it('testo in bozza: mancante con avviso', () => {
+    const s = src('statuto', { textRequired: true, documentId: 'doc' });
+    const v = ver(s.id, { validFrom: '2020-01-01', documentVersionId: 'dv-bozza' });
+    const r = buildChecklist(input({ sources: [s], versions: [v] }), D);
+    expect(item(r, 'statuto')!.stato).toBe('mancante');
+    expect(item(r, 'statuto')!.avvisi.join(' ')).toMatch(/testo non pubblicato/);
+    const ok = buildChecklist(input({ sources: [s], versions: [v], documentsPublished: new Set(['dv-bozza']) }), D);
+    expect(item(ok, 'statuto')!.stato).toBe('presente');
+  });
+
+  it('cambio di tipo: fonte caricata per voce non più prevista resta, fuori catalogo', () => {
+    const s = src('regolamento_edilizio');
+    const r = buildChecklist(input({ ente: { ...comune, tipo: 'provincia' }, sources: [s], versions: [ver(s.id, { validFrom: '2020-01-01' })] }), D);
+    expect(item(r, 'regolamento_edilizio')).toMatchObject({ fuoriCatalogo: true, stato: 'presente' });
+  });
+
+  it('bilancio solo del triennio precedente: continuità con esercizio provvisorio', () => {
+    const s = src('bilancio_previsione', { validity: 'periodo' });
+    const r = buildChecklist(input({ sources: [s], versions: [ver(s.id, { validFrom: '2025-01-20', periodFrom: 2025, periodTo: 2027 })] }), D);
+    expect(item(r, 'bilancio_previsione')!.stato).toBe('continuita');
+    expect(item(r, 'bilancio_previsione')!.avvisi.join(' ')).toMatch(/esercizio provvisorio/);
+  });
+
+  it('avvisi: regolamenti non collegati, incarichi in scadenza, mandato concluso', () => {
+    const units = [{ id: 'u1', code: '01', name: 'Servizi generali', validFrom: '2024-01-01', validTo: null }];
+    const base = { roleLabel: null, interim: false, actType: 'decreto del Sindaco', actNumber: '4', actDate: '2025-01-01', revokedOn: null, revokedByAct: null, notes: '' };
+    const appointments = [
+      { ...base, id: 'a1', role: 'dirigente' as const, person: 'Mario Rossi', orgUnitId: 'u1', validFrom: '2025-01-01', validTo: '2026-04-30', tiedToMandate: false },
+      { ...base, id: 'a2', role: 'segretario' as const, person: 'Anna Bianchi', orgUnitId: null, validFrom: '2024-01-01', validTo: null, tiedToMandate: true },
+    ];
+    const r = buildChecklist(
+      input({ ente: { ...comune, fineMandato: '2026-01-31' }, units, appointments, publishedUnlinked: [{ id: 'd1', title: 'Regolamento dei mercati' }] }),
+      D,
+    );
+    expect(r.avvisi.join(' ')).toMatch(/Regolamento dei mercati/);
+    expect(item(r, 'incarico_dirigente')!.stato).toBe('presente');
+    expect(item(r, 'incarico_dirigente')!.avvisi.join(' ')).toMatch(/Mario Rossi.*30\/04\/2026/);
+    expect(item(r, 'segretario')!.avvisi.join(' ')).toMatch(/mandato.*31\/01\/2026/);
+  });
+});
+
+describe('buildVigenti', () => {
+  it('citazione compilata e incarichi attivi', () => {
+    const s = src('bilancio_previsione', { validity: 'periodo' });
+    const units = [{ id: 'u1', code: '05', name: 'Opere pubbliche', validFrom: '2024-01-01', validTo: null }];
+    const a = {
+      id: 'a1', role: 'dirigente' as const, roleLabel: null, person: 'Mario Rossi', orgUnitId: 'u1', interim: false, actType: 'decreto del Sindaco',
+      actNumber: '7', actDate: '2025-01-02', validFrom: '2025-01-02', validTo: null, tiedToMandate: false, revokedOn: null, revokedByAct: null, notes: '',
+    };
+    const r = buildVigenti(input({ sources: [s], versions: [ver(s.id, { number: '80', actDate: '2024-12-20', validFrom: '2025-01-20', periodFrom: 2025, periodTo: 2027 })], units, appointments: [a] }), D);
+    expect(r.fonti[0]).toMatchObject({ key: 'bilancio_previsione', stato: 'continuita' });
+    expect(r.fonti[0]!.citazione).toBe('deliberazione del Consiglio comunale n. 80 del 20/12/2024 di approvazione del bilancio di previsione 2025-2027');
+    expect(r.incarichi[0]!.citazione).toBe("decreto del Sindaco n. 7 del 02/01/2025 di conferimento dell'incarico di dirigente del settore «Opere pubbliche» a Mario Rossi");
+  });
+});

@@ -182,7 +182,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 
 ### Norme (backend, modulo `norme`)
 
-- Tabelle `documents` (kind `legge`|`regolamento`|`modello`|`atto_tipo`, source `normattiva`|`upload`,
+- Tabelle `documents` (kind `legge`|`regolamento`|`piano`|`modello`|`atto_tipo`, source `normattiva`|`upload`,
   `normattiva_urn` unico), `document_versions` (`valid_from`, `draft`|`published`, Markdown, sha256,
   originale in `bytea`), `document_chunks` (un passaggio per articolo, articoli > 2.000 caratteri spezzati per comma;
   `embedding vector` senza dimensione + `embedding_model`). Full-text: indice GIN a espressione
@@ -206,6 +206,40 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   («d.lgs. 36/2023»: numeri tutti presenti) o parole del titolo (tutte presenti); pari merito → errore con i
   candidati. Date GG/MM/AAAA o ISO; articoli «art. 12 bis» → `12-bis` (`lookup.ts`). Leggi con avviso: testo
   Normattiva non ufficiale, fa fede la GU. Strumenti norme presenti anche con tinn-gateway giù.
+
+### Fonti dell'ente (backend, modulo `fonti`)
+
+- Fonti di contesto per le premesse degli atti (statuto, regolamenti, DUP, bilancio, PEG, PIAO, rendiconto, incarichi…).
+  Design: `docs/superpowers/specs/2026-11-29-fonti-ente-design.md`; catalogo e punti da verificare: `…-fonti-catalogo.md`.
+- Catalogo come dati nel codice (`fonti/catalog.ts`): per voce area, tipo di validità, livello per tipo di ente
+  (`comune`|`provincia`|`citta_metropolitana`|`unione_comuni`, con soglie su popolazione/dipendenti), forma
+  semplificata (`variante`), organo, scadenza (anno relativo all'esercizio), ramo di Amministrazione Trasparente,
+  modello di citazione, `daVerificare`. Regole pure in `resolve.ts` e `checklist.ts` (nessun DB).
+- Tabelle: ente in `app_settings.ente {tipo, nome, atUrl, fineMandato}`; `entity_facts` (popolazione e dipendenti
+  per data, per ogni campo vale l'ultimo valore non nullo ≤ D); `org_units` (strutture con validità); `sources`
+  (`catalog_key` unica se valorizzata, `document_id` del modulo norme per le fonti con testo); `source_versions`
+  (estremi, `valid_from` obbligatoria, `valid_to`, `period_from/to`, `document_version_id`, `replaces_id`);
+  `appointments` (ruolo, persona, struttura, interim, atto, durata, `revoked_on` = primo giorno senza effetto).
+- Vigenza alla data D (date `AAAA-MM-GG` senza fuso, «oggi» = Europe/Rome):
+  - `periodo` (DUP, bilancio, PEG, PIAO): vale il periodo che inizia nell'anno di D, ultima versione con
+    `valid_from` ≤ D; altrimenti il periodo precedente in `continuita` (bilancio: «esercizio provvisorio»).
+  - `continua` (statuto, regolamenti): nuova versione → la precedente aperta chiusa al giorno prima;
+    sovrapposizioni 409; cancellando l'ultima la precedente torna aperta.
+  - `atto_annuale` (rendiconto, assestamento…): esercizio dell'ultima scadenza passata; uno per esercizio salvo
+    `replacesId`. `atto` (variazioni): atti dell'esercizio di D.
+  - Fonti con testo: la versione conta solo se la versione di documento collegata è pubblicata; `valid_from`
+    della versione di documento allineata a quella della versione fonte nella stessa transazione.
+  - Incarichi: un titolare non interim per struttura (dirigente o responsabile) e per i ruoli unici
+    (`RUOLI_UNICI`); lock della struttura o lock consultivo per ruolo. Avvisi: scadenza entro 60 giorni,
+    `tiedToMandate` con `fineMandato` passata.
+- Stati della checklist: `presente`, `continuita`, `mancante`, `scaduta`, `non_applicabile` (motivo sulla fonte),
+  `facoltativa` (voce non obbligatoria assente). Voce non prevista dal tipo di ente ma caricata → `fuoriCatalogo`.
+  Dato dell'ente mancante → livello più stringente con avviso.
+- Rotte (lettura operatori, scrittura admin): `GET/PUT /fonti/ente`, `POST/DELETE /fonti/ente/dati`,
+  `GET /fonti/catalogo?data=`, `GET/POST/PUT/DELETE /fonti/strutture`, `GET/POST /fonti`, `PATCH/DELETE /fonti/:id`,
+  `GET/POST /fonti/:id/versioni`, `PUT/DELETE /fonti/versioni/:id`, `GET/POST /fonti/incarichi`, `PUT /fonti/incarichi/:id`
+  (anche revoca), `GET /fonti/checklist?data=`, `GET /fonti/vigenti?data=&area=` (citazioni compilate).
+- Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
 
 ## Sviluppo
 

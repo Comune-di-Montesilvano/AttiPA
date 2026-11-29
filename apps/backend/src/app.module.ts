@@ -12,6 +12,7 @@ import { LlmModule } from './llm/llm.module.js';
 import { AssistantModule } from './assistant/assistant.module.js';
 import { TokensModule } from './tokens/tokens.module.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { FontiModule } from './fonti/fonti.module.js';
 import { NormeModule } from './norme/norme.module.js';
 import configuration from './config/configuration.js';
 
@@ -31,6 +32,7 @@ import configuration from './config/configuration.js';
     TokensModule,
     McpModule,
     NormeModule,
+    FontiModule,
   ],
   controllers: [AppController],
   providers: [
