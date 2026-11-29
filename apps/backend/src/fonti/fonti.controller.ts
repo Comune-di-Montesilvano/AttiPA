@@ -1,15 +1,19 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Request } from '@nestjs/common';
-import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, JwtOperatorPayload, OrgUnitInfo } from '@attipa/shared-types';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request } from '@nestjs/common';
+import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, JwtOperatorPayload, OrgUnitInfo } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
-import { EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto } from './dto/fonti.dto.js';
+import { EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto } from './dto/fonti.dto.js';
 import { FontiService } from './fonti.service.js';
+import { SourcesService } from './sources.service.js';
 
 type Req = { user: JwtOperatorPayload };
 
 /** Fonti dell'ente: lettura per tutti, modifiche solo admin. */
 @Controller('fonti')
 export class FontiController {
-  constructor(private readonly fonti: FontiService) {}
+  constructor(
+    private readonly fonti: FontiService,
+    private readonly sources: SourcesService,
+  ) {}
 
   @Get('ente')
   ente(): Promise<EnteResponse> {
@@ -62,5 +66,54 @@ export class FontiController {
   @HttpCode(HttpStatus.NO_CONTENT)
   deleteUnit(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
     return this.fonti.deleteUnit(id);
+  }
+
+  // Rotte statiche prima di quelle con :id.
+  @Get()
+  list(): Promise<Fonte[]> {
+    return this.sources.list();
+  }
+
+  @Post()
+  @Roles('admin')
+  create(@Body() dto: SourceDto, @Request() req: Req): Promise<Fonte> {
+    return this.sources.create(dto, req.user.username);
+  }
+
+  @Put('versioni/:id')
+  @Roles('admin')
+  updateVersion(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: SourceVersionDto, @Request() req: Req): Promise<FonteVersione> {
+    return this.sources.updateVersion(id, dto, req.user.username);
+  }
+
+  @Delete('versioni/:id')
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteVersion(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.sources.deleteVersion(id);
+  }
+
+  @Patch(':id')
+  @Roles('admin')
+  patch(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: PatchSourceDto, @Request() req: Req): Promise<Fonte> {
+    return this.sources.patch(id, dto, req.user.username);
+  }
+
+  @Delete(':id')
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.sources.remove(id);
+  }
+
+  @Get(':id/versioni')
+  versions(@Param('id', new ParseUUIDPipe()) id: string): Promise<FonteVersione[]> {
+    return this.sources.versions(id);
+  }
+
+  @Post(':id/versioni')
+  @Roles('admin')
+  createVersion(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: SourceVersionDto, @Request() req: Req): Promise<FonteVersione> {
+    return this.sources.createVersion(id, dto, req.user.username);
   }
 }

@@ -15,7 +15,7 @@ import {
 import { Type } from 'class-transformer';
 import type { DocumentKind } from '@attipa/shared-types';
 
-export const KINDS: DocumentKind[] = ['legge', 'regolamento', 'modello', 'atto_tipo'];
+export const KINDS: DocumentKind[] = ['legge', 'regolamento', 'piano', 'modello', 'atto_tipo'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** AAAA-MM-GG di un giorno che esiste (2025-02-30 no). */

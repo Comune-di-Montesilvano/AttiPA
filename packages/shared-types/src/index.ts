@@ -101,7 +101,7 @@ export interface CreatedApiToken extends ApiTokenInfo {
 }
 
 /** Tipo di documento importato (leggi e regolamenti ora; modelli e atti tipo in seguito). */
-export type DocumentKind = 'legge' | 'regolamento' | 'modello' | 'atto_tipo';
+export type DocumentKind = 'legge' | 'regolamento' | 'piano' | 'modello' | 'atto_tipo';
 /** Origine del testo: Normattiva (non ufficiale, fa fede la GU) o file caricato. */
 export type DocumentSource = 'normattiva' | 'upload';
 
@@ -324,4 +324,41 @@ export interface CatalogoItem extends CatalogEntry {
   /** Testo della forma semplificata che si applica all'ente (`variante.testo`). */
   varianteApplicata?: string;
   avviso?: string;
+}
+
+/** GET /fonti: fonte dell'ente (voce del catalogo o propria). */
+export interface Fonte {
+  id: string;
+  catalogKey: string | null;
+  name: string;
+  area: FonteArea;
+  validity: FonteValidita;
+  textRequired: boolean;
+  notApplicableReason: string | null;
+  atUrl: string | null;
+  documentId: string | null;
+  versionCount: number;
+}
+
+/** Versione di una fonte: estremi dell'atto e validità. */
+export interface FonteVersione {
+  id: string;
+  sourceId: string;
+  periodFrom: number | null;
+  periodTo: number | null;
+  organ: string;
+  number: string;
+  register: 'generale' | 'settore';
+  registerUnit: string | null;
+  actDate: string;
+  executiveDate: string | null;
+  validFrom: string;
+  validTo: string | null;
+  subject: string;
+  atUrl: string | null;
+  documentVersionId: string | null;
+  /** Stato della versione di documento collegata (`published` / `draft`), null se nessuna. */
+  documentVersionStatus: string | null;
+  replacesId: string | null;
+  notes: string;
 }

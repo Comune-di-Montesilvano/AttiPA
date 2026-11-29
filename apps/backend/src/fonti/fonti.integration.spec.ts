@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { AuthResponse, CatalogoItem, EnteResponse, OrgUnitInfo } from '@attipa/shared-types';
+import { randomUUID } from 'node:crypto';
+import type { DataSource } from 'typeorm';
+import type { AuthResponse, CatalogoItem, EnteResponse, Fonte, FonteVersione, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 
 /** Modulo fonti su Postgres temporaneo: ente, dati storicizzati, strutture, catalogo. */
@@ -13,6 +15,7 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
   let base: string;
   let admin: string;
   let operator: string;
+  let ds: DataSource;
 
   const api = async <T = unknown>(path: string, token: string, init: RequestInit = {}) => {
     const res = await fetch(`${base}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers } });
@@ -36,6 +39,8 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     setupApp(app as NestExpressApplication);
     await app.listen(0, '127.0.0.1');
     base = await app.getUrl();
+    const { getDataSourceToken } = await import('@nestjs/typeorm');
+    ds = app.get<DataSource>(getDataSourceToken());
     const login = async (u: string) =>
       ((await (await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: u }) })).json()) as AuthResponse)
         .access_token;
@@ -90,5 +95,100 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await api<OrgUnitInfo[]>('/fonti/strutture', operator)).body.map((u) => u.code)).toEqual(['01']);
     expect((await send('DELETE', `/fonti/strutture/${s.body.id}`, admin)).status).toBe(204);
     expect((await send('DELETE', `/fonti/strutture/${s.body.id}`, admin)).status).toBe(404);
+  });
+  const VER = { organ: 'deliberazione del Consiglio comunale', actDate: '2024-01-01' };
+  const fonte = async (payload: unknown) => (await send<Fonte>('POST', '/fonti', admin, payload)).body;
+  const ver = (id: string, payload: Record<string, unknown>) => send<FonteVersione>('POST', `/fonti/${id}/versioni`, admin, { ...VER, ...payload });
+
+  it('fonti: da catalogo, proprie, incarichi esclusi, doppioni, cancellazione', async () => {
+    expect((await send('POST', '/fonti', operator, { catalogKey: 'statuto' })).status).toBe(403);
+    const st = await send<Fonte>('POST', '/fonti', admin, { catalogKey: 'statuto' });
+    expect(st.status).toBe(201);
+    expect(st.body).toMatchObject({ catalogKey: 'statuto', name: 'Statuto', validity: 'continua', textRequired: true, versionCount: 0 });
+    expect((await send('POST', '/fonti', admin, { catalogKey: 'statuto' })).status).toBe(409);
+    expect((await send('POST', '/fonti', admin, { catalogKey: 'rpct' })).status).toBe(400);
+    expect((await send('POST', '/fonti', admin, { catalogKey: 'inesistente' })).status).toBe(400);
+    expect((await send('POST', '/fonti', admin, { name: 'Piano neve', area: 'organizzazione', validity: 'incarico', textRequired: false })).status).toBe(400);
+    const own = await send<Fonte>('POST', '/fonti', admin, { name: 'Piano neve', area: 'organizzazione', validity: 'continua', textRequired: false });
+    expect(own.status).toBe(201);
+    const patched = await send<Fonte>('PATCH', `/fonti/${own.body.id}`, admin, { notApplicableReason: 'nessuna nevicata', atUrl: 'https://prova.example/neve' });
+    expect(patched.body).toMatchObject({ notApplicableReason: 'nessuna nevicata', atUrl: 'https://prova.example/neve' });
+    expect((await api<Fonte[]>('/fonti', operator)).status).toBe(200);
+    expect((await ver(own.body.id, { number: '1', validFrom: '2024-01-01' })).status).toBe(201);
+    expect((await api<Fonte[]>('/fonti', operator)).body.find((f) => f.id === own.body.id)!.versionCount).toBe(1);
+    expect((await send('DELETE', `/fonti/${own.body.id}`, admin)).status).toBe(409);
+    expect((await send('DELETE', `/fonti/${st.body.id}`, admin)).status).toBe(204);
+  });
+
+  it('continua: chiusura automatica, sovrapposizioni, date invertite, parallelo', async () => {
+    const f = await fonte({ catalogKey: 'regolamento_contabilita' });
+    const v1 = await ver(f.id, { number: '10', validFrom: '2024-01-01' });
+    const v2 = await ver(f.id, { number: '20', validFrom: '2026-02-01', actDate: '2026-01-20' });
+    expect(v2.status).toBe(201);
+    const list = (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body;
+    expect(list.find((v) => v.id === v1.body.id)!.validTo).toBe('2026-01-31');
+    expect((await ver(f.id, { number: '30', validFrom: '2025-06-01' })).status).toBe(409);
+    expect((await send('PUT', `/fonti/versioni/${v2.body.id}`, admin, { ...VER, number: '20', validFrom: '2026-02-01', validTo: '2026-01-01' })).status).toBe(400);
+    // Cancellando l'ultima la precedente torna aperta.
+    expect((await send('DELETE', `/fonti/versioni/${v2.body.id}`, admin)).status).toBe(204);
+    expect((await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.body.id)!.validTo).toBeNull();
+
+    const g = await fonte({ catalogKey: 'regolamento_consiglio' });
+    const both = await Promise.all([ver(g.id, { number: '1', validFrom: '2025-03-01' }), ver(g.id, { number: '2', validFrom: '2025-03-01' })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+
+  it('periodo e atti annuali: anni obbligatori, sostituzioni nella stessa fonte', async () => {
+    const dup = await fonte({ catalogKey: 'dup' });
+    expect((await ver(dup.id, { number: '5', validFrom: '2025-12-20' })).status).toBe(400);
+    expect((await ver(dup.id, { number: '5', validFrom: '2025-12-20', periodFrom: 2026, periodTo: 2025 })).status).toBe(400);
+    const d26 = await ver(dup.id, { number: '5', validFrom: '2025-12-20', periodFrom: 2026 });
+    expect(d26.body).toMatchObject({ periodFrom: 2026, periodTo: 2028 });
+    const rend = await fonte({ catalogKey: 'rendiconto' });
+    const r25 = await ver(rend.id, { number: '9', validFrom: '2026-04-28', periodFrom: 2025 });
+    expect(r25.status).toBe(201);
+    expect((await ver(rend.id, { number: '11', validFrom: '2026-05-10', periodFrom: 2025 })).status).toBe(409);
+    expect((await ver(rend.id, { number: '11', validFrom: '2026-05-10', periodFrom: 2025, replacesId: r25.body.id })).status).toBe(201);
+    expect((await ver(dup.id, { number: '7', validFrom: '2026-01-10', periodFrom: 2026, replacesId: r25.body.id })).status).toBe(400);
+    expect((await ver(dup.id, { number: '7', validFrom: '2026-01-10', periodFrom: 2026, replacesId: d26.body.id })).status).toBe(201);
+  });
+
+  it('testo: documento collegato, valid_from sincronizzata, conflitto senza modifiche', async () => {
+    const doc = async (kind: string) => {
+      const id = randomUUID();
+      await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, $2, 'Piano di prova', 'upload', 'admin')`, [id, kind]);
+      return id;
+    };
+    const docVer = async (documentId: string, validFrom: string, status: 'published' | 'draft') => {
+      const id = randomUUID();
+      await ds.query(
+        `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by, published_at) VALUES ($1, $2, $3, $4, '', $5, 'admin', ${status === 'published' ? 'now()' : 'NULL'})`,
+        [id, documentId, validFrom, status, '0'.repeat(64)],
+      );
+      return id;
+    };
+    const validFromOf = async (id: string) =>
+      ((await ds.query(`SELECT to_char(valid_from, 'YYYY-MM-DD') AS d FROM document_versions WHERE id = $1`, [id])) as { d: string }[])[0]!.d;
+
+    const piao = await fonte({ catalogKey: 'piao' });
+    const legge = await doc('legge');
+    expect((await send('PATCH', `/fonti/${piao.id}`, admin, { documentId: legge })).status).toBe(400);
+    const d = await doc('piano');
+    expect((await send<Fonte>('PATCH', `/fonti/${piao.id}`, admin, { documentId: d })).body.documentId).toBe(d);
+    const other = await docVer(await doc('regolamento'), '2026-01-01', 'published');
+    expect((await ver(piao.id, { number: '3', validFrom: '2026-01-31', periodFrom: 2026, documentVersionId: other })).status).toBe(400);
+
+    const dv25 = await docVer(d, '2025-01-01', 'published');
+    const dv26 = await docVer(d, '2026-01-01', 'published');
+    const p25 = await ver(piao.id, { number: '2', validFrom: '2025-01-30', periodFrom: 2025, documentVersionId: dv25 });
+    expect(p25.status).toBe(201);
+    expect(await validFromOf(dv25)).toBe('2025-01-30');
+    const p26 = await ver(piao.id, { number: '3', validFrom: '2026-01-31', periodFrom: 2026, documentVersionId: dv26 });
+    expect(p26.status).toBe(201);
+    expect(await validFromOf(dv26)).toBe('2026-01-31');
+    const put = await send('PUT', `/fonti/versioni/${p26.body.id}`, admin, { ...VER, number: '3', validFrom: '2025-01-30', periodFrom: 2026, documentVersionId: dv26 });
+    expect(put.status).toBe(409);
+    expect(await validFromOf(dv26)).toBe('2026-01-31');
+    expect((await api<FonteVersione[]>(`/fonti/${piao.id}/versioni`, operator)).body.find((v) => v.id === p26.body.id)!.validFrom).toBe('2026-01-31');
   });
 });
