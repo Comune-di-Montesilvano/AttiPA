@@ -20,7 +20,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** AAAA-MM-GG di un giorno che esiste (2025-02-30 no). */
 @ValidatorConstraint({ name: 'calendarDate' })
-class CalendarDate implements ValidatorConstraintInterface {
+export class CalendarDate implements ValidatorConstraintInterface {
   validate(value: unknown): boolean {
     if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
     const d = new Date(`${value}T00:00:00Z`);

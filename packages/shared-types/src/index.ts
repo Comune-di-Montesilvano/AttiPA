@@ -284,3 +284,44 @@ export interface CatalogEntry {
   /** Solo `incarico`: un incarico attivo per ogni struttura attiva. */
   perStruttura?: boolean;
 }
+
+/** app_settings «ente». */
+export interface EnteSettings {
+  tipo: EnteTipo;
+  nome: string;
+  /** Home di Amministrazione Trasparente dell'ente. */
+  atUrl: string | null;
+  /** Fine del mandato degli organi (incarichi legati al mandato). */
+  fineMandato: string | null;
+}
+
+export interface EntityFactInfo {
+  id: string;
+  asOf: string;
+  population: number | null;
+  employees: number | null;
+  source: string;
+}
+
+/** GET /fonti/ente */
+export interface EnteResponse {
+  configurato: boolean;
+  ente: EnteSettings | null;
+  dati: EntityFactInfo[];
+}
+
+export interface OrgUnitInfo {
+  id: string;
+  code: string;
+  name: string;
+  validFrom: string;
+  validTo: string | null;
+}
+
+/** GET /fonti/catalogo: voce con il livello per l'ente alla data (null se l'ente non è impostato). */
+export interface CatalogoItem extends CatalogEntry {
+  livello: FonteLivello | null;
+  /** Testo della forma semplificata che si applica all'ente (`variante.testo`). */
+  varianteApplicata?: string;
+  avviso?: string;
+}
