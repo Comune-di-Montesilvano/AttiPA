@@ -10,7 +10,6 @@ import type { CatalogEntry, EnteTipo, FonteLivello, RegolaEnte } from '@attipa/s
 
 const R = (livello: FonteLivello, nota?: string): RegolaEnte => (nota ? { livello, nota } : { livello });
 const O = R('obbligatorio');
-const F = R('facoltativo');
 const NA = R('non_applicabile');
 const all = (r: RegolaEnte): Record<EnteTipo, RegolaEnte> => ({ comune: r, provincia: r, citta_metropolitana: r, unione_comuni: r });
 const soloComune = (r: RegolaEnte): Record<EnteTipo, RegolaEnte> => ({ comune: r, provincia: NA, citta_metropolitana: NA, unione_comuni: NA });
