@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request } from '@nestjs/common';
-import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, Incarico, JwtOperatorPayload, OrgUnitInfo } from '@attipa/shared-types';
+import type { CatalogoItem, ChecklistResponse, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, Incarico, JwtOperatorPayload, OrgUnitInfo, VigentiResponse } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
-import { AppointmentDto, AppointmentsQuery, EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto } from './dto/fonti.dto.js';
+import { AppointmentDto, AppointmentsQuery, EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto, VigentiQuery } from './dto/fonti.dto.js';
 import { AppointmentsService } from './appointments.service.js';
 import { FontiService } from './fonti.service.js';
 import { SourcesService } from './sources.service.js';
@@ -71,6 +71,17 @@ export class FontiController {
   }
 
   // Rotte statiche prima di quelle con :id.
+  @Get('checklist')
+  checklist(@Query() q: FontiDateQuery): Promise<ChecklistResponse> {
+    return this.fonti.checklist(q.data);
+  }
+
+  /** Estremi in vigore e incarichi attivi, con la citazione per le premesse. */
+  @Get('vigenti')
+  vigenti(@Query() q: VigentiQuery): Promise<VigentiResponse> {
+    return this.fonti.vigenti(q.data, q.area);
+  }
+
   @Get('incarichi')
   listAppointments(@Query() q: AppointmentsQuery): Promise<Incarico[]> {
     return this.appointments.list(q);

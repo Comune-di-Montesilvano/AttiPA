@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
-import type { AuthResponse, CatalogoItem, EnteResponse, Fonte, FonteVersione, Incarico, OrgUnitInfo } from '@attipa/shared-types';
+import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 
 /** Modulo fonti su Postgres temporaneo: ente, dati storicizzati, strutture, catalogo. */
@@ -235,5 +235,25 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await inc({ role: 'revisore', person: 'R1', validFrom: '2025-01-01' })).status).toBe(201);
     expect((await inc({ role: 'revisore', person: 'R2', validFrom: '2025-01-01' })).status).toBe(201);
     expect((await send('DELETE', `/fonti/strutture/${unit.id}`, admin)).status).toBe(409);
+  });
+
+  it('checklist e vigenti alla data', async () => {
+    const bil = await fonte({ catalogKey: 'bilancio_previsione' });
+    expect((await ver(bil.id, { number: '80', actDate: '2024-12-20', validFrom: '2025-01-20', periodFrom: 2025 })).status).toBe(201);
+    const c = await api<ChecklistResponse>('/fonti/checklist?data=2026-03-10', operator);
+    expect(c.status).toBe(200);
+    const b = c.body.items.find((i) => i.key === 'bilancio_previsione')!;
+    expect(b.stato).toBe('continuita');
+    expect(b.avvisi.join(' ')).toMatch(/esercizio provvisorio/);
+    expect(c.body.ente?.tipo).toBe('comune');
+
+    const v = await api<VigentiResponse>('/fonti/vigenti?data=2026-03-10', operator);
+    expect(v.body.fonti.find((f) => f.key === 'bilancio_previsione')!.citazione).toBe(
+      'deliberazione del Consiglio comunale n. 80 del 20/12/2024 di approvazione del bilancio di previsione 2025-2027',
+    );
+    expect(v.body.incarichi.some((a) => a.role === 'dirigente' && a.person === 'Anna Bianchi' && a.citazione.includes('Opere pubbliche'))).toBe(true);
+    expect((await api<VigentiResponse>('/fonti/vigenti?data=2026-03-10&area=incarichi', operator)).body.fonti.every((f) => f.area === 'incarichi')).toBe(true);
+    expect((await api('/fonti/checklist?data=2026-02-30', operator)).status).toBe(400);
+    expect((await api('/fonti/vigenti?area=boh', operator)).status).toBe(400);
   });
 });

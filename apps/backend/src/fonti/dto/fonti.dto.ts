@@ -282,3 +282,9 @@ export class AppointmentDto {
   @MaxLength(5000)
   notes?: string;
 }
+
+export class VigentiQuery extends FontiDateQuery {
+  @IsOptional()
+  @IsIn(AREE)
+  area?: FonteArea;
+}

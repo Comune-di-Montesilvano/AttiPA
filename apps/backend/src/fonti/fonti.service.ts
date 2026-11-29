@@ -2,11 +2,15 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, LessThanOrEqual, QueryFailedError } from 'typeorm';
-import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, OrgUnitInfo } from '@attipa/shared-types';
+import type { CatalogoItem, ChecklistResponse, EnteResponse, EnteSettings, EntityFactInfo, FonteArea, OrgUnitInfo, VigentiResponse } from '@attipa/shared-types';
 import { AppSetting } from '../entities/app-setting.entity.js';
+import { Appointment } from '../entities/appointment.entity.js';
+import { SourceVersion } from '../entities/source-version.entity.js';
+import { Source } from '../entities/source.entity.js';
 import { EntityFact } from '../entities/entity-fact.entity.js';
 import { OrgUnit } from '../entities/org-unit.entity.js';
 import { CATALOG } from './catalog.js';
+import { buildChecklist, buildVigenti, type ChecklistInput } from './checklist.js';
 import type { EntityFactDto, EnteDto, OrgUnitDto } from './dto/fonti.dto.js';
 import { livelloPer, todayRome, type EnteFactsLike } from './resolve.js';
 
@@ -122,5 +126,67 @@ export class FontiService {
       if (isFkViolation(e)) throw new ConflictException('Struttura con incarichi: chiuderla con una data di fine invece di cancellarla');
       throw e;
     }
+  }
+
+  // ------------------------------------------------------------ checklist e vigenti
+
+  private async checklistInput(d: string): Promise<ChecklistInput> {
+    const [ente, facts, sources, versions, appointments, units] = await Promise.all([
+      this.ente(),
+      this.factsAt(d),
+      this.ds.getRepository(Source).find(),
+      this.ds.getRepository(SourceVersion).find(),
+      this.ds.getRepository(Appointment).find({ order: { role: 'ASC', validFrom: 'ASC' } }),
+      this.units(),
+    ]);
+    const linked = versions.map((v) => v.documentVersionId).filter((x): x is string => !!x);
+    const published = linked.length
+      ? ((await this.ds.query(`SELECT id FROM document_versions WHERE status = 'published' AND id = ANY($1::uuid[])`, [linked])) as { id: string }[])
+      : [];
+    // Regolamenti e piani pubblicati che nessuna fonte collega.
+    const unlinked = (await this.ds.query(
+      `SELECT d.id, d.title FROM documents d
+        WHERE d.kind IN ('regolamento', 'piano') AND d.archived_at IS NULL AND d.owner IS NULL
+          AND EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.status = 'published')
+          AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.document_id = d.id)
+        ORDER BY d.title`,
+    )) as { id: string; title: string }[];
+    return {
+      ente,
+      facts,
+      sources,
+      versions,
+      appointments: appointments.map((a) => ({
+        id: a.id,
+        role: a.role,
+        roleLabel: a.roleLabel,
+        person: a.person,
+        orgUnitId: a.orgUnitId,
+        interim: a.interim,
+        actType: a.actType,
+        actNumber: a.actNumber,
+        actDate: a.actDate,
+        validFrom: a.validFrom,
+        validTo: a.validTo,
+        tiedToMandate: a.tiedToMandate,
+        revokedOn: a.revokedOn,
+        revokedByAct: a.revokedByAct,
+        notes: a.notes,
+      })),
+      units,
+      documentsPublished: new Set(published.map((r) => r.id)),
+      publishedUnlinked: unlinked,
+    };
+  }
+
+  async checklist(date?: string): Promise<ChecklistResponse> {
+    const d = date ?? todayRome();
+    const input = await this.checklistInput(d);
+    return { data: d, ente: input.ente, ...buildChecklist(input, d) };
+  }
+
+  async vigenti(date?: string, area?: FonteArea): Promise<VigentiResponse> {
+    const d = date ?? todayRome();
+    return { data: d, ...buildVigenti(await this.checklistInput(d), d, area) };
   }
 }

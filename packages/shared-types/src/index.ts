@@ -395,3 +395,69 @@ export interface Incarico {
   revokedByAct: string | null;
   notes: string;
 }
+
+/** Estremi essenziali della versione vigente di una fonte. */
+export interface VersioneVigente {
+  id: string;
+  organ: string;
+  number: string;
+  actDate: string;
+  validFrom: string;
+  validTo: string | null;
+  periodFrom: number | null;
+  periodTo: number | null;
+}
+
+/** Voce della checklist delle fonti alla data. */
+export interface ChecklistItem {
+  /** Chiave del catalogo, o id della fonte per le fonti proprie. */
+  key: string;
+  nome: string;
+  area: FonteArea;
+  livello: FonteLivello;
+  stato: FonteStato;
+  organo: string;
+  sourceId: string | null;
+  versione?: VersioneVigente;
+  /** Strutture attive senza dirigente o responsabile. */
+  scoperte?: OrgUnitInfo[];
+  variante?: string;
+  avvisi: string[];
+  dove: { ramo: string; url?: string };
+  daVerificare?: string;
+  /** Fonte caricata per una voce che il tipo di ente non prevede (cambio del tipo). */
+  fuoriCatalogo?: boolean;
+  /** Fonte propria dell'ente, fuori dal catalogo. */
+  propria?: boolean;
+}
+
+/** GET /fonti/checklist */
+export interface ChecklistResponse {
+  data: string;
+  ente: EnteSettings | null;
+  items: ChecklistItem[];
+  avvisi: string[];
+}
+
+export interface FonteVigente {
+  key: string;
+  nome: string;
+  area: FonteArea;
+  stato: FonteStato;
+  versione: VersioneVigente;
+  /** Estremi pronti per le premesse di un atto. */
+  citazione: string;
+  avvisi: string[];
+}
+
+export interface IncaricoVigente extends Incarico {
+  struttura: string | null;
+  citazione: string;
+}
+
+/** GET /fonti/vigenti */
+export interface VigentiResponse {
+  data: string;
+  fonti: FonteVigente[];
+  incarichi: IncaricoVigente[];
+}

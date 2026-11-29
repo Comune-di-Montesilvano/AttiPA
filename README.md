@@ -20,7 +20,7 @@ contributo ANAC, CIG/CUP, oggetto entro 255 caratteri.
 | `tinn-gateway` | FastAPI + Firebird 5 embedded | sync giornaliera del backup Tinn, query in sola lettura |
 | `docgen` | FastAPI + LibreOffice + pandoc | conversione documenti (RTF/DOCX/ODT → PDF) e import in Markdown |
 | `normattiva-gateway` | FastAPI + normattiva2md | leggi vigenti da Normattiva in Markdown |
-| `postgres` | Postgres 18 + pgvector | operatori, impostazioni, leggi e regolamenti con le versioni e la ricerca |
+| `postgres` | Postgres 18 + pgvector | operatori, impostazioni, leggi e regolamenti con le versioni e la ricerca, fonti dell'ente (atti, incarichi, strutture) |
 | `ollama` | Ollama (facoltativo, profilo `llm-locale`) | modello locale: i dati non escono dal server |
 
 ## Avvio in sviluppo
@@ -48,6 +48,9 @@ docker compose up -d backend
 
 Ricerca per significato nelle norme: un modello di embedding sullo stesso endpoint
 (`docker compose exec ollama ollama pull bge-m3`, poi `LLM_EMBED_MODEL=bge-m3`). Senza, la ricerca è per parole.
+
+Fonti dell'ente: l'admin imposta tipo e nome dell'ente (`PUT /api/fonti/ente`), poi carica gli estremi di statuto,
+regolamenti, DUP, bilancio, PIAO, incarichi; `GET /api/fonti/checklist` segnala cosa manca o è scaduto alla data.
 
 ## Produzione
 

@@ -51,6 +51,28 @@ describe('Inventario sicurezza route', () => {
       POST /assistant/chat | auth | roles=- | guards=-
       POST /auth/login | public | roles=- | guards=-
       GET /auth/me | auth | roles=- | guards=-
+      GET /fonti | auth | roles=- | guards=-
+      POST /fonti | auth | roles=admin | guards=-
+      DELETE /fonti/:id | auth | roles=admin | guards=-
+      PATCH /fonti/:id | auth | roles=admin | guards=-
+      GET /fonti/:id/versioni | auth | roles=- | guards=-
+      POST /fonti/:id/versioni | auth | roles=admin | guards=-
+      GET /fonti/catalogo | auth | roles=- | guards=-
+      GET /fonti/checklist | auth | roles=- | guards=-
+      GET /fonti/ente | auth | roles=- | guards=-
+      PUT /fonti/ente | auth | roles=admin | guards=-
+      POST /fonti/ente/dati | auth | roles=admin | guards=-
+      DELETE /fonti/ente/dati/:id | auth | roles=admin | guards=-
+      GET /fonti/incarichi | auth | roles=- | guards=-
+      POST /fonti/incarichi | auth | roles=admin | guards=-
+      PUT /fonti/incarichi/:id | auth | roles=admin | guards=-
+      GET /fonti/strutture | auth | roles=- | guards=-
+      POST /fonti/strutture | auth | roles=admin | guards=-
+      DELETE /fonti/strutture/:id | auth | roles=admin | guards=-
+      PUT /fonti/strutture/:id | auth | roles=admin | guards=-
+      DELETE /fonti/versioni/:id | auth | roles=admin | guards=-
+      PUT /fonti/versioni/:id | auth | roles=admin | guards=-
+      GET /fonti/vigenti | auth | roles=- | guards=-
       GET /llm/status | auth | roles=- | guards=-
       ALL /mcp | public | roles=- | guards=-
       GET /norme | auth | roles=- | guards=-

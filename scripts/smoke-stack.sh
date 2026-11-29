@@ -73,6 +73,9 @@ ok "stato IA senza modello configurato"
 curl -fsS "$ADMIN/api/norme" -H "Authorization: Bearer $token" | grep -qx '\[\]' || fail "/api/norme"
 curl -fsS "$ADMIN/api/norme/cerca?q=fondo%20incentivi" -H "Authorization: Bearer $token" | grep -qx '\[\]' || fail "/api/norme/cerca"
 ok "norme: elenco e ricerca"
+# Fonti: stack nuovo, ente non configurato → checklist vuota con l'avviso.
+curl -fsS "$ADMIN/api/fonti/checklist" -H "Authorization: Bearer $token" | grep -q "Impostare tipo e nome dell'ente" || fail "/api/fonti/checklist"
+ok "fonti: checklist"
 # Server MCP spento di default: 404 anche con un token qualsiasi.
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$ADMIN/api/mcp" -H "Authorization: Bearer attipa_pat_x")
 [ "$code" = 404 ] || fail "/api/mcp con MCP spento: $code invece di 404"
