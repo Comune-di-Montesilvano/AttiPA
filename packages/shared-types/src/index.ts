@@ -189,4 +189,22 @@ export interface NormaSearchHit {
   article: string | null;
   text: string;
   score: number;
+  /** Come è stato trovato: parole della domanda nel testo, vicinanza di significato, o entrambe. */
+  matchedBy: ('parole' | 'significato')[];
+}
+
+/** Testo completo di un articolo vigente (strumento norme_articolo). */
+export interface NormaArticle {
+  documentId: string;
+  title: string;
+  reference: string;
+  kind: DocumentKind;
+  source: DocumentSource;
+  validFrom: string;
+  article: string;
+  /** Percorso dei titoli: «Capo II › Art. 12 – Incentivi». */
+  heading: string;
+  text: string;
+  /** Avvisi sul testo restituito (es. altri articoli con lo stesso numero). */
+  note?: string;
 }

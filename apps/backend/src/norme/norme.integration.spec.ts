@@ -90,6 +90,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
   let admin: string;
   let operator: string;
   let idle: () => Promise<void>;
+  let svc: import('./norme.service.js').NormeService;
 
   const api = async <T>(path: string, token: string, init: RequestInit = {}): Promise<{ status: number; body: T }> => {
     const res = await fetch(`${base}${path}`, {
@@ -141,6 +142,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     base = await app.getUrl();
     const norme = app.get(NormeService);
     idle = () => norme.idle();
+    svc = norme;
     const login = async (u: string) =>
       (
         (await (
@@ -392,6 +394,43 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(again.body.id).toBe(a.id);
     expect((await api<NormaSummary[]>('/norme?kind=legge', operator)).body.some((n) => n.id === a.id)).toBe(true);
     expect((await post('/norme/normattiva', admin, { ref: URN_A })).status).toBe(409);
+  });
+
+  it('articolo vigente per estremi o titolo; spezzato in più passaggi; ambiguo o assente', async () => {
+    const a4 = await svc.article('Regolamento ricerca', 'art. 4');
+    expect(a4).toMatchObject({ title: 'Regolamento ricerca', article: '4', heading: 'Art. 4 – Fondo', validFrom: '2025-05-01', kind: 'regolamento' });
+    expect(a4.text).toContain('funzioni tecniche');
+    expect((await svc.article(a4.documentId, '5')).text).toContain('consuntivo');
+
+    const long = await svc.article('Testo unico', '1');
+    expect(long.text.startsWith('1. Disposizione')).toBe(true);
+    expect(long.text).toContain('\n\n1200. Disposizione');
+
+    await expect(svc.article('Regolamento ricerca', '4', '2025-04-01')).rejects.toThrow(/vigente dal 2025-05-01/);
+    await expect(svc.article('Regolamento ricerca', '99')).rejects.toThrow(/art\. 99/i);
+    await expect(svc.article('Regolamento incentivi', '1')).rejects.toThrow(/più documenti/i);
+    await expect(svc.article('tributi locali', '1')).rejects.toThrow(/nessun documento/i);
+    await expect(svc.article('Regolamento incentivi', '1')).rejects.toThrow(/\(id [0-9a-f-]{36}\)/);
+    await expect(svc.article('tributi locali', '1')).rejects.toThrow(/Documenti vigenti: Legge di prova A .* \(id [0-9a-f-]{36}\)/);
+  });
+
+  it('numerazione che riparte: primo articolo, nota con gli altri', async () => {
+    fake.docgenMarkdown = '# Disciplinare servizi\n\n## Parte I\n\n#### Art. 1 – Oggetto\n\nPrima parte.\n\n#### Art. 2\n\nAltro.\n\n## Parte II\n\n#### Art. 1 – Oggetto della seconda parte\n\nSeconda parte.\n';
+    const v = await upload(admin);
+    await publish(v.body.id, '2025-06-01');
+    const a1 = await svc.article('Disciplinare servizi', '1');
+    expect(a1.text).toBe('Prima parte.');
+    expect(a1.note).toMatch(/Parte II/);
+    expect((await svc.article('Disciplinare servizi', '2')).note).toBeUndefined();
+  });
+
+  it('ricerca: come è stato trovato ogni passaggio', async () => {
+    const words = await svc.search('funzioni tecniche', {});
+    expect(words.find((h) => h.article === '4' && h.title === 'Regolamento ricerca')?.matchedBy).toContain('parole');
+    // Nessun passaggio contiene «compensi» e «tecnici»: tutti trovati solo per vicinanza.
+    const meaning = await svc.search('compensi tecnici', {});
+    expect(meaning.length).toBeGreaterThan(0);
+    for (const h of meaning) expect(h.matchedBy).toEqual(['significato']);
   });
 
   it('archiviazione', async () => {

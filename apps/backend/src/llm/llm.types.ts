@@ -17,7 +17,7 @@ export interface ToolDefinition {
   description: string;
   parameters: {
     type: 'object';
-    properties: Record<string, { type: 'string' | 'number'; description?: string }>;
+    properties: Record<string, { type: 'string' | 'number'; description?: string; enum?: string[] }>;
     required: string[];
   };
 }

@@ -12,6 +12,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull, QueryFailedError, type EntityManager } from 'typeorm';
 import type {
   DocumentKind,
+  NormaArticle,
   JwtOperatorPayload,
   NormaDetail,
   NormaDraft,
@@ -30,6 +31,7 @@ import { chunkMarkdown } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
+import { matchDocuments, normalizeArticle } from './lookup.js';
 import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
 
 /** File caricato (multer, in memoria). */
@@ -219,6 +221,8 @@ export class NormeService implements OnApplicationShutdown {
         this.log.warn(`Ricerca solo full-text: embedding della domanda non riuscito (${e instanceof Error ? e.message : String(e)})`);
       }
     }
+    const byText = new Set(fts.map((r) => r.id));
+    const byMeaning = new Set(semantic.map((r) => r.id));
     const ranked = rrf([fts.map((r) => r.id), semantic.map((r) => r.id)]).slice(0, limit);
     if (ranked.length === 0) return [];
     const rows = (await this.ds.query(
@@ -256,9 +260,92 @@ export class NormeService implements OnApplicationShutdown {
             article: r.article,
             text: r.text,
             score,
+            matchedBy: [...(byText.has(id) ? ['parole' as const] : []), ...(byMeaning.has(id) ? ['significato' as const] : [])],
           }]
         : [];
     });
+  }
+
+  /**
+   * Testo completo di un articolo vigente alla data. `documento`: id, estremi o parole del titolo
+   * («d.lgs. 36/2023», «regolamento incentivi»); più documenti a pari merito → errore con l'elenco.
+   */
+  async article(documento: string, articolo: string, date?: string): Promise<NormaArticle> {
+    const art = normalizeArticle(articolo);
+    if (!art) throw new BadRequestException(`Articolo non valido: «${articolo}» (es. «12», «12-bis»)`);
+    const day = date ?? todayRome();
+    const docs = (await this.ds.query(
+      `WITH vig AS (${VIGENTI})
+       SELECT d.id, d.title, d.reference, d.kind, d.source, vig.id AS version_id, vig.valid_from
+       FROM documents d JOIN vig ON vig.document_id = d.id`,
+      [day],
+    )) as SummaryRow[];
+    const q = documento.trim();
+    // Nome con id: il modello può risolvere un'ambiguità passando l'id.
+    const label = (d: SummaryRow) => `${d.title}${d.reference ? ` (${d.reference})` : ''} (id ${d.id})`;
+    let doc = docs.find((d) => d.id === q);
+    if (!doc) {
+      const matches = matchDocuments(q, docs);
+      // Il documento che corrisponde meglio non è vigente alla data: dirlo, non ripiegare su un altro.
+      await this.notInForceAt(q, day, matches[0]?.score ?? 0);
+      if (matches.length === 0) {
+        const all = [...docs].sort((a, b) => a.title.localeCompare(b.title, 'it'));
+        const list = all.slice(0, 20).map(label).join('; ') + (all.length > 20 ? `; e altri ${all.length - 20}` : '');
+        throw new NotFoundException(`Nessun documento vigente al ${day} corrisponde a «${q}». Documenti vigenti: ${list || 'nessuno'}.`);
+      }
+      const top = matches.filter((m) => m.score === matches[0]!.score);
+      if (top.length > 1) {
+        const names = top.slice(0, 5).map((m) => label(docs.find((x) => x.id === m.id)!));
+        const more = top.length > 5 ? `; e altri ${top.length - 5}` : '';
+        throw new NotFoundException(`«${q}» corrisponde a più documenti: ${names.join('; ')}${more}. Indicare gli estremi o l'id.`);
+      }
+      doc = docs.find((d) => d.id === top[0]!.id)!;
+    }
+    const rows = (await this.ds.query(
+      `SELECT ordinal, heading, text FROM document_chunks WHERE version_id = $1 AND article = $2 ORDER BY ordinal`,
+      [doc.version_id, art],
+    )) as { ordinal: number; heading: string; text: string }[];
+    if (rows.length === 0) throw new NotFoundException(`Art. ${art} non presente in «${doc.title}» (versione vigente dal ${doc.valid_from})`);
+    // Passaggi consecutivi = stesso articolo spezzato; un salto = altro articolo con lo stesso numero
+    // (numerazione che riparte in una parte o in un allegato): si restituisce il primo.
+    const runs: (typeof rows)[] = [];
+    for (const r of rows) {
+      const last = runs.at(-1);
+      if (last && r.ordinal === last.at(-1)!.ordinal + 1) last.push(r);
+      else runs.push([r]);
+    }
+    const chunks = runs[0]!;
+    const others = runs.slice(1).map((run) => run[0]!.heading);
+    return {
+      documentId: doc.id,
+      title: doc.title,
+      reference: doc.reference,
+      kind: doc.kind,
+      source: doc.source,
+      validFrom: doc.valid_from!,
+      article: art,
+      heading: chunks[0]!.heading,
+      text: chunks.map((c) => c.text).join('\n\n'),
+      ...(others.length ? { note: `Nel documento ci sono altri articoli ${art}: ${others.join('; ')}. Mostrato il primo.` } : {}),
+    };
+  }
+
+  /**
+   * Se tra tutti i documenti pubblicati uno corrisponde meglio (`score` più alto) di quelli vigenti
+   * alla data, errore con la data della sua prima versione.
+   */
+  private async notInForceAt(q: string, day: string, score: number): Promise<void> {
+    const docs = (await this.ds.query(
+      `SELECT d.id, d.title, d.reference, min(v.valid_from)::text AS valid_from
+       FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.status = 'published'
+       WHERE d.archived_at IS NULL GROUP BY d.id`,
+    )) as { id: string; title: string; reference: string; valid_from: string }[];
+    const best = matchDocuments(q, docs)[0];
+    if (!best || best.score <= score) return;
+    const d = docs.find((x) => x.id === best.id)!;
+    throw new NotFoundException(
+      `«${d.title}» non ha una versione vigente al ${day}: il testo caricato è vigente dal ${d.valid_from}. Versioni precedenti non disponibili.`,
+    );
   }
 
   // ---------------------------------------------------------------- Normattiva

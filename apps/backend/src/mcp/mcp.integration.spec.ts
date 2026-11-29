@@ -143,15 +143,22 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
     );
     expect(init.result).toMatchObject({ serverInfo: { name: 'attipa' } });
     expect(String(init.result?.['instructions'])).toContain('sola lettura');
+    expect(String(init.result?.['instructions'])).toContain('Gazzetta Ufficiale');
 
     const list = await rpcResult(await mcp(token, 'tools/list'));
     const tools = (list.result?.['tools'] ?? []) as { name: string; annotations?: { readOnlyHint?: boolean } }[];
-    expect(tools.map((t) => t.name).sort()).toEqual(['tinn_info', 'tinn_storia_capitolo']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['norme_articolo', 'norme_cerca', 'tinn_info', 'tinn_storia_capitolo']);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
 
     const call = await rpcResult(await mcp(token, 'tools/call', { name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 10565 } }));
     const content = call.result?.['content'] as { type: string; text: string }[];
     expect(JSON.parse(content[0]!.text)).toMatchObject({ columns: ['CAPITOLO', 'ASSESTATO'], rows: [[10565, 1234.5]] });
+
+    // Strumento norme sul DB vero (vuoto): nessun risultato, nessun errore.
+    const norme = await rpcResult(await mcp(token, 'tools/call', { name: 'norme_cerca', arguments: { domanda: 'principio del risultato' } }));
+    expect(JSON.parse((norme.result?.['content'] as { text: string }[])[0]!.text)).toMatchObject({ risultati: [] });
+    const art = await rpcResult(await mcp(token, 'tools/call', { name: 'norme_articolo', arguments: { documento: 'd.lgs. 36/2023', articolo: '1' } }));
+    expect(art.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('Nessun documento') }] });
 
     // Parametro mancante: validato dallo schema, errore leggibile per il modello (isError), mai 500.
     const bad = await mcp(token, 'tools/call', { name: 'tinn_storia_capitolo', arguments: {} });

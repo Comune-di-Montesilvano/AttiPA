@@ -50,7 +50,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - `apps/backend/src/assistant`: `POST /assistant/chat` (`{messages:[{role:user|assistant, content}]}`,
   niente ruoli system/tool dal client). Ciclo strumenti: `tinn_info` + uno strumento `tinn_<query>`
   per ogni query della whitelist di tinn-gateway (descrizione = commento in testa al `.sql`,
-  parametri tutti obbligatori, numeri passati come stringa convertiti). Errori degli strumenti
+  parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca` e
+  `norme_articolo` (sezione Norme). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
   restituiti al modello come testo; al massimo `LLM_MAX_STEPS` chiamate, poi una finale senza
   strumenti. Al modello al più 100 righe / 15.000 caratteri per risultato, con nota sul taglio.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
@@ -119,7 +120,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 
 - `apps/backend/src/mcp`: `ALL /mcp` (`/api/mcp` dietro nginx) con `@modelcontextprotocol/server`
   v2 (`createMcpHandler`): protocollo 2026-07-28 e fallback stateless per i client 2025, una
-  istanza di `McpServer` per richiesta con gli strumenti di `tools/TinnToolsService` (gli stessi
+  istanza di `McpServer` per richiesta con gli strumenti di `tools/ToolsService` (gli stessi
   dell'assistente), annotati `readOnlyHint`, risposta JSON. Schemi JSON delle query passati con
   `fromJsonSchema` (validatore ajv incluso nel pacchetto).
 - Spento di default (`MCP_ENABLED=false` → 404): i client mandano i dati Tinn al loro modello.
@@ -199,6 +200,12 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text.
 - Bozze: modifica e pubblicazione bloccano la riga (`FOR UPDATE`). Legge archiviata aggiunta di nuovo → ripristinata.
 - JSON fino a 10 MB (`setup-app.ts`, usato anche dai test): le bozze in Markdown superano i 100 kB di Express.
+- Strumenti del modello (`norme-tools*.ts`, assistente e MCP): `norme_cerca {domanda, data?, tipo?}` → 8 passaggi
+  (testo max 1.500 caratteri, `corrispondenza` «solo significato» se le parole non ci sono); `norme_articolo
+  {documento, articolo, data?}` → testo intero dell'articolo vigente (chunk riuniti). Documento per id, estremi
+  («d.lgs. 36/2023»: numeri tutti presenti) o parole del titolo (tutte presenti); pari merito → errore con i
+  candidati. Date GG/MM/AAAA o ISO; articoli «art. 12 bis» → `12-bis` (`lookup.ts`). Leggi con avviso: testo
+  Normattiva non ufficiale, fa fede la GU. Strumenti norme presenti anche con tinn-gateway giù.
 
 ## Sviluppo
 
