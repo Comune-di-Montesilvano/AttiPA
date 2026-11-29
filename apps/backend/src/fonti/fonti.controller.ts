@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request } from '@nestjs/common';
-import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, JwtOperatorPayload, OrgUnitInfo } from '@attipa/shared-types';
+import type { CatalogoItem, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, Incarico, JwtOperatorPayload, OrgUnitInfo } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
-import { EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto } from './dto/fonti.dto.js';
+import { AppointmentDto, AppointmentsQuery, EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto } from './dto/fonti.dto.js';
+import { AppointmentsService } from './appointments.service.js';
 import { FontiService } from './fonti.service.js';
 import { SourcesService } from './sources.service.js';
 
@@ -13,6 +14,7 @@ export class FontiController {
   constructor(
     private readonly fonti: FontiService,
     private readonly sources: SourcesService,
+    private readonly appointments: AppointmentsService,
   ) {}
 
   @Get('ente')
@@ -69,6 +71,24 @@ export class FontiController {
   }
 
   // Rotte statiche prima di quelle con :id.
+  @Get('incarichi')
+  listAppointments(@Query() q: AppointmentsQuery): Promise<Incarico[]> {
+    return this.appointments.list(q);
+  }
+
+  @Post('incarichi')
+  @Roles('admin')
+  createAppointment(@Body() dto: AppointmentDto, @Request() req: Req): Promise<Incarico> {
+    return this.appointments.create(dto, req.user.username);
+  }
+
+  /** Modifica e revoca (`revokedOn`, `revokedByAct`). */
+  @Put('incarichi/:id')
+  @Roles('admin')
+  updateAppointment(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: AppointmentDto, @Request() req: Req): Promise<Incarico> {
+    return this.appointments.update(id, dto, req.user.username);
+  }
+
   @Get()
   list(): Promise<Fonte[]> {
     return this.sources.list();

@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
-import type { AuthResponse, CatalogoItem, EnteResponse, Fonte, FonteVersione, OrgUnitInfo } from '@attipa/shared-types';
+import type { AuthResponse, CatalogoItem, EnteResponse, Fonte, FonteVersione, Incarico, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 
 /** Modulo fonti su Postgres temporaneo: ente, dati storicizzati, strutture, catalogo. */
@@ -190,5 +190,50 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect(put.status).toBe(409);
     expect(await validFromOf(dv26)).toBe('2026-01-31');
     expect((await api<FonteVersione[]>(`/fonti/${piao.id}/versioni`, operator)).body.find((v) => v.id === p26.body.id)!.validFrom).toBe('2026-01-31');
+  });
+
+  it('incarichi: sovrapposizioni per struttura, interim, ruoli, revoca, parallelo', async () => {
+    const unit = (await send<OrgUnitInfo>('POST', '/fonti/strutture', admin, { code: '05', name: 'Opere pubbliche', validFrom: '2024-01-01' })).body;
+    const A = { actType: 'decreto del Sindaco', actNumber: '12', actDate: '2024-12-20' };
+    const inc = (p: Record<string, unknown>) => send<Incarico & { conflictId?: string }>('POST', '/fonti/incarichi', admin, { ...A, ...p });
+
+    expect((await send('POST', '/fonti/incarichi', operator, { ...A, role: 'rpct', person: 'X', validFrom: '2025-01-01' })).status).toBe(403);
+    const first = await inc({ role: 'dirigente', person: 'Mario Rossi', orgUnitId: unit.id, validFrom: '2025-01-01', validTo: '2027-12-31' });
+    expect(first.status).toBe(201);
+    const second = await inc({ role: 'dirigente', person: 'Anna Bianchi', orgUnitId: unit.id, validFrom: '2026-06-01' });
+    expect(second.status).toBe(409);
+    expect(JSON.stringify(second.body)).toContain(first.body.id);
+    // Stessa struttura, responsabile non dirigente: stessa copertura, conflitto.
+    expect((await inc({ role: 'responsabile_servizio', person: 'Anna Bianchi', orgUnitId: unit.id, validFrom: '2026-06-01' })).status).toBe(409);
+    expect((await inc({ role: 'dirigente', person: 'Anna Bianchi', orgUnitId: unit.id, interim: true, validFrom: '2026-06-01', validTo: '2026-08-31' })).status).toBe(201);
+    expect((await inc({ role: 'altro', person: 'Luca Verdi', validFrom: '2025-01-01' })).status).toBe(400);
+    expect((await inc({ role: 'altro', roleLabel: 'Mobility manager', person: 'Luca Verdi', validFrom: '2025-01-01' })).status).toBe(201);
+    expect((await inc({ role: 'dirigente', person: 'Luca Verdi', validFrom: '2025-01-01' })).status).toBe(400);
+    expect((await inc({ role: 'dirigente', person: 'Luca Verdi', orgUnitId: unit.id, validFrom: '2025-01-01', validTo: '2024-12-31' })).status).toBe(400);
+
+    const active = async (d: string) => (await api<Incarico[]>(`/fonti/incarichi?data=${d}&ruolo=dirigente`, operator)).body.filter((a) => !a.interim).map((a) => a.person);
+    expect(await active('2026-03-01')).toEqual(['Mario Rossi']);
+    const put = await send<Incarico>('PUT', `/fonti/incarichi/${first.body.id}`, admin, {
+      ...A,
+      role: 'dirigente',
+      person: 'Mario Rossi',
+      orgUnitId: unit.id,
+      validFrom: '2025-01-01',
+      validTo: '2027-12-31',
+      revokedOn: '2026-03-01',
+      revokedByAct: 'decreto del Sindaco n. 3 del 25/02/2026',
+    });
+    expect(put.status).toBe(200);
+    expect(await active('2026-02-28')).toEqual(['Mario Rossi']);
+    expect(await active('2026-03-01')).toEqual([]);
+    // Dopo la revoca la struttura è libera.
+    expect((await inc({ role: 'dirigente', person: 'Anna Bianchi', orgUnitId: unit.id, validFrom: '2026-03-01' })).status).toBe(201);
+
+    const both = await Promise.all([inc({ role: 'rpct', person: 'P1', validFrom: '2025-01-01' }), inc({ role: 'rpct', person: 'P2', validFrom: '2025-06-01' })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    // Collegio dei revisori: più componenti ammessi.
+    expect((await inc({ role: 'revisore', person: 'R1', validFrom: '2025-01-01' })).status).toBe(201);
+    expect((await inc({ role: 'revisore', person: 'R2', validFrom: '2025-01-01' })).status).toBe(201);
+    expect((await send('DELETE', `/fonti/strutture/${unit.id}`, admin)).status).toBe(409);
   });
 });

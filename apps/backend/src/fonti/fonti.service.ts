@@ -14,8 +14,9 @@ export const ENTE_KEY = 'ente';
 
 export const isUniqueViolation = (e: unknown): boolean =>
   e instanceof QueryFailedError && (e.driverError as { code?: string } | undefined)?.code === '23505';
+/** 23503 foreign_key_violation, 23001 restrict_violation (FK con ON DELETE RESTRICT). */
 export const isFkViolation = (e: unknown): boolean =>
-  e instanceof QueryFailedError && (e.driverError as { code?: string } | undefined)?.code === '23503';
+  e instanceof QueryFailedError && ['23503', '23001'].includes((e.driverError as { code?: string } | undefined)?.code ?? '');
 
 /** `validTo` nullo o non precedente a `validFrom`. */
 export function checkRange(from: string, to: string | null | undefined, label = 'validità'): void {

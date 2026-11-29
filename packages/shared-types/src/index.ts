@@ -362,3 +362,36 @@ export interface FonteVersione {
   replacesId: string | null;
   notes: string;
 }
+
+/** Ruoli coperti per struttura: un solo titolare non interim per struttura alla volta. */
+export const RUOLI_PER_STRUTTURA: AppointmentRole[] = ['dirigente', 'responsabile_servizio'];
+/** Ruoli con un solo titolare non interim nell'ente alla volta. */
+export const RUOLI_UNICI: AppointmentRole[] = [
+  'segretario',
+  'vicesegretario',
+  'rpct',
+  'rtd',
+  'dpo',
+  'datore_lavoro',
+  'gestore_antiriciclaggio',
+  'responsabile_conservazione',
+];
+
+/** Incarico di una persona con l'atto di conferimento. */
+export interface Incarico {
+  id: string;
+  role: AppointmentRole;
+  roleLabel: string | null;
+  person: string;
+  orgUnitId: string | null;
+  interim: boolean;
+  actType: string;
+  actNumber: string;
+  actDate: string;
+  validFrom: string;
+  validTo: string | null;
+  tiedToMandate: boolean;
+  revokedOn: string | null;
+  revokedByAct: string | null;
+  notes: string;
+}
