@@ -208,3 +208,79 @@ export interface NormaArticle {
   /** Avvisi sul testo restituito (es. altri articoli con lo stesso numero). */
   note?: string;
 }
+
+// ---------------------------------------------------------------- Fonti dell'ente
+
+export type EnteTipo = 'comune' | 'provincia' | 'citta_metropolitana' | 'unione_comuni';
+export const ENTE_TIPI: EnteTipo[] = ['comune', 'provincia', 'citta_metropolitana', 'unione_comuni'];
+
+/** Come cambia nel tempo una fonte: per periodo, a vigenza continua, un atto per esercizio, atti liberi, incarichi. */
+export type FonteValidita = 'periodo' | 'continua' | 'atto_annuale' | 'atto' | 'incarico';
+export type FonteArea = 'statuto_regolamenti' | 'organizzazione' | 'bilancio' | 'performance' | 'incarichi';
+export type FonteLivello = 'obbligatorio' | 'condizionato' | 'facoltativo' | 'non_applicabile';
+export type FonteStato = 'presente' | 'continuita' | 'mancante' | 'scaduta' | 'non_applicabile' | 'facoltativa';
+
+export type AppointmentRole =
+  | 'dirigente'
+  | 'responsabile_servizio'
+  | 'eq'
+  | 'segretario'
+  | 'vicesegretario'
+  | 'rpct'
+  | 'rtd'
+  | 'dpo'
+  | 'datore_lavoro'
+  | 'gestore_antiriciclaggio'
+  | 'responsabile_conservazione'
+  | 'oiv_ndv'
+  | 'revisore'
+  | 'altro';
+
+/** Soglia su un dato dell'ente: il confronto è esplicito perché le norme dicono «fino a» o «inferiore a». */
+export interface FonteSoglia {
+  campo: 'popolazione' | 'dipendenti';
+  operatore: '<' | '<=' | '>=' | '>';
+  valore: number;
+}
+
+/** Livello per un tipo di ente; con `condizione`: se vera vale `livello`, altrimenti `altrimenti`. */
+export interface RegolaEnte {
+  livello: FonteLivello;
+  condizione?: FonteSoglia & { altrimenti: FonteLivello };
+  nota?: string;
+}
+
+/** Scadenza a giorno/mese fisso; `anno` relativo all'inizio del periodo o all'esercizio (-1, 0, +1). */
+export interface FonteScadenza {
+  testo: string;
+  giorno?: number;
+  mese?: number;
+  anno?: number;
+}
+
+export interface CatalogEntry {
+  key: string;
+  nome: string;
+  area: FonteArea;
+  validita: FonteValidita;
+  /** Durata del periodo in anni (solo `periodo`). */
+  periodoAnni?: 1 | 3;
+  regole: Record<EnteTipo, RegolaEnte>;
+  /** Forma variante dovuta sotto una soglia (DUP semplificato, PIAO semplificato, revisore unico). */
+  variante?: FonteSoglia & { testo: string };
+  /** Atto tipico con cui si adotta, per tipo di ente (es. «deliberazione del Consiglio comunale»). */
+  organo: Record<EnteTipo, string>;
+  scadenza?: FonteScadenza;
+  testo: 'richiesto' | 'no';
+  /** Dove cercarlo in Amministrazione Trasparente. */
+  at: { ramo: string; nota?: string };
+  /** Modello di citazione: {atto} {numero} {data} {periodo} {esercizio} {persona} {struttura}. */
+  citazione: string;
+  base: string;
+  /** Punti non verificati sulle fonti primarie. */
+  daVerificare?: string;
+  /** Solo `incarico`: ruoli che soddisfano la voce. */
+  ruoli?: AppointmentRole[];
+  /** Solo `incarico`: un incarico attivo per ogni struttura attiva. */
+  perStruttura?: boolean;
+}
