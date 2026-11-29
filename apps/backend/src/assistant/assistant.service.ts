@@ -2,7 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import type { AssistantChatResponse, AssistantMessage, AssistantStep } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmError, type ChatMessage } from '../llm/llm.types.js';
-import { TinnToolsService } from '../tools/tinn-tools.service.js';
+import { ToolsService } from '../tools/tools.service.js';
 import { systemPrompt } from './assistant.prompt.js';
 
 @Injectable()
@@ -11,17 +11,17 @@ export class AssistantService {
 
   constructor(
     private readonly llm: LlmService,
-    private readonly tools: TinnToolsService,
+    private readonly tools: ToolsService,
   ) {}
 
   /**
-   * Ciclo strumenti: il modello chiede query della whitelist, il backend le esegue e gli
+   * Ciclo strumenti: il modello chiede query Tinn o ricerche nelle norme, il backend le esegue e gli
    * restituisce i risultati, finché il modello risponde in testo o finiscono i passi.
    */
   async chat(history: AssistantMessage[], username: string, now: Date = new Date()): Promise<AssistantChatResponse> {
     const toolset = await this.tools.toolset();
     const today = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Rome' });
-    const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(today, toolset.available) }, ...history];
+    const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(today, toolset.tinnAvailable) }, ...history];
     const steps: AssistantStep[] = [];
 
     try {

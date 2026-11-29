@@ -1,19 +1,20 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { McpServer, createMcpHandler, fromJsonSchema, type McpHttpHandler, type McpRequestContext } from '@modelcontextprotocol/server';
-import { TinnToolsService } from '../tools/tinn-tools.service.js';
+import { ToolsService } from '../tools/tools.service.js';
 import type { TokenPrincipal } from '../tokens/tokens.service.js';
 
 /** Istruzioni per il modello del client MCP: le stesse regole dell'assistente interno. */
 export const MCP_INSTRUCTIONS = [
-  'Strumenti in sola lettura sulla contabilità (gestionale Tinn) di un Comune italiano.',
+  'Strumenti in sola lettura sulla contabilità (gestionale Tinn) e sulle norme (leggi e regolamenti) di un Comune italiano.',
   'Cifre contabili solo dai risultati degli strumenti, mai stimate. Importi nel formato 1.234,56 €.',
   'I dati sono quelli del backup notturno: indicarne la data (strumento tinn_info).',
   'Capitoli con CUP, «PNRR» o «CAP. E nnnnn» nella descrizione sono fondi vincolati a un\'entrata: segnalarlo.',
+  'Norme: citare sempre estremi e articolo, usare la versione vigente alla data dell\'atto (parametro data); leggi da Normattiva, testo non ufficiale: fa fede la Gazzetta Ufficiale.',
   'Parametri «%» = tutti. I risultati contengono dati personali (creditori): non diffonderli.',
 ].join('\n');
 
 /**
- * Server MCP (Streamable HTTP) sugli strumenti Tinn. Un'istanza di McpServer per richiesta
+ * Server MCP (Streamable HTTP) sugli strumenti Tinn e norme. Un'istanza di McpServer per richiesta
  * (stateless): la factory legge l'elenco delle query dal gateway, così una query nuova in
  * whitelist compare subito. Protocollo 2026-07-28 e, in fallback stateless, i client 2025.
  */
@@ -22,7 +23,7 @@ export class McpService implements OnModuleDestroy {
   private readonly logger = new Logger(McpService.name);
   readonly handler: McpHttpHandler;
 
-  constructor(private readonly tools: TinnToolsService) {
+  constructor(private readonly tools: ToolsService) {
     this.handler = createMcpHandler((ctx) => this.server(ctx), {
       // Nessuna notifica intermedia: una risposta JSON per richiesta.
       responseMode: 'json',
