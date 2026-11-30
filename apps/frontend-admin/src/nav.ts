@@ -11,6 +11,7 @@ export function navItems(_role: OperatorRole): NavItem[] {
     { path: '/', label: 'Home' },
     { path: '/assistente', label: 'Assistente' },
     { path: '/fonti', label: "Fonti dell'ente" },
+    { path: '/norme', label: 'Norme' },
     { path: '/incarichi', label: 'Incarichi e strutture' },
     { path: '/ente', label: 'Ente' },
     { path: '/token', label: 'Token MCP' },

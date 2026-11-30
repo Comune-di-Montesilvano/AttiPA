@@ -6,6 +6,7 @@ import type {
   CatalogoItem,
   ChecklistResponse,
   CreatedApiToken,
+  DocumentKind,
   EnteResponse,
   EnteSettings,
   EntityFactInfo,
@@ -16,10 +17,17 @@ import type {
   Incarico,
   OrgUnitInfo,
   LlmStatus,
+  NormaDetail,
+  NormaDraft,
+  NormaPublishResult,
+  NormaSearchHit,
+  NormaSummary,
+  NormaSyncResult,
   TinnInfo,
   VersionInfo,
 } from '@attipa/shared-types';
 import type { AppointmentDtoBody, VersionDto } from './fonti-format';
+import type { DraftPatch } from './norme-format';
 import { clearSession, loadSession } from './session';
 
 export function apiBase(config: Window['__ATTIPA_CONFIG__']): string {
@@ -54,7 +62,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const session = loadSession(localStorage);
   const headers = new Headers(init.headers);
   if (session) headers.set('Authorization', `Bearer ${session.token}`);
-  if (init.body) headers.set('Content-Type', 'application/json');
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${path}`, { ...init, headers });
   if (res.status === 401 && session) {
     clearSession(localStorage);
@@ -105,7 +113,7 @@ export const updateAppointment = (id: string, a: AppointmentDtoBody) => request<
 export type SourceBody = { catalogKey: string } | { name: string; area: FonteArea; validity: FonteValidita; textRequired: boolean };
 export const listSources = () => request<Fonte[]>('/fonti');
 export const createSource = (s: SourceBody) => request<Fonte>('/fonti', json('POST', s));
-export const patchSource = (id: string, p: { notApplicableReason?: string | null; atUrl?: string | null }) =>
+export const patchSource = (id: string, p: { notApplicableReason?: string | null; atUrl?: string | null; documentId?: string | null }) =>
   request<Fonte>(`/fonti/${encodeURIComponent(id)}`, json('PATCH', p));
 export const deleteSource = (id: string) => request<void>(`/fonti/${encodeURIComponent(id)}`, json('DELETE'));
 export const listVersions = (sourceId: string) => request<FonteVersione[]>(`/fonti/${encodeURIComponent(sourceId)}/versioni`);
@@ -114,6 +122,26 @@ export const updateVersion = (id: string, v: VersionDto) => request<FonteVersion
 export const deleteVersion = (id: string) => request<void>(`/fonti/versioni/${encodeURIComponent(id)}`, json('DELETE'));
 
 /** Messaggio per l'utente da un errore qualsiasi. */
+// ------------------------------------------------------------ norme
+
+export const listNorme = (q: { kind?: DocumentKind; data?: string } = {}) => request<NormaSummary[]>(`/norme${qs(q)}`);
+export const searchNorme = (q: { q: string; kind?: DocumentKind; data?: string; limit?: string }) => request<NormaSearchHit[]>(`/norme/cerca${qs(q)}`);
+export const getNorma = (id: string, data?: string) => request<NormaDetail>(`/norme/${encodeURIComponent(id)}${qs({ data })}`);
+export const getDraft = (id: string) => request<NormaDraft>(`/norme/versioni/${encodeURIComponent(id)}`);
+export const addNormattiva = (ref: string, reference?: string) => request<NormaDetail>('/norme/normattiva', json('POST', { ref, ...(reference ? { reference } : {}) }));
+export const syncNormattiva = () => request<NormaSyncResult>('/norme/normattiva/aggiorna', { method: 'POST' });
+export function uploadNorma(file: File, opts: { documentId?: string; kind?: 'regolamento' | 'piano' } = {}): Promise<NormaDraft> {
+  const form = new FormData();
+  form.append('file', file);
+  if (opts.documentId) form.append('documentId', opts.documentId);
+  else if (opts.kind) form.append('kind', opts.kind);
+  return request<NormaDraft>('/norme/upload', { method: 'POST', body: form });
+}
+export const updateDraft = (id: string, p: DraftPatch) => request<NormaDraft>(`/norme/versioni/${encodeURIComponent(id)}`, json('PUT', p));
+export const publishDraft = (id: string) => request<NormaPublishResult>(`/norme/versioni/${encodeURIComponent(id)}/pubblica`, { method: 'POST' });
+export const deleteDraft = (id: string) => request<void>(`/norme/versioni/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const archiveNorma = (id: string) => request<void>(`/norme/${encodeURIComponent(id)}/archivia`, { method: 'POST' });
+
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export async function login(username: string, password: string): Promise<AuthResponse> {

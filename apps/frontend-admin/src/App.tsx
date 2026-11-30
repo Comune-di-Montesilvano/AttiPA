@@ -10,6 +10,9 @@ import { McpTokens } from './McpTokens';
 import { Ente } from './pages/Ente';
 import { Fonti } from './pages/Fonti';
 import { FonteDettaglio } from './pages/FonteDettaglio';
+import { Norme } from './pages/Norme';
+import { NormaDettaglio } from './pages/NormaDettaglio';
+import { Bozza } from './pages/Bozza';
 import { Incarichi } from './pages/Incarichi';
 
 export function App() {
@@ -52,6 +55,9 @@ export function App() {
           <Route path="assistente" element={<Assistant />} />
           <Route path="fonti" element={<Fonti />} />
           <Route path="fonti/:id" element={<FonteDettaglio />} />
+          <Route path="norme" element={<Norme />} />
+          <Route path="norme/bozze/:id" element={<Bozza />} />
+          <Route path="norme/:id" element={<NormaDettaglio />} />
           <Route path="incarichi" element={<Incarichi />} />
           <Route path="ente" element={<Ente />} />
           <Route path="token" element={<McpTokens />} />
