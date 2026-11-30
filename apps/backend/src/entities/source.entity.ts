@@ -31,6 +31,8 @@ export class Source {
   atUrl!: string | null;
 
   /** Documento del modulo norme con il testo (fonti con testo richiesto). */
+  /** Un documento del modulo norme è il testo di una sola fonte. */
+  @Index('UQ_sources_document', { unique: true, where: '"document_id" IS NOT NULL' })
   @Column({ name: 'document_id', type: 'uuid', nullable: true })
   documentId!: string | null;
 

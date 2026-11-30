@@ -51,6 +51,8 @@ dell'atto.
 - Scritture solo admin (`@Roles('admin')`, inventario rotte aggiornato); lettura per tutti gli operatori.
 - Nel log chi e cosa, mai contenuti.
 - I nomi delle persone negli incarichi restano nel DB dell'istanza e vanno al modello solo tramite `fonti_vigenti`.
+  Eccezione accettata (2026-11-30): i testi pubblicati di PIAO e DUP cercati con `norme_cerca tipo: piano` possono
+  contenere nomi di dirigenti ed EQ; sono atti già pubblici dell'ente.
   **[scelta di Claude]** Nessun oscuramento: nominativi e atti di nomina di dirigenti, segretario, RPCT e titolari di
   incarichi sono già pubblici per obbligo (art. 14 D.Lgs. 33/2013 e sezione Organizzazione di AT); restano valide le
   regole generali dell'istanza (MCP spento di default, endpoint LLM solo con DPA).

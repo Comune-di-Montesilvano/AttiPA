@@ -9,7 +9,7 @@ import {
 } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
 import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
-import { UNLINKED_PREFIX } from './checklist.js';
+import { ROLE_LABELS, UNLINKED_PREFIX } from './checklist.js';
 
 export const FONTI_VIGENTI = 'fonti_vigenti';
 export const FONTI_PREFIX = 'fonti_';
@@ -57,7 +57,7 @@ export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse, area?:
   let incarichi = [...v.incarichi]
     .sort((a, b) => roleRank(a.role) - roleRank(b.role))
     .map((a) => ({
-      ruolo: a.role === 'altro' ? (a.roleLabel ?? 'altro') : a.role,
+      ruolo: a.role === 'altro' ? (a.roleLabel ?? 'altro') : ROLE_LABELS[a.role],
       citazione: a.citazione,
       scadenza: a.validTo,
       ...(a.interim ? { interim: true } : {}),

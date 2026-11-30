@@ -78,7 +78,15 @@ export class SourcesService {
     }
     const s = Object.assign(new Source(), { id: randomUUID(), ...fields, notApplicableReason: null, atUrl: null, documentId: null, createdBy: user, updatedBy: null });
     try {
-      await this.ds.getRepository(Source).insert(s);
+      await this.ds.transaction(async (em) => {
+        if (!s.catalogKey) {
+          s.name = s.name.trim();
+          await em.query(`SELECT pg_advisory_xact_lock(hashtext('sources:proprie'))`);
+          const twin = (await em.query(`SELECT 1 FROM sources WHERE catalog_key IS NULL AND lower(trim(name)) = lower($1)`, [s.name])) as unknown[];
+          if (twin.length) throw new ConflictException(`Fonte già presente: ${s.name}`);
+        }
+        await em.getRepository(Source).insert(s);
+      });
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException(`Fonte già presente: ${fields.name}`);
       throw e;
@@ -104,8 +112,14 @@ export class SourcesService {
         s.documentId = dto.documentId;
       }
       s.updatedBy = user;
+      if (s.documentId && (await em.getRepository(Source).exists({ where: { documentId: s.documentId, id: Not(id) } }))) {
+        throw new ConflictException('Documento già collegato a un\'altra fonte');
+      }
       await em.getRepository(Source).save(s);
       return sourceInfo(s, await this.count(em, id));
+    }).catch((e: unknown) => {
+      if (isUniqueViolation(e)) throw new ConflictException('Documento già collegato a un\'altra fonte');
+      throw e;
     });
   }
 
@@ -153,8 +167,8 @@ export class SourcesService {
       const v = await em.getRepository(SourceVersion).findOneBy({ id });
       if (!s || !v) throw new NotFoundException('Versione non trovata');
       if (s.validity === 'continua') {
-        // La precedente chiusa da questa torna a coprire il suo periodo.
-        await em.getRepository(SourceVersion).update({ sourceId: s.id, validTo: addDays(v.validFrom, -1) }, { validTo: v.validTo });
+        // La precedente chiusa automaticamente da questa torna a coprire il suo periodo (non quelle chiuse a mano).
+        await em.getRepository(SourceVersion).update({ sourceId: s.id, closedById: id }, { validTo: v.validTo, closedById: v.closedById });
       }
       await em.getRepository(SourceVersion).update({ replacesId: id }, { replacesId: null });
       await em.getRepository(SourceVersion).delete({ id });
@@ -197,7 +211,7 @@ export class SourcesService {
 
         let closePrevious: SourceVersion | null = null;
         // In modifica, la precedente chiusa da questa versione segue la nuova data di inizio.
-        const chained = cur ? others.find((o) => o.validTo === addDays(cur.validFrom, -1)) : undefined;
+        const chained = cur ? others.find((o) => o.closedById === cur.id) : undefined;
         if (s.validity === 'continua') {
           const end = (v: { validTo: string | null }) => v.validTo ?? '9999-12-31';
           const newEnd = dto.validTo ?? '9999-12-31';
@@ -237,8 +251,6 @@ export class SourcesService {
           documentVersionId = null;
         }
 
-        if (closePrevious) await repo.update({ id: closePrevious.id }, { validTo: addDays(dto.validFrom, -1) });
-
         const fields = {
           periodFrom,
           periodTo,
@@ -254,6 +266,7 @@ export class SourcesService {
           atUrl: dto.atUrl ?? null,
           documentVersionId,
           replacesId: dto.replacesId ?? null,
+          closedById: cur && (dto.validTo ?? null) === cur.validTo ? cur.closedById : null,
           notes: dto.notes ?? '',
           updatedBy: id ? user : null,
         };
@@ -266,6 +279,8 @@ export class SourcesService {
           await repo.insert(saved);
           saved = (await repo.findOneBy({ id: selfId }))!;
         }
+        // Chiusura dopo il salvataggio: closed_by_id punta alla versione appena scritta.
+        if (closePrevious) await repo.update({ id: closePrevious.id }, { validTo: addDays(dto.validFrom, -1), closedById: selfId });
         // La versione di documento ha sempre la stessa data di effetto della versione fonte.
         if (documentVersionId) await em.getRepository(DocumentVersion).update({ id: documentVersionId }, { validFrom: dto.validFrom });
         return saved;

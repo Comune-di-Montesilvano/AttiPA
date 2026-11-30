@@ -116,6 +116,33 @@ describe('buildChecklist', () => {
   });
 });
 
+describe('minori rimandati', () => {
+  it('«testo non pubblicato» solo per la versione che sarebbe vigente, non per quelle sostituite', () => {
+    const s = src('statuto', { textRequired: true, documentId: 'doc' });
+    const old = ver(s.id, { validFrom: '2018-01-01', validTo: '2019-12-31', documentVersionId: 'dv-old' });
+    const cur = ver(s.id, { validFrom: '2020-01-01', documentVersionId: 'dv-cur' });
+    const r = buildChecklist(input({ sources: [s], versions: [old, cur], documentsPublished: new Set(['dv-cur']) }), D);
+    expect(item(r, 'statuto')!.stato).toBe('presente');
+    expect(item(r, 'statuto')!.avvisi.join(' ')).not.toMatch(/testo non pubblicato/);
+  });
+
+  it('continuità: «termine superato» solo dopo la scadenza della voce', () => {
+    const s = src('piao', { validity: 'periodo', area: 'performance' });
+    const v = ver(s.id, { validFrom: '2025-01-30', periodFrom: 2025, periodTo: 2027 });
+    const before = buildChecklist(input({ sources: [s], versions: [v] }), '2026-01-15');
+    expect(item(before, 'piao')!.stato).toBe('continuita');
+    expect(item(before, 'piao')!.avvisi.join(' ')).not.toMatch(/termine superato/);
+    const after = buildChecklist(input({ sources: [s], versions: [v] }), '2026-03-10');
+    expect(item(after, 'piao')!.avvisi.join(' ')).toMatch(/termine superato il 31\/01\/2026/);
+  });
+
+  it('fonte con voce di catalogo non più esistente: resta visibile, fuori catalogo', () => {
+    const s = src('voce_rimossa', { name: 'Voce rimossa', validity: 'continua' });
+    const r = buildChecklist(input({ sources: [s], versions: [ver(s.id, { validFrom: '2020-01-01' })] }), D);
+    expect(item(r, 'voce_rimossa')).toMatchObject({ fuoriCatalogo: true, stato: 'presente', nome: 'Voce rimossa' });
+  });
+});
+
 describe('buildVigenti', () => {
   it('citazione compilata e incarichi attivi', () => {
     const s = src('bilancio_previsione', { validity: 'periodo' });

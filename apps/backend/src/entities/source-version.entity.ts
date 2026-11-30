@@ -72,6 +72,14 @@ export class SourceVersion {
   @JoinColumn({ name: 'replaces_id', foreignKeyConstraintName: 'FK_source_versions_replaces' })
   replaces?: SourceVersion | null;
 
+  /** Versione che ha chiuso automaticamente questa (fonti `continua`): cancellandola, questa torna aperta. */
+  @Column({ name: 'closed_by_id', type: 'uuid', nullable: true })
+  closedById!: string | null;
+
+  @ManyToOne(() => SourceVersion, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'closed_by_id', foreignKeyConstraintName: 'FK_source_versions_closed_by' })
+  closedBy?: SourceVersion | null;
+
   @Column({ type: 'text', default: '' })
   notes!: string;
 
