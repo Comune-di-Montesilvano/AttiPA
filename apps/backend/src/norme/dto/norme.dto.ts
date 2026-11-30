@@ -76,11 +76,18 @@ export class NormattivaDto {
   reference?: string;
 }
 
+export const UPLOAD_KINDS = ['regolamento', 'piano'] as const;
+
 export class UploadDto {
   /** Nuova versione di un regolamento esistente. */
   @IsOptional()
   @IsUUID()
   documentId?: string;
+
+  /** Tipo di un documento nuovo (ignorato per le nuove versioni): piano per DUP e PIAO. */
+  @IsOptional()
+  @IsIn(UPLOAD_KINDS)
+  kind?: 'regolamento' | 'piano';
 }
 
 export class UpdateDraftDto {
