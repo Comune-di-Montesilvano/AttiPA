@@ -87,6 +87,14 @@ describe('strumenti norme', () => {
     expect((await many.svc.run('norme_cerca', { domanda: 'tutto' })).text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
   });
 
+  it('norme_cerca: tipo «piano» (PIAO, DUP) accettato', async () => {
+    const { svc, norme } = tools();
+    const out = await svc.run('norme_cerca', { domanda: 'obiettivi di performance', tipo: 'piano' });
+    expect(out.step.error).toBeUndefined();
+    expect(norme.search).toHaveBeenCalledWith('obiettivi di performance', { kind: 'piano', limit: 8 });
+    expect(NORME_TOOLS[0]!.parameters.properties.tipo!.enum).toEqual(['legge', 'regolamento', 'piano']);
+  });
+
   it('argomenti sbagliati → errore per il modello, servizio non chiamato', async () => {
     const { svc, norme } = tools();
     for (const [name, args, msg] of [

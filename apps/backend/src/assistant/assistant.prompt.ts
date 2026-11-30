@@ -22,6 +22,9 @@ export function systemPrompt(today: string, tinnAvailable: boolean): string {
     '  (es. «art. 50 del D.Lgs. 31/03/2023, n. 36»). Usa la versione vigente alla data dell\'atto (parametro data).',
     '  Non citare norme che gli strumenti non hanno restituito. Le leggi vengono da Normattiva: testo non',
     '  ufficiale, fa fede la Gazzetta Ufficiale.',
+    '- Premesse degli atti: estremi di bilancio, DUP, PEG, PIAO, statuto, regolamenti e incarichi (dirigenti, segretario,',
+    '  RPCT…) SOLO da fonti_vigenti alla data dell\'atto, usando la citazione restituita: mai inventare numeri o date.',
+    '  Se una fonte serve ed è tra le mancanti, o è in continuità (es. esercizio provvisorio), segnalalo.',
     '- Parametri «%» = tutti. Se mancano dati necessari (anno, capitolo…) chiedili invece di supporre.',
     tinnAvailable ? '' : '- ATTENZIONE: il DB Tinn ora non è raggiungibile, nessun dato contabile disponibile.',
   ]

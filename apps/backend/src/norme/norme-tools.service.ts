@@ -40,7 +40,7 @@ export class NormeToolsService {
         const data = date(args);
         const tipo = text(args, 'tipo', { required: false });
         if (tipo !== undefined && !(SEARCH_KINDS as readonly string[]).includes(tipo)) {
-          throw new Error(`parametro tipo: «${tipo}» non valido (${SEARCH_KINDS.join(' o ')})`);
+          throw new Error(`parametro tipo: «${tipo}» non valido (${SEARCH_KINDS.join(', ')})`);
         }
         step.params = { domanda, ...(data ? { data } : {}), ...(tipo ? { tipo } : {}) };
         const hits = await this.norme.search(domanda, {
