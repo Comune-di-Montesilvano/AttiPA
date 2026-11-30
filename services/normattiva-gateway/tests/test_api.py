@@ -13,7 +13,7 @@ NAME = 'DECRETO LEGISLATIVO_20230331_36/2023-03-31_23G00044_VIGENZA_2026-11-28_V
 
 
 def fake_export(calls=None):
-    def export(urn, date):
+    def export(urn, date, *_):
         if calls is not None:
             calls.append((urn, date))
         with open(FIXTURE, 'rb') as src:
@@ -51,7 +51,7 @@ def test_atto_diverso_da_quello_chiesto(monkeypatch):
 
 
 def test_atto_non_trovato_dall_api(monkeypatch):
-    def export(urn, date):
+    def export(urn, date, *_):
         raise source.NotFound('atto non trovato')
 
     setup(monkeypatch, export)
@@ -83,18 +83,18 @@ def test_riferimento_non_valido_senza_rete(monkeypatch):
 
 
 def test_normattiva_non_raggiungibile(monkeypatch):
-    def boom(urn, date):
+    def boom(urn, date, *_):
         raise requests.ConnectionError('x')
 
     setup(monkeypatch, boom)
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
 
-    def fail(urn, date):
+    def fail(urn, date, *_):
         raise source.FetchError('stato 4')
 
     setup(monkeypatch, fail)
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
-    setup(monkeypatch, lambda urn, date: (b'non xml', NAME))
+    setup(monkeypatch, lambda urn, date, *_: (b'non xml', NAME))
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
 
 
@@ -108,11 +108,25 @@ def test_occupato(monkeypatch):
         source._lock.release()
 
 
+def test_attesa_del_lock_entro_il_tempo_totale(monkeypatch):
+    # Il tempo totale comprende l'attesa del lock: il backend smette di aspettare a 180 s.
+    setup(monkeypatch, fake_export())
+    monkeypatch.setattr(source, 'LOCK_TIMEOUT', 60)
+    monkeypatch.setattr(source, 'TOTAL_DEADLINE', 0.2)
+    source._lock.acquire()
+    try:
+        t = time.monotonic()
+        assert client.post('/fetch', json={'ref': URN}).status_code == 503
+        assert time.monotonic() - t < 5
+    finally:
+        source._lock.release()
+
+
 def test_richieste_serializzate(monkeypatch):
     active, peak = [0], [0]
     inner = fake_export()
 
-    def slow(urn, date):
+    def slow(urn, date, *_):
         active[0] += 1
         peak[0] = max(peak[0], active[0])
         time.sleep(0.2)

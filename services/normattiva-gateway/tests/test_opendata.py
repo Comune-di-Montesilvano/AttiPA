@@ -1,6 +1,7 @@
 """Download dalle API Open Data di Normattiva con una sessione HTTP finta (nessuna rete)."""
 import io
 import json
+import time
 import zipfile
 
 import pytest
@@ -68,17 +69,24 @@ def test_pick_version_ignora_altri_atti_e_file_estranei():
 
 
 class Resp:
-    def __init__(self, status=200, body=None, headers=None, content=b''):
+    def __init__(self, status=200, body=None, headers=None, content=b'', pause=0.0):
         self.status_code = status
         self._body = body
         self.headers = headers or {}
         self.content = content
+        self.pause = pause
         self.text = body if isinstance(body, str) else json.dumps(body)
 
     def json(self):
         return self._body if not isinstance(self._body, str) else json.loads(self._body)
 
     def iter_content(self, chunk_size):
+        if self.pause:  # trasferimento lento: tre pezzi con una pausa tra l'uno e l'altro
+            step = len(self.content) // 3 + 1
+            for i in range(0, len(self.content), step):
+                time.sleep(self.pause)
+                yield self.content[i:i + step]
+            return
         for i in range(0, len(self.content), chunk_size):
             yield self.content[i:i + chunk_size]
 
@@ -97,7 +105,7 @@ def zip_of(files):
 class FakeSession:
     """Risponde come l'API reale; `status` = sequenza di risposte di check-status."""
 
-    def __init__(self, detail=None, status=None, archive=None, nuova=None):
+    def __init__(self, detail=None, status=None, archive=None, nuova=None, pause=0.0):
         self.detail = detail or Resp(200, {'code': None, 'message': None, 'data': {'atto': None, 'lista': [ATTO, ATTO]}})
         self.status = status or [
             Resp(200, {'stato': 2, 'percentuale': 0.0}),
@@ -106,10 +114,13 @@ class FakeSession:
         ]
         self.archive = archive if archive is not None else zip_of({MULTI[2]: b'<akomaNtoso/>'})
         self.nuova = nuova or Resp(202, TOKEN)
+        self.pause = pause
         self.calls = []
+        self.timeouts = []
 
     def post(self, url, json=None, timeout=None):
         assert timeout
+        self.timeouts.append(timeout)
         self.calls.append(('POST', url.removeprefix(BASE), json))
         if url.endswith('/atto/dettaglio-atto-urn'):
             return self.detail
@@ -119,17 +130,19 @@ class FakeSession:
 
     def put(self, url, json=None, timeout=None):
         assert timeout and url.endswith('/ricerca-asincrona/conferma-ricerca') and json == {'token': TOKEN}
+        self.timeouts.append(timeout)
         self.calls.append(('PUT', url.removeprefix(BASE), json))
         return Resp(200, {'stato': 1})
 
     def get(self, url, timeout=None, allow_redirects=True, stream=False):
         assert timeout
+        self.timeouts.append(timeout)
         self.calls.append(('GET', url.removeprefix(BASE), None))
         if '/check-status/' in url:
             assert allow_redirects is False
             return self.status.pop(0) if len(self.status) > 1 else self.status[0]
         if '/collections/download/' in url:
-            return Resp(200, '', content=self.archive)
+            return Resp(200, '', content=self.archive, pause=self.pause)
         raise AssertionError(url)
 
 
@@ -182,7 +195,7 @@ def test_export_errore_o_sovraccarico(fake):
 
 
 def test_export_scadenza(fake, monkeypatch):
-    monkeypatch.setattr(source, 'DEADLINE', 0)
+    monkeypatch.setattr(source, 'TOTAL_DEADLINE', 0)
     fake(FakeSession(status=[Resp(200, {'stato': 2})]))
     with pytest.raises(source.FetchError, match='tempo'):
         source._export(URN, None)
@@ -213,3 +226,29 @@ def test_export_zip_senza_l_atto_o_troppo_grande(fake, monkeypatch):
 def test_meta_dal_nome_del_file():
     assert source.name_meta(MULTI[2]) == {'dataGU': '20230331', 'codiceRedaz': '23G00044', 'dataVigenza': '20260826'}
     assert source.name_meta(MULTI[0]) == {'dataGU': '20230331', 'codiceRedaz': '23G00044', 'dataVigenza': None}
+
+
+def test_scadenza_totale_gia_passata_nessuna_chiamata(fake):
+    s = fake(FakeSession())
+    with pytest.raises(source.FetchError, match='tempo'):
+        source._export(URN, None, time.monotonic() - 1)
+    assert s.calls == []
+
+
+def test_timeout_delle_chiamate_entro_il_tempo_rimasto(fake):
+    s = fake(FakeSession())
+    source._export(URN, None, time.monotonic() + 5)
+    assert s.timeouts and max(s.timeouts) <= 5
+
+
+def test_download_lento_oltre_la_scadenza(fake):
+    fake(FakeSession(pause=0.2))
+    with pytest.raises(source.FetchError, match='tempo'):
+        source._export(URN, None, time.monotonic() + 0.3)
+
+
+def test_zip_letto_senza_copie(fake):
+    # Lo ZIP resta in un solo buffer: niente getvalue() che raddoppia la memoria (multivigente ~10 MB).
+    s = fake(FakeSession())
+    buf = source._read_zip(s, BASE + '/collections/download/collection-asincrona/' + TOKEN, time.monotonic() + 5)
+    assert isinstance(buf, io.BytesIO) and buf.tell() == 0

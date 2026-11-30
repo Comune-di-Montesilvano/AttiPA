@@ -357,9 +357,10 @@ export class NormeService implements OnApplicationShutdown {
     const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
     if (existing && !existing.archivedAt) throw new ConflictException('Legge già presente');
     if (existing) {
-      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato).
+      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato). Un permalink con
+      // `!vig=` restituisce un testo passato: si scarica di nuovo il vigente, altrimenti sostituirebbe quello di oggi.
       await docs.update(existing.id, { archivedAt: null });
-      await this.syncLaw(existing, text);
+      await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
       return this.detail(user, existing.id);
     }
     const id = randomUUID();

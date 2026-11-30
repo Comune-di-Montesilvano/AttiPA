@@ -166,8 +166,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `https://[www.]normattiva.it/uri-res/N2Ls?urn:…`; allegato (`;262:2`, codice civile) → XML dell'atto che lo
   approva, `urn` della risposta = URN di quell'atto (`;262`); altro o `@originale` → 400 senza chiamate in rete; data
   anteriore alla data dell'atto → 422; atto non trovato (tipo, data o numero sbagliati, leggi regionali) → 404;
-  Normattiva irraggiungibile, export non riuscito o oltre 90 s, atto non convertibile → 502; altro download in corso
-  da 90 s → 503.
+  Normattiva irraggiungibile, export non riuscito, atto non convertibile → 502; tempo totale 150 s (attesa del lock
+  compresa, backend 180 s): download in corso da troppo → 503, oltre durante il download → 502.
 - **API Open Data di Normattiva** (IPZS, licenza **CC BY 4.0** dal 01/01/2026, nessuna autenticazione; specifica
   `https://dati.normattiva.it/assets/come_fare_per/API_Normattiva_OpenData.pdf`), base
   `https://api.normattiva.it/t/normattiva.api/bff-opendata/v1/api/v1`: `atto/dettaglio-atto-urn` (URN stretto:
@@ -181,7 +181,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - `normattiva2md` (MIT) solo per `convert_xml` (`no_notes=True`: senza blocchi AGGIORNAMENTO, restano i `((…))`).
   Il link `caricaAKN` del sito non si usa più (non documentato). L'URN dell'XML (`FRBRalias urn:nir`) deve
   coincidere con quello chiesto, altrimenti 404. `relevel()` riallinea i soli titoli alla convenzione di docgen.
-- Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per chiamata HTTP, ZIP max 200 MB. Unico servizio
+- Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per chiamata HTTP (mai oltre il tempo rimasto), ZIP max
+  100 MB in un solo buffer. Unico servizio
   che esce verso Normattiva; nessuno stato.
 - Il testo Normattiva non ha carattere di ufficialità (fa fede la Gazzetta Ufficiale) e va citata la fonte (CC BY):
   interfaccia e strumenti lo dicono.

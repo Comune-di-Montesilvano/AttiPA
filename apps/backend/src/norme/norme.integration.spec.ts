@@ -430,6 +430,19 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect((await post('/norme/normattiva', admin, { ref: URN_A })).status).toBe(409);
   });
 
+  it('legge archiviata aggiunta di nuovo con una data passata: resta il testo di oggi', async () => {
+    const urn = 'urn:nir:stato:legge:2010-10-10;10';
+    fake.laws.set(urn, law(urn, 'Archivio', '20261007', 'Testo vigente oggi.'));
+    const c = (await post<NormaDetail>('/norme/normattiva', admin, { ref: urn })).body;
+    expect((await post(`/norme/${c.id}/archivia`, admin)).status).toBe(204);
+
+    const past = `https://www.normattiva.it/uri-res/N2Ls?${urn}!vig=2020-01-01`;
+    fake.laws.set(past, law(urn, 'Archivio', '20190601', 'Testo del 2019.'));
+    const again = await post<NormaDetail>('/norme/normattiva', admin, { ref: past });
+    expect(again.status).toBe(201);
+    expect(again.body.markdown).toContain('Testo vigente oggi.');
+  });
+
   it('articolo vigente per estremi o titolo; spezzato in più passaggi; ambiguo o assente', async () => {
     const a4 = await svc.article('Regolamento ricerca', 'art. 4');
     expect(a4).toMatchObject({ title: 'Regolamento ricerca', article: '4', heading: 'Art. 4 – Fondo', validFrom: '2025-05-01', kind: 'regolamento' });

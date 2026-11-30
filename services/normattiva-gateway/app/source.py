@@ -46,15 +46,16 @@ FILE_RE = re.compile(
 TZ = ZoneInfo('Europe/Rome')
 
 # Una richiesta alla volta e una pausa tra due richieste: Normattiva non è un servizio a consumo.
-# Ogni chiamata HTTP ha il suo timeout; l'attesa dell'export si ferma a DEADLINE (backend: 180 s).
+# Un fetch intero (attesa del lock compresa) si ferma a TOTAL_DEADLINE, sotto il timeout del backend
+# (180 s): ogni chiamata HTTP ha come timeout il minimo tra il suo e il tempo rimasto.
 MIN_INTERVAL = 2.0
 LOCK_TIMEOUT = 90.0
 HTTP_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 60
-DEADLINE = 90.0
+TOTAL_DEADLINE = 150.0
 POLL_INTERVAL = 2.0
 # ZIP multivigente del D.Lgs. 36/2023 (20 versioni): 10 MB; XML vigente del codice civile: 1,8 MB.
-MAX_ZIP = 200 * 1024 * 1024
+MAX_ZIP = 100 * 1024 * 1024
 MAX_XML = 50 * 1024 * 1024
 _lock = threading.Lock()
 _last = [0.0]
@@ -224,13 +225,17 @@ def _json(r):
     return body if isinstance(body, dict) else {}
 
 
-def _check_deadline(deadline):
-    if time.monotonic() > deadline:
-        raise FetchError("tempo scaduto in attesa dell'export di Normattiva")
+def _remaining(deadline, cap):
+    """Timeout di una chiamata: il minimo tra cap e il tempo rimasto; FetchError se è finito."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError('tempo scaduto in attesa di Normattiva')
+    return min(cap, left)
 
 
-def _read_zip(s, url):
-    r = s.get(url, timeout=DOWNLOAD_TIMEOUT, stream=True)
+def _read_zip(s, url, deadline):
+    """ZIP in un solo buffer (letto dall'inizio), entro MAX_ZIP e il tempo rimasto."""
+    r = s.get(url, timeout=_remaining(deadline, DOWNLOAD_TIMEOUT), stream=True, allow_redirects=False)
     try:
         if r.status_code != 200:
             raise FetchError(f'download ZIP: HTTP {r.status_code}')
@@ -239,16 +244,19 @@ def _read_zip(s, url):
             buf.write(chunk)
             if buf.tell() > MAX_ZIP:
                 raise FetchError('ZIP troppo grande')
-        return buf.getvalue()
+            _remaining(deadline, DOWNLOAD_TIMEOUT)
+        buf.seek(0)
+        return buf
     finally:
         r.close()
 
 
-def _export(urn, date):
+def _export(urn, date, deadline=None):
     """XML Akoma Ntoso dell'atto vigente alla data (None = oggi) e nome del file nello ZIP."""
-    deadline = time.monotonic() + DEADLINE
+    deadline = time.monotonic() + TOTAL_DEADLINE if deadline is None else deadline
     s = _session()
-    r = s.post(API_BASE + '/atto/dettaglio-atto-urn', json={'urn': api_urn(urn)}, timeout=HTTP_TIMEOUT)
+    r = s.post(API_BASE + '/atto/dettaglio-atto-urn', json={'urn': api_urn(urn)},
+               timeout=_remaining(deadline, HTTP_TIMEOUT))
     if r.status_code in (400, 404):
         raise NotFound(_json(r).get('message') or f'HTTP {r.status_code}')
     if r.status_code != 200:
@@ -259,30 +267,30 @@ def _export(urn, date):
         raise NotFound('atto non trovato')
 
     r = s.post(API_BASE + '/ricerca-asincrona/nuova-ricerca', json=export_body(atto, date, today()),
-               timeout=HTTP_TIMEOUT)
+               timeout=_remaining(deadline, HTTP_TIMEOUT))
     token = r.text.strip() if r.status_code in (200, 202) else ''
     if not TOKEN_RE.match(token):
         raise FetchError(f'richiesta export: HTTP {r.status_code}')
-    r = s.put(API_BASE + '/ricerca-asincrona/conferma-ricerca', json={'token': token}, timeout=HTTP_TIMEOUT)
+    r = s.put(API_BASE + '/ricerca-asincrona/conferma-ricerca', json={'token': token},
+              timeout=_remaining(deadline, HTTP_TIMEOUT))
     if r.status_code != 200:
         raise FetchError(f'conferma export: HTTP {r.status_code}')
 
     while True:
-        r = s.get(API_BASE + '/ricerca-asincrona/check-status/' + token, timeout=HTTP_TIMEOUT,
-                  allow_redirects=False)
+        r = s.get(API_BASE + '/ricerca-asincrona/check-status/' + token,
+                  timeout=_remaining(deadline, HTTP_TIMEOUT), allow_redirects=False)
         location = r.headers.get('x-ipzs-location') or ''
         if r.status_code == 303 and location:
             break
         stato = _json(r).get('stato')
         if stato in (4, 5) or r.status_code >= 400:
             raise FetchError(f'export non riuscito (stato {stato}, HTTP {r.status_code})')
-        _check_deadline(deadline)
-        time.sleep(POLL_INTERVAL)
+        time.sleep(min(POLL_INTERVAL, _remaining(deadline, POLL_INTERVAL)))
     if not location.startswith(DOWNLOAD_PREFIX):
         raise FetchError('link di download inatteso')
 
     try:
-        z = zipfile.ZipFile(io.BytesIO(_read_zip(s, location)))
+        z = zipfile.ZipFile(_read_zip(s, location, deadline))
         name = pick_version(z.namelist(), folder_id(atto), date)
         if not name:
             raise FetchError('atto assente nello ZIP')
@@ -294,13 +302,14 @@ def _export(urn, date):
 
 
 def _throttled(urn, date):
-    if not _lock.acquire(timeout=LOCK_TIMEOUT):
+    deadline = time.monotonic() + TOTAL_DEADLINE
+    if not _lock.acquire(timeout=max(0.0, min(LOCK_TIMEOUT, deadline - time.monotonic()))):
         raise Busy()
     try:
         wait = _last[0] + MIN_INTERVAL - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        return _export(urn, date)
+        return _export(urn, date, deadline)
     finally:
         _last[0] = time.monotonic()
         _lock.release()
