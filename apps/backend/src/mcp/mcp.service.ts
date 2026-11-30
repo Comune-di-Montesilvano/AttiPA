@@ -10,7 +10,8 @@ export const MCP_INSTRUCTIONS = [
   'I dati sono quelli del backup notturno: indicarne la data (strumento tinn_info).',
   'Capitoli con CUP, «PNRR» o «CAP. E nnnnn» nella descrizione sono fondi vincolati a un\'entrata: segnalarlo.',
   'Norme: citare sempre estremi e articolo, usare la versione vigente alla data dell\'atto (parametro data); leggi da Normattiva, testo non ufficiale: fa fede la Gazzetta Ufficiale.',
-  'Parametri «%» = tutti. I risultati contengono dati personali (creditori): non diffonderli.',
+  'Premesse degli atti: estremi delle fonti dell\'ente e degli incarichi solo da fonti_vigenti alla data dell\'atto (citazione restituita); segnalare le fonti mancanti.',
+  'Parametri «%» = tutti. I risultati contengono dati personali (creditori, nomi negli incarichi): non diffonderli.',
 ].join('\n');
 
 /**

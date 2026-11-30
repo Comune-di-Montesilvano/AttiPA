@@ -11,7 +11,7 @@ export const SEARCH_LIMIT = 8;
 export const PASSAGE_CHARS = 1500;
 /** Titoli lunghi (decreti omnibus) accorciati nei risultati. */
 const TITLE_CHARS = 300;
-export const SEARCH_KINDS = ['legge', 'regolamento'] as const;
+export const SEARCH_KINDS = ['legge', 'regolamento', 'piano'] as const;
 
 export const NORMATTIVA_NOTICE = 'Testi delle leggi da Normattiva: non ufficiali, fa fede la Gazzetta Ufficiale.';
 
@@ -21,14 +21,14 @@ export const NORME_TOOLS: ToolDefinition[] = [
   {
     name: NORME_CERCA,
     description:
-      'Cerca nelle leggi (da Normattiva) e nei regolamenti dell\'ente i passaggi pertinenti a una domanda. ' +
+      'Cerca nelle leggi (da Normattiva), nei regolamenti e nei piani dell\'ente (PIAO, DUP) i passaggi pertinenti a una domanda. ' +
       'Restituisce fino a 8 passaggi con documento, estremi, articolo e testo (eventualmente tagliato: per il testo intero usa norme_articolo).',
     parameters: {
       type: 'object',
       properties: {
         domanda: { type: 'string', description: 'Cosa cercare, in parole (es. «incentivi funzioni tecniche»).' },
         data: { type: 'string', description: DATE_HELP },
-        tipo: { type: 'string', description: 'Solo «legge» o solo «regolamento». Assente = entrambi.', enum: [...SEARCH_KINDS] },
+        tipo: { type: 'string', description: 'Solo «legge», solo «regolamento» o solo «piano» (PIAO, DUP). Assente = tutti.', enum: [...SEARCH_KINDS] },
       },
       required: ['domanda'],
     },

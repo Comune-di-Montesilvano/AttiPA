@@ -51,7 +51,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   niente ruoli system/tool dal client). Ciclo strumenti: `tinn_info` + uno strumento `tinn_<query>`
   per ogni query della whitelist di tinn-gateway (descrizione = commento in testa al `.sql`,
   parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca` e
-  `norme_articolo` (sezione Norme). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
+  `norme_articolo` (sezione Norme) e `fonti_vigenti` (sezione Fonti). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
   restituiti al modello come testo; al massimo `LLM_MAX_STEPS` chiamate, poi una finale senza
   strumenti. Al modello al più 100 righe / 15.000 caratteri per risultato, con nota sul taglio.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
@@ -200,7 +200,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text.
 - Bozze: modifica e pubblicazione bloccano la riga (`FOR UPDATE`). Legge archiviata aggiunta di nuovo → ripristinata.
 - JSON fino a 10 MB (`setup-app.ts`, usato anche dai test): le bozze in Markdown superano i 100 kB di Express.
-- Strumenti del modello (`norme-tools*.ts`, assistente e MCP): `norme_cerca {domanda, data?, tipo?}` → 8 passaggi
+- Strumenti del modello (`norme-tools*.ts`, assistente e MCP): `norme_cerca {domanda, data?, tipo?}` (tipo `legge`,
+  `regolamento` o `piano`) → 8 passaggi
   (testo max 1.500 caratteri, `corrispondenza` «solo significato» se le parole non ci sono); `norme_articolo
   {documento, articolo, data?}` → testo intero dell'articolo vigente (chunk riuniti). Documento per id, estremi
   («d.lgs. 36/2023»: numeri tutti presenti) o parole del titolo (tutte presenti); pari merito → errore con i
@@ -240,6 +241,11 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `GET/POST /fonti/:id/versioni`, `PUT/DELETE /fonti/versioni/:id`, `GET/POST /fonti/incarichi`, `PUT /fonti/incarichi/:id`
   (anche revoca), `GET /fonti/checklist?data=`, `GET /fonti/vigenti?data=&area=` (citazioni compilate).
 - Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
+- Strumento del modello `fonti_vigenti {data?, area?}` (`fonti-tools*.ts`, assistente e MCP, presente anche con
+  tinn-gateway giù): fonti vigenti con citazione, incarichi attivi (nomi delle persone: unico canale verso il modello),
+  `mancanti` (voci mancanti o scadute, con avvisi e strutture scoperte), avvisi degli incarichi (senza quelli sui
+  documenti non collegati); incarichi ordinati per ruolo (unici prima); oltre 15.000 caratteri taglia dalla coda con nota.
+  Prompt e istruzioni MCP: estremi delle premesse solo da `fonti_vigenti`, segnalare le mancanti.
 
 ## Sviluppo
 

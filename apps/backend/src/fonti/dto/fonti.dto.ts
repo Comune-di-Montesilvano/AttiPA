@@ -1,6 +1,6 @@
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Max, MaxLength, Min, MinLength, Validate, ValidateIf } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ENTE_TIPI, type EnteTipo, type AppointmentRole, type FonteArea, type FonteValidita } from '@attipa/shared-types';
+import { ENTE_TIPI, FONTE_AREE, type EnteTipo, type AppointmentRole, type FonteArea, type FonteValidita } from '@attipa/shared-types';
 import { CalendarDate } from '../../norme/dto/norme.dto.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -73,7 +73,6 @@ export class OrgUnitDto {
   validTo?: string | null;
 }
 
-const AREE: FonteArea[] = ['statuto_regolamenti', 'organizzazione', 'bilancio', 'performance', 'incarichi'];
 const VALIDITA: FonteValidita[] = ['periodo', 'continua', 'atto_annuale', 'atto', 'incarico'];
 const given = (_: object, v: unknown) => v !== null && v !== undefined;
 
@@ -91,7 +90,7 @@ export class SourceDto {
   name?: string;
 
   @ValidateIf((o: SourceDto) => !o.catalogKey)
-  @IsIn(AREE)
+  @IsIn(FONTE_AREE)
   area?: FonteArea;
 
   @ValidateIf((o: SourceDto) => !o.catalogKey)
@@ -285,6 +284,6 @@ export class AppointmentDto {
 
 export class VigentiQuery extends FontiDateQuery {
   @IsOptional()
-  @IsIn(AREE)
+  @IsIn(FONTE_AREE)
   area?: FonteArea;
 }

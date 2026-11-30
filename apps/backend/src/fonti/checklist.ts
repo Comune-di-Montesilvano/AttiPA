@@ -169,6 +169,8 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
     }
     if (entry!.perStruttura && !input.units.length) avvisi.push('nessuna struttura organizzativa inserita');
     avvisi.push(...appointmentWarnings(r.attivi, ente, d));
+    // Come per le altre voci: senza titolare, una voce non obbligatoria non è «mancante».
+    if (item.stato === 'mancante' && livello !== 'obbligatorio') item.stato = 'facoltativa';
     return { item, attivi: r.attivi };
   }
 
@@ -255,9 +257,12 @@ function evaluateAll(input: ChecklistInput, d: string): Evaluated[] {
   return out;
 }
 
+/** Prefisso degli avvisi sui documenti pubblicati non collegati: lavoro dell'admin, non per il modello. */
+export const UNLINKED_PREFIX = 'Documento pubblicato non collegato a nessuna fonte: ';
+
 export function buildChecklist(input: ChecklistInput, d: string): { items: ChecklistItem[]; avvisi: string[] } {
   if (!input.ente) return { items: [], avvisi: ["Impostare tipo e nome dell'ente"] };
-  const avvisi = input.publishedUnlinked.map((doc) => `Documento pubblicato non collegato a nessuna fonte: ${doc.title}`);
+  const avvisi = input.publishedUnlinked.map((doc) => `${UNLINKED_PREFIX}${doc.title}`);
   return { items: evaluateAll(input, d).map((e) => e.item), avvisi };
 }
 

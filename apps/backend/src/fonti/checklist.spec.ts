@@ -64,6 +64,12 @@ describe('buildChecklist', () => {
     expect(item(r, 'piao')!.daVerificare).toBeTruthy();
   });
 
+  it('revisione I-1: voce incarico non obbligatoria senza titolare → facoltativa, non mancante', () => {
+    expect(item(buildChecklist(input(), D), 'incarico_eq')!.stato).toBe('facoltativa');
+    expect(item(buildChecklist(input({ ente: { ...comune, tipo: 'unione_comuni' } }), D), 'segretario')!.stato).toBe('facoltativa');
+    expect(item(buildChecklist(input(), D), 'segretario')!.stato).toBe('mancante');
+  });
+
   it('non applicabile con motivo', () => {
     const r = buildChecklist(input({ sources: [src('regolamento_polizia_locale', { notApplicableReason: 'nessun corpo di polizia locale' })] }), D);
     expect(item(r, 'regolamento_polizia_locale')).toMatchObject({ stato: 'non_applicabile', avvisi: ['nessun corpo di polizia locale'] });
