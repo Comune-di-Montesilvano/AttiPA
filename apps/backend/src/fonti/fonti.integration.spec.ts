@@ -352,6 +352,40 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     }
   });
 
+  it('testo sostituito: la nuova bozza collegata alla versione fonte sostituisce alla pubblicazione il testo scollegato della stessa data', async () => {
+    const docId = randomUUID();
+    await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, 'regolamento', 'Contabilità di prova', 'upload', 'admin')`, [docId]);
+    const insertVer = async (status: 'published' | 'draft', validFrom: string | null, markdown: string) => {
+      const id = randomUUID();
+      await ds.query(
+        `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by, published_at) VALUES ($1, $2, $3, $4, $5, $6, 'admin', ${status === 'published' ? 'now()' : 'NULL'})`,
+        [id, docId, validFrom, status, markdown, '0'.repeat(64)],
+      );
+      return id;
+    };
+    const status = async (id: string) => ((await ds.query(`SELECT status FROM document_versions WHERE id = $1`, [id])) as { status: string }[])[0]?.status ?? null;
+    const old = await insertVer('published', '2024-05-01', '#### Art. 1\n\nTesto con errori');
+    const f = await fonte({ catalogKey: 'regolamento_edilizio' });
+    expect((await send('PATCH', `/fonti/${f.id}`, admin, { documentId: docId })).status).toBe(200);
+    const v = await ver(f.id, { number: '9', validFrom: '2024-05-01', documentVersionId: old });
+    expect(v.status).toBe(201);
+
+    // Stessa data ma testo ancora collegato: nessuna sostituzione.
+    const loose = await insertVer('draft', '2024-05-01', '#### Art. 1\n\nAltro');
+    expect((await send('POST', `/norme/versioni/${loose}/pubblica`, admin)).status).toBe(409);
+    await ds.query(`DELETE FROM document_versions WHERE id = $1`, [loose]);
+
+    const fixed = await insertVer('draft', null, '#### Art. 1\n\nTesto corretto');
+    const put = await send('PUT', `/fonti/versioni/${v.body.id}`, admin, { ...VER, number: '9', validFrom: '2024-05-01', documentVersionId: fixed });
+    expect(put.body).toMatchObject({ documentVersionId: fixed });
+    const pub = await send('POST', `/norme/versioni/${fixed}/pubblica`, admin);
+    expect(pub.status).toBe(201);
+    expect(await status(fixed)).toBe('published');
+    expect(await status(old)).toBeNull();
+    const vs = (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, admin)).body;
+    expect(vs.find((x) => x.id === v.body.id)).toMatchObject({ documentVersionId: fixed, documentVersionStatus: 'published' });
+  });
+
   it('revisione I-4: una versione di documento collegata a una sola versione fonte', async () => {
     const docId = randomUUID();
     await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, 'regolamento', 'Codice di prova', 'upload', 'admin')`, [docId]);

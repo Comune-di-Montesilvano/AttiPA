@@ -554,8 +554,22 @@ export class NormeService implements OnApplicationShutdown {
         const v = await this.lockDraft(em, id);
         validFrom = v.validFrom;
         if (!v.validFrom) throw new BadRequestException('Indicare la data da cui il testo è vigente');
-        const clash = await em.exists(DocumentVersion, { where: { documentId: v.documentId, validFrom: v.validFrom!, status: 'published' } });
-        if (clash) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
+        const clash = await em.findOne(DocumentVersion, {
+          select: { id: true },
+          where: { documentId: v.documentId, validFrom: v.validFrom!, status: 'published' },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (clash) {
+          // Testo corretto di una versione fonte: la bozza collegata sostituisce il testo pubblicato della stessa data
+          // rimasto scollegato (ricollegando la versione fonte). Negli altri casi le due versioni sarebbero in conflitto.
+          const [link] = (await em.query(
+            `SELECT EXISTS (SELECT 1 FROM source_versions WHERE document_version_id = $1) AS draft_linked,
+                    EXISTS (SELECT 1 FROM source_versions WHERE document_version_id = $2) AS old_linked`,
+            [id, clash.id],
+          )) as { draft_linked: boolean; old_linked: boolean }[];
+          if (!link?.draft_linked || link.old_linked) throw new ConflictException(`Esiste già una versione vigente dal ${v.validFrom}`);
+          await em.delete(DocumentVersion, { id: clash.id });
+        }
         const updated = await em.update(DocumentVersion, { id, status: 'draft' }, { status: 'published', publishedAt: new Date() });
         if (!updated.affected) throw new ConflictException('Versione già pubblicata');
         chunks = await this.insertChunks(em, id, v.markdown);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NormaDraft } from '@attipa/shared-types';
-import { documentKindFor, draftFormFrom, draftPatch, publishBlockers, publishWarnings } from '../src/norme-format';
+import { documentKindFor, draftFormFrom, formAfterSave, draftPatch, publishBlockers, publishWarnings } from '../src/norme-format';
 
 const draft = (p: Partial<NormaDraft> = {}): NormaDraft => ({
   id: 'v1',
@@ -62,5 +62,23 @@ describe('pubblicazione', () => {
       '1 pagine senza testo',
     ]);
     expect(publishWarnings(draft({ kind: 'piano', articles: [] }))).toEqual([]);
+  });
+});
+
+describe('revisione', () => {
+  it('campi obbligatori svuotati bloccano la pubblicazione (non vengono ignorati in silenzio)', () => {
+    const d = draft();
+    expect(publishBlockers(d, { ...draftFormFrom(d), validFrom: '' })).toContain('Indicare la data da cui il testo è vigente');
+    expect(publishBlockers(d, { ...draftFormFrom(d), title: ' ' })).toContain('Indicare il titolo');
+    expect(publishBlockers(d, { ...draftFormFrom(d), markdown: '  ' })).toContain('Il testo è vuoto');
+  });
+
+  it('dopo il salvataggio: modulo dal server solo se non è cambiato durante la richiesta', () => {
+    const d = draft();
+    const sent = { ...draftFormFrom(d), markdown: 'a' };
+    const server = { ...d, markdown: 'a' };
+    expect(formAfterSave(sent, sent, server)).toEqual(draftFormFrom(server));
+    const typed = { ...sent, markdown: 'ab' };
+    expect(formAfterSave(sent, typed, server)).toBe(typed);
   });
 });

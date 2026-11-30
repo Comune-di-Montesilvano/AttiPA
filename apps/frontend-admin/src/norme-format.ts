@@ -50,12 +50,24 @@ export function draftPatch(orig: NormaDraft, f: DraftForm): DraftPatch {
   return out;
 }
 
-/** Motivi che impediscono di pubblicare ora. */
-export function publishBlockers(d: NormaDraft, f: DraftForm): string[] {
-  if (Object.keys(draftPatch(d, f)).length) return ['Salvare le modifiche prima di pubblicare'];
+/** Motivi che impediscono di pubblicare ora (campi obbligatori svuotati, modifiche non salvate, data mancante). */
+export function publishBlockers(d: NormaDraft, f: DraftForm, patch: DraftPatch = draftPatch(d, f)): string[] {
+  const missing: string[] = [];
+  if (!f.title.trim()) missing.push('Indicare il titolo');
+  if (!f.validFrom) missing.push('Indicare la data da cui il testo è vigente');
+  if (!f.markdown.trim()) missing.push('Il testo è vuoto');
+  if (missing.length) return missing;
+  if (Object.keys(patch).length) return ['Salvare le modifiche prima di pubblicare'];
   if (!d.validFrom) return ['Indicare la data da cui il testo è vigente'];
   return [];
 }
+
+const sameForm = (a: DraftForm, b: DraftForm): boolean =>
+  a.title === b.title && a.reference === b.reference && a.validFrom === b.validFrom && a.markdown === b.markdown;
+
+/** Modulo dopo il salvataggio: quello del server, salvo modifiche fatte mentre la richiesta era in corso. */
+export const formAfterSave = (sent: DraftForm, current: DraftForm, server: NormaDraft): DraftForm =>
+  sameForm(sent, current) ? draftFormFrom(server) : current;
 
 /** Avvisi da leggere prima di pubblicare (non bloccano). */
 export function publishWarnings(d: NormaDraft): string[] {

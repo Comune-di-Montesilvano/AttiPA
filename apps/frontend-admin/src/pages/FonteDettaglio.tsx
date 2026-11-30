@@ -232,7 +232,7 @@ export function FonteDettaglio() {
         </Group>
       )}
       {testo && (
-        <TestoModal fonte={fonte} version={testo} versions={versions} onClose={() => setTesto(null)} onChanged={() => load()} />
+        <TestoModal fonte={fonte} version={versions.find((x) => x.id === testo.id) ?? testo} versions={versions} onClose={() => setTesto(null)} onChanged={() => load()} />
       )}
       {editing && (
         <VersionModal

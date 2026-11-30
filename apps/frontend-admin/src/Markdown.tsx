@@ -12,7 +12,14 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     <Typography>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> }}
+        components={{
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer noopener">
+              {children}
+            </a>
+          ),
+          img: ({ alt }) => <span>[immagine{alt ? `: ${alt}` : ''}]</span>,
+        }}
       >
         {text}
       </ReactMarkdown>

@@ -6,7 +6,10 @@ import { deleteDraft, errorText, getDraft, publishDraft, updateDraft } from '../
 import { DateField, ErrorAlert } from '../components';
 import { itDate } from '../fonti-format';
 import { Markdown } from '../Markdown';
-import { KIND_LABELS, draftFormFrom, draftPatch, publishBlockers, publishWarnings, type DraftForm } from '../norme-format';
+import { KIND_LABELS, draftFormFrom, draftPatch, formAfterSave, publishBlockers, publishWarnings, type DraftForm } from '../norme-format';
+
+/** Oltre questa lunghezza la textarea non si ridimensiona a ogni tasto (misura dell'intero testo). */
+const AUTOSIZE_MAX = 50_000;
 
 /** Revisione di una bozza (solo admin: il backend risponde 403 agli operatori). */
 export function Bozza() {
@@ -48,17 +51,18 @@ export function Bozza() {
   const set = (p: Partial<DraftForm>) => setF({ ...f, ...p });
   const patch = draftPatch(d, f);
   const dirty = Object.keys(patch).length > 0;
-  const blockers = publishBlockers(d, f);
+  const blockers = publishBlockers(d, f, patch);
   const warnings = publishWarnings(d);
   const published = d.status === 'published';
 
   const save = async () => {
     setBusy('save');
     setError(null);
+    const sent = f;
     try {
       const r = await updateDraft(id, patch);
       setD(r);
-      setF(draftFormFrom(r));
+      setF((cur) => (cur ? formAfterSave(sent, cur, r) : draftFormFrom(r)));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -139,9 +143,10 @@ export function Bozza() {
             aria-label="Testo in Markdown"
             value={f.markdown}
             onChange={(e) => set({ markdown: e.currentTarget.value })}
-            autosize
+            autosize={f.markdown.length < AUTOSIZE_MAX}
             minRows={12}
             maxRows={30}
+            rows={f.markdown.length < AUTOSIZE_MAX ? undefined : 30}
             styles={{ input: { fontFamily: 'monospace', fontSize: 13 } }}
             disabled={published}
           />

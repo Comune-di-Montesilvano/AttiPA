@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Anchor, Button, FileInput, Group, Modal, Paper, Select, Stack, Text, Title } from '@mantine/core';
 import type { Fonte, FonteVersione, NormaSummary, NormaVersionInfo } from '@attipa/shared-types';
-import { errorText, getNorma, listNorme, patchSource, updateDraft, updateVersion, uploadNorma } from '../api';
+import { deleteDraft, errorText, getNorma, listNorme, patchSource, updateDraft, updateVersion, uploadNorma } from '../api';
+import { DraftNotLinkedError, uploadSourceText, type TextApi } from '../testo-flow';
+
+const TEXT_API: TextApi = { upload: uploadNorma, patchSource, updateDraft, updateVersion, deleteDraft };
 import { ErrorAlert } from '../components';
 import { itDate, linkTextDto, versioneLabel } from '../fonti-format';
-import { KIND_LABELS, documentKindFor } from '../norme-format';
+import { KIND_LABELS } from '../norme-format';
 
 /** Documento del modulo norme collegato a una fonte con testo: link, collegamento di uno esistente, scollegamento. */
 export function DocumentoFonte(props: { fonte: Fonte; versions: FonteVersione[]; admin: boolean; onChanged: () => Promise<void> }) {
@@ -86,6 +89,7 @@ export function TestoModal(props: { fonte: Fonte; version: FonteVersione; versio
   const [scelta, setScelta] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [orphan, setOrphan] = useState<string | null>(null);
 
   useEffect(() => {
     if (!fonte.documentId) return;
@@ -111,25 +115,20 @@ export function TestoModal(props: { fonte: Fonte; version: FonteVersione; versio
     }
   };
 
-  /** upload → (documento nuovo: PATCH della fonte) → PUT della versione → revisione della bozza. */
   const carica = async () => {
     if (!file) return;
     setBusy(true);
     setError(null);
-    let draftId: string | null = null;
+    setOrphan(null);
     try {
-      const d = fonte.documentId ? await uploadNorma(file, { documentId: fonte.documentId }) : await uploadNorma(file, { kind: documentKindFor(fonte) });
-      draftId = d.id;
-      if (!fonte.documentId) {
-        await patchSource(fonte.id, { documentId: d.documentId });
-        // Documento nuovo: titolo della fonte invece del nome del file.
-        if (d.title !== fonte.name) await updateDraft(d.id, { title: fonte.name });
-      }
-      await updateVersion(v.id, linkTextDto(v, d.id));
-      navigate(`/norme/bozze/${d.id}`);
+      const draftId = await uploadSourceText(TEXT_API, fonte, v, file);
+      navigate(`/norme/bozze/${draftId}`);
     } catch (e) {
-      setError(draftId ? `Testo caricato come bozza ma non collegato alla versione: ${errorText(e)}` : errorText(e));
-      if (draftId) await props.onChanged().catch(() => undefined);
+      setError(errorText(e));
+      if (e instanceof DraftNotLinkedError) {
+        setOrphan(e.draftId);
+        await props.onChanged().catch(() => undefined);
+      }
     } finally {
       setBusy(false);
     }
@@ -178,6 +177,11 @@ export function TestoModal(props: { fonte: Fonte; version: FonteVersione; versio
           </Group>
         )}
         <ErrorAlert error={error} />
+        {orphan && (
+          <Anchor component={Link} to={`/norme/bozze/${orphan}`} size="sm">
+            Apri la bozza caricata
+          </Anchor>
+        )}
       </Stack>
     </Modal>
   );
