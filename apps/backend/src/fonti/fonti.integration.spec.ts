@@ -296,6 +296,24 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.body.id)!.validTo).toBe('2024-12-31');
   });
 
+  it('minori: cancellando la versione di mezzo la prima passa alla terza, che poi la trascina', async () => {
+    const f = await fonte({ catalogKey: 'regolamento_contributi' });
+    const v1 = await ver(f.id, { number: '1', validFrom: '2020-01-01' });
+    const v2 = await ver(f.id, { number: '2', validFrom: '2022-01-01' });
+    const v3 = await ver(f.id, { number: '3', validFrom: '2024-01-01' });
+    expect((await send('DELETE', `/fonti/versioni/${v2.body.id}`, admin)).status).toBe(204);
+    const to1 = async () => (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.body.id)!.validTo;
+    expect(await to1()).toBe('2023-12-31');
+    expect((await send('PUT', `/fonti/versioni/${v3.body.id}`, admin, { ...VER, number: '3', validFrom: '2024-06-01' })).status).toBe(200);
+    expect(await to1()).toBe('2024-05-31');
+  });
+
+  it('minori: fonti proprie, spazi interni ignorati nel nome', async () => {
+    const p = { name: 'Regolamento del verde pubblico', area: 'statuto_regolamenti', validity: 'continua' };
+    expect((await send('POST', '/fonti', admin, p)).status).toBe(201);
+    expect((await send('POST', '/fonti', admin, { ...p, name: 'Regolamento  del verde   pubblico' })).status).toBe(409);
+  });
+
   it('minori: popolazione oltre il limite → 400, non 500', async () => {
     expect((await send('POST', '/fonti/ente/dati', admin, { asOf: '2020-12-31', population: 3_000_000_000 })).status).toBe(400);
   });

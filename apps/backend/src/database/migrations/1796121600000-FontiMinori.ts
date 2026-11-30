@@ -11,9 +11,19 @@ export class FontiMinori1796121600000 implements MigrationInterface {
     );
     // Versioni gia chiuse dalla successiva contigua (regola usata finora per riaprirle).
     await queryRunner.query(
-      `UPDATE "source_versions" p SET "closed_by_id" = n."id"
-         FROM "source_versions" n JOIN "sources" s ON s."id" = n."source_id"
-        WHERE s."validity" = 'continua' AND n."source_id" = p."source_id" AND p."valid_to" = n."valid_from" - 1`,
+      `UPDATE "source_versions" p SET "closed_by_id" = c."next_id"
+         FROM (SELECT DISTINCT ON (p2."id") p2."id", n."id" AS "next_id"
+                 FROM "source_versions" p2
+                 JOIN "source_versions" n ON n."source_id" = p2."source_id" AND p2."valid_to" = n."valid_from" - 1
+                 JOIN "sources" s ON s."id" = n."source_id" AND s."validity" = 'continua'
+                ORDER BY p2."id", n."created_at", n."id") c
+        WHERE p."id" = c."id"`,
+    );
+    // Documento collegato a più fonti (prima non vietato): resta solo sulla fonte creata per prima.
+    await queryRunner.query(
+      `UPDATE "sources" s SET "document_id" = NULL
+        WHERE s."document_id" IS NOT NULL AND EXISTS (
+          SELECT 1 FROM "sources" o WHERE o."document_id" = s."document_id" AND (o."created_at", o."id") < (s."created_at", s."id"))`,
     );
     await queryRunner.query(`CREATE UNIQUE INDEX "UQ_sources_document" ON "sources" ("document_id") WHERE "document_id" IS NOT NULL`);
   }

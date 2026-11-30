@@ -178,7 +178,8 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
   const rows = source ? input.versions.filter((v) => v.sourceId === source.id) : [];
   const published = (v: VersionRow) => !source!.textRequired || (!!v.documentVersionId && input.documentsPublished.has(v.documentVersionId));
   // Solo testi mancanti di versioni non ancora sostituite da una versione pubblicata.
-  const superseded = (v: VersionRow) => rows.some((o) => published(o) && o.validFrom > v.validFrom && o.validFrom <= d);
+  const superseded = (v: VersionRow) =>
+    rows.some((o) => published(o) && o.periodFrom === v.periodFrom && o.validFrom > v.validFrom && o.validFrom <= d);
   if (rows.some((v) => v.validFrom <= d && !published(v) && !superseded(v))) avvisi.push('testo non pubblicato: caricare e pubblicare il testo collegato alla versione');
   const like = rows.map((v): VersionLike & { row: VersionRow } => ({
     id: v.id,
@@ -202,7 +203,7 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
           ? `esercizio provvisorio: bilancio ${year}-${year + 2} non approvato, vale il ${version!.periodFrom}-${version!.periodTo}`
           : `in continuità con ${version!.periodFrom}-${version!.periodTo}: manca la versione del periodo che inizia nel ${year}`,
       );
-      if (entry?.key !== 'bilancio_previsione' && entry?.scadenza?.giorno && deadline(entry, year) < d) {
+      if (entry?.key !== 'bilancio_previsione' && entry?.scadenza?.giorno && entry.scadenza.mese && deadline(entry, year) < d) {
         avvisi.push(`termine superato il ${itDate(deadline(entry, year))}`);
       }
     }

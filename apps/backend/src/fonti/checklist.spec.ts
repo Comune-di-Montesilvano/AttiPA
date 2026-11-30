@@ -126,6 +126,14 @@ describe('minori rimandati', () => {
     expect(item(r, 'statuto')!.avvisi.join(' ')).not.toMatch(/testo non pubblicato/);
   });
 
+  it('revisione: la versione pubblicata di un periodo successivo non nasconde il testo mancante del periodo in corso', () => {
+    const s = src('bilancio_previsione', { validity: 'periodo', textRequired: true, documentId: 'doc' });
+    const b26 = ver(s.id, { validFrom: '2026-01-01', periodFrom: 2026, periodTo: 2028, documentVersionId: 'dv26' });
+    const b27 = ver(s.id, { validFrom: '2026-12-20', periodFrom: 2027, periodTo: 2029, documentVersionId: 'dv27' });
+    const r = buildChecklist(input({ sources: [s], versions: [b26, b27], documentsPublished: new Set(['dv27']) }), '2026-12-28');
+    expect(item(r, 'bilancio_previsione')!.avvisi.join(' ')).toMatch(/testo non pubblicato/);
+  });
+
   it('continuità: «termine superato» solo dopo la scadenza della voce', () => {
     const s = src('piao', { validity: 'periodo', area: 'performance' });
     const v = ver(s.id, { validFrom: '2025-01-30', periodFrom: 2025, periodTo: 2027 });

@@ -80,9 +80,9 @@ export class SourcesService {
     try {
       await this.ds.transaction(async (em) => {
         if (!s.catalogKey) {
-          s.name = s.name.trim();
+          s.name = s.name.trim().replace(/\s+/g, ' ');
           await em.query(`SELECT pg_advisory_xact_lock(hashtext('sources:proprie'))`);
-          const twin = (await em.query(`SELECT 1 FROM sources WHERE catalog_key IS NULL AND lower(trim(name)) = lower($1)`, [s.name])) as unknown[];
+          const twin = (await em.query(`SELECT 1 FROM sources WHERE catalog_key IS NULL AND lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) = lower($1)`, [s.name])) as unknown[];
           if (twin.length) throw new ConflictException(`Fonte già presente: ${s.name}`);
         }
         await em.getRepository(Source).insert(s);
@@ -109,12 +109,12 @@ export class SourcesService {
         if (await em.getRepository(SourceVersion).exists({ where: { sourceId: id, documentVersionId: Not(IsNull()) } })) {
           throw new ConflictException('Versioni collegate al documento attuale: scollegarle prima di cambiare documento');
         }
+        if (dto.documentId && (await em.getRepository(Source).exists({ where: { documentId: dto.documentId, id: Not(id) } }))) {
+          throw new ConflictException('Documento già collegato a un\'altra fonte');
+        }
         s.documentId = dto.documentId;
       }
       s.updatedBy = user;
-      if (s.documentId && (await em.getRepository(Source).exists({ where: { documentId: s.documentId, id: Not(id) } }))) {
-        throw new ConflictException('Documento già collegato a un\'altra fonte');
-      }
       await em.getRepository(Source).save(s);
       return sourceInfo(s, await this.count(em, id));
     }).catch((e: unknown) => {
