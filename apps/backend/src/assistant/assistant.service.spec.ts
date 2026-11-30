@@ -57,6 +57,7 @@ describe('AssistantService', () => {
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi e articolo') });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringMatching(/Premesse[^]*fonti_vigenti/) });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('mancanti') });
+    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi di approvazione') });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('Gazzetta Ufficiale') });
   });
 

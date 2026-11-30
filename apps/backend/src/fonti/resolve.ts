@@ -108,7 +108,7 @@ export function continuaVigente<T extends VersionLike>(versions: T[], d: string)
   return last ? { stato: 'scaduta', version: last } : { stato: 'mancante' };
 }
 
-function deadline(entry: CatalogEntry, esercizio: number): string {
+export function deadline(entry: CatalogEntry, esercizio: number): string {
   const s = entry.scadenza!;
   return `${esercizio + (s.anno ?? 0)}-${String(s.mese).padStart(2, '0')}-${String(s.giorno).padStart(2, '0')}`;
 }

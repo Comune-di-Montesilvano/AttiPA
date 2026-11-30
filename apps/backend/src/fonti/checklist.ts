@@ -18,6 +18,7 @@ import {
   addDays,
   attoAnnualeVigente,
   continuaVigente,
+  deadline,
   incarichiStato,
   livelloPer,
   periodoVigente,
@@ -140,7 +141,7 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
   const validity = entry?.validita ?? source!.validity;
   const avvisi: string[] = [];
   const item: ChecklistItem = {
-    key: entry?.key ?? source!.id,
+    key: entry?.key ?? source!.catalogKey ?? source!.id,
     nome: entry?.nome ?? source!.name,
     area: entry?.area ?? source!.area,
     livello,
@@ -176,7 +177,10 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
 
   const rows = source ? input.versions.filter((v) => v.sourceId === source.id) : [];
   const published = (v: VersionRow) => !source!.textRequired || (!!v.documentVersionId && input.documentsPublished.has(v.documentVersionId));
-  if (rows.some((v) => v.validFrom <= d && !published(v))) avvisi.push('testo non pubblicato: caricare e pubblicare il testo collegato alla versione');
+  // Solo testi mancanti di versioni non ancora sostituite da una versione pubblicata.
+  const superseded = (v: VersionRow) =>
+    rows.some((o) => published(o) && o.periodFrom === v.periodFrom && o.validFrom > v.validFrom && o.validFrom <= d);
+  if (rows.some((v) => v.validFrom <= d && !published(v) && !superseded(v))) avvisi.push('testo non pubblicato: caricare e pubblicare il testo collegato alla versione');
   const like = rows.map((v): VersionLike & { row: VersionRow } => ({
     id: v.id,
     periodoDa: v.periodFrom,
@@ -199,6 +203,9 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
           ? `esercizio provvisorio: bilancio ${year}-${year + 2} non approvato, vale il ${version!.periodFrom}-${version!.periodTo}`
           : `in continuità con ${version!.periodFrom}-${version!.periodTo}: manca la versione del periodo che inizia nel ${year}`,
       );
+      if (entry?.key !== 'bilancio_previsione' && entry?.scadenza?.giorno && entry.scadenza.mese && deadline(entry, year) < d) {
+        avvisi.push(`termine superato il ${itDate(deadline(entry, year))}`);
+      }
     }
   } else if (validity === 'continua') {
     const r = continuaVigente(like, d);
@@ -247,6 +254,13 @@ function evaluateAll(input: ChecklistInput, d: string): Evaluated[] {
     const e = evaluate(entry, source, l.livello, input, d);
     if (l.variante) e.item.variante = l.variante;
     if (l.avviso) e.item.avvisi.unshift(l.avviso);
+    out.push(e);
+  }
+  // Fonti con una voce non più nel catalogo: restano visibili, fuori catalogo.
+  const known = new Set(CATALOG.map((e) => e.key));
+  for (const s of input.sources.filter((x) => x.catalogKey && !known.has(x.catalogKey))) {
+    const e = evaluate(null, s, 'facoltativo', input, d);
+    e.item.fuoriCatalogo = true;
     out.push(e);
   }
   for (const s of input.sources.filter((x) => !x.catalogKey)) {

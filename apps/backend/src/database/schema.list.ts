@@ -13,6 +13,7 @@ import { InitialSchema1795765905390 } from './migrations/1795765905390-InitialSc
 import { ApiTokens1795862400000 } from './migrations/1795862400000-ApiTokens.js';
 import { Norme1795948800000 } from './migrations/1795948800000-Norme.js';
 import { Fonti1796035200000 } from './migrations/1796035200000-Fonti.js';
+import { FontiMinori1796121600000 } from './migrations/1796121600000-FontiMinori.js';
 
 // Elenco esplicito (niente glob): stesso set per runtime, CLI e test.
 // database.module.migrations.spec.ts controlla che nessun file resti fuori.
@@ -31,4 +32,4 @@ export const ENTITIES = [
 ];
 
 /** In ordine di timestamp: migrations.integration.spec.ts annulla l'ultima. */
-export const MIGRATIONS = [InitialSchema1795765905390, ApiTokens1795862400000, Norme1795948800000, Fonti1796035200000];
+export const MIGRATIONS = [InitialSchema1795765905390, ApiTokens1795862400000, Norme1795948800000, Fonti1796035200000, FontiMinori1796121600000];

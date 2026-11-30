@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
+import { Appointment } from '../entities/appointment.entity.js';
 
 /** Modulo fonti su Postgres temporaneo: ente, dati storicizzati, strutture, catalogo. */
 describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
@@ -285,6 +286,70 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     const A = { actType: 'decreto del Sindaco', actNumber: '9', actDate: '2025-01-01' };
     expect((await send('POST', '/fonti/incarichi', admin, { ...A, role: 'dpo', person: 'D1', validFrom: '2025-01-01' })).status).toBe(201);
     expect((await send('POST', '/fonti/incarichi', admin, { ...A, role: 'dpo', person: 'D2', orgUnitId: unit.id, validFrom: '2025-06-01' })).status).toBe(409);
+  });
+
+  it('minori: cancellando una versione non si riapre la precedente chiusa a mano', async () => {
+    const f = await fonte({ catalogKey: 'regolamento_entrate' });
+    const v1 = await ver(f.id, { number: '1', validFrom: '2024-01-01', validTo: '2024-12-31' });
+    const v2 = await ver(f.id, { number: '2', validFrom: '2025-01-01', actDate: '2024-12-20' });
+    expect((await send('DELETE', `/fonti/versioni/${v2.body.id}`, admin)).status).toBe(204);
+    expect((await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.body.id)!.validTo).toBe('2024-12-31');
+  });
+
+  it('minori: cancellando la versione di mezzo la prima passa alla terza, che poi la trascina', async () => {
+    const f = await fonte({ catalogKey: 'regolamento_contributi' });
+    const v1 = await ver(f.id, { number: '1', validFrom: '2020-01-01' });
+    const v2 = await ver(f.id, { number: '2', validFrom: '2022-01-01' });
+    const v3 = await ver(f.id, { number: '3', validFrom: '2024-01-01' });
+    expect((await send('DELETE', `/fonti/versioni/${v2.body.id}`, admin)).status).toBe(204);
+    const to1 = async () => (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body.find((v) => v.id === v1.body.id)!.validTo;
+    expect(await to1()).toBe('2023-12-31');
+    expect((await send('PUT', `/fonti/versioni/${v3.body.id}`, admin, { ...VER, number: '3', validFrom: '2024-06-01' })).status).toBe(200);
+    expect(await to1()).toBe('2024-05-31');
+  });
+
+  it('minori: fonti proprie, spazi interni ignorati nel nome', async () => {
+    const p = { name: 'Regolamento del verde pubblico', area: 'statuto_regolamenti', validity: 'continua' };
+    expect((await send('POST', '/fonti', admin, p)).status).toBe(201);
+    expect((await send('POST', '/fonti', admin, { ...p, name: 'Regolamento  del verde   pubblico' })).status).toBe(409);
+  });
+
+  it('minori: popolazione oltre il limite → 400, non 500', async () => {
+    expect((await send('POST', '/fonti/ente/dati', admin, { asOf: '2020-12-31', population: 3_000_000_000 })).status).toBe(400);
+  });
+
+  it('minori: fonti proprie con lo stesso nome → 409', async () => {
+    const p = { name: 'Regolamento del mercato ittico', area: 'statuto_regolamenti', validity: 'continua' };
+    expect((await send('POST', '/fonti', admin, p)).status).toBe(201);
+    expect((await send('POST', '/fonti', admin, { ...p, name: 'regolamento del mercato ittico ' })).status).toBe(409);
+  });
+
+  it('minori: un documento collegato a una sola fonte; data della bozza collegata gestita dalla fonte', async () => {
+    const docId = randomUUID();
+    await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, 'regolamento', 'Regolamento di prova', 'upload', 'admin')`, [docId]);
+    const a = await fonte({ catalogKey: 'regolamento_incentivi' });
+    const b = await fonte({ catalogKey: 'regolamento_controlli' });
+    expect((await send('PATCH', `/fonti/${a.id}`, admin, { documentId: docId })).status).toBe(200);
+    expect((await send('PATCH', `/fonti/${b.id}`, admin, { documentId: docId })).status).toBe(409);
+
+    const dv = randomUUID();
+    await ds.query(
+      `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by) VALUES ($1, $2, NULL, 'draft', 'testo', $3, 'admin')`,
+      [dv, docId, '0'.repeat(64)],
+    );
+    expect((await ver(a.id, { number: '4', validFrom: '2025-03-01', documentVersionId: dv })).status).toBe(201);
+    expect((await send('PUT', `/norme/versioni/${dv}`, admin, { validFrom: '2025-05-01' })).status).toBe(409);
+    expect((await send('PUT', `/norme/versioni/${dv}`, admin, { validFrom: '2025-03-01', markdown: 'testo nuovo' })).status).toBe(200);
+  });
+
+  it('minori: modifica di un incarico cancellato nel frattempo → 404, non 500', async () => {
+    const A = { actType: 'decreto del Sindaco', actNumber: '1', actDate: '2025-01-01', role: 'revisore', person: 'R', validFrom: '2025-01-01' };
+    const outer = vi.spyOn(ds.getRepository(Appointment), 'existsBy').mockResolvedValue(true);
+    try {
+      expect((await send('PUT', `/fonti/incarichi/${randomUUID()}`, admin, A)).status).toBe(404);
+    } finally {
+      outer.mockRestore();
+    }
   });
 
   it('revisione I-4: una versione di documento collegata a una sola versione fonte', async () => {

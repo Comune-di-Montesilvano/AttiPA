@@ -145,6 +145,7 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
     expect(String(init.result?.['instructions'])).toContain('sola lettura');
     expect(String(init.result?.['instructions'])).toContain('Gazzetta Ufficiale');
     expect(String(init.result?.['instructions'])).toContain('fonti_vigenti');
+    expect(String(init.result?.['instructions'])).toContain('continuità');
 
     const list = await rpcResult(await mcp(token, 'tools/list'));
     const tools = (list.result?.['tools'] ?? []) as { name: string; annotations?: { readOnlyHint?: boolean } }[];

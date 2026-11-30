@@ -30,7 +30,8 @@ export class Source {
   @Column({ name: 'at_url', type: 'varchar', length: 1000, nullable: true })
   atUrl!: string | null;
 
-  /** Documento del modulo norme con il testo (fonti con testo richiesto). */
+  /** Documento del modulo norme con il testo (fonti con testo richiesto); un documento per una sola fonte. */
+  @Index('UQ_sources_document', { unique: true, where: '"document_id" IS NOT NULL' })
   @Column({ name: 'document_id', type: 'uuid', nullable: true })
   documentId!: string | null;
 

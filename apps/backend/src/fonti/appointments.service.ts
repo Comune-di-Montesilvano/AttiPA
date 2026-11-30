@@ -77,6 +77,7 @@ export class AppointmentsService {
     return this.ds.transaction(async (em) => {
       await this.lock(em, dto);
       const repo = em.getRepository(Appointment);
+      if (id && !(await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } }))) throw new NotFoundException('Incarico non trovato');
       const unique = perUnit || RUOLI_UNICI.includes(dto.role);
       if (unique && !dto.interim) {
         const candidates = perUnit

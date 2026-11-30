@@ -224,8 +224,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Vigenza alla data D (date `AAAA-MM-GG` senza fuso, «oggi» = Europe/Rome):
   - `periodo` (DUP, bilancio, PEG, PIAO): vale il periodo che inizia nell'anno di D, ultima versione con
     `valid_from` ≤ D; altrimenti il periodo precedente in `continuita` (bilancio: «esercizio provvisorio»).
-  - `continua` (statuto, regolamenti): nuova versione → la precedente aperta chiusa al giorno prima;
-    sovrapposizioni 409; cancellando l'ultima la precedente torna aperta.
+  - `continua` (statuto, regolamenti): nuova versione → la precedente aperta chiusa al giorno prima
+    (`closed_by_id`); sovrapposizioni 409; cancellando quella versione la precedente torna aperta (non se chiusa a mano).
   - `atto_annuale` (rendiconto, assestamento…): esercizio dell'ultima scadenza passata; uno per esercizio salvo
     `replacesId`. `atto` (variazioni): atti dell'esercizio di D.
   - Fonti con testo: la versione conta solo se la versione di documento collegata è pubblicata; `valid_from`
@@ -241,6 +241,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `GET/POST /fonti/:id/versioni`, `PUT/DELETE /fonti/versioni/:id`, `GET/POST /fonti/incarichi`, `PUT /fonti/incarichi/:id`
   (anche revoca), `GET /fonti/checklist?data=`, `GET /fonti/vigenti?data=&area=` (citazioni compilate).
 - Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
+- Un documento norme collegato a una sola fonte (`UQ_sources_document`); bozza collegata a una versione fonte: la
+  data di vigenza si cambia solo dalla versione fonte (409 da `PUT /norme/versioni/:id`). Fonti proprie: nome unico
+  (maiuscole e spazi ignorati). Voce di catalogo scomparsa → fonte `fuoriCatalogo`.
 - Strumento del modello `fonti_vigenti {data?, area?}` (`fonti-tools*.ts`, assistente e MCP, presente anche con
   tinn-gateway giù): fonti vigenti con citazione, incarichi attivi (nomi delle persone: unico canale verso il modello),
   `mancanti` (voci mancanti o scadute, con avvisi e strutture scoperte), avvisi degli incarichi (senza quelli sui

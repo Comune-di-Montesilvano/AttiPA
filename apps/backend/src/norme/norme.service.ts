@@ -521,6 +521,15 @@ export class NormeService implements OnApplicationShutdown {
   async updateDraft(id: string, dto: { title?: string; reference?: string; validFrom?: string; markdown?: string }): Promise<NormaDraft> {
     await this.ds.transaction(async (em) => {
       const v = await this.lockDraft(em, id);
+      if (dto.validFrom !== undefined) {
+        const [linked] = (await em.query(
+          `SELECT to_char(valid_from, 'YYYY-MM-DD') AS d FROM source_versions WHERE document_version_id = $1`,
+          [id],
+        )) as { d: string }[];
+        if (linked && linked.d !== dto.validFrom) {
+          throw new ConflictException(`Data di vigenza gestita dalla fonte (dal ${linked.d}): modificarla dalla versione della fonte`);
+        }
+      }
       if (dto.title !== undefined || dto.reference !== undefined) {
         await em.update(Document, v.documentId, {
           ...(dto.title !== undefined ? { title: dto.title } : {}),

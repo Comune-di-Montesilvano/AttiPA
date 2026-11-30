@@ -55,6 +55,9 @@ describe('fonti_vigenti: definizione e formato', () => {
       vigente_al: null,
     });
     expect(body.incarichi[0]).toEqual({ ruolo: 'dirigente', citazione: incarico.citazione, scadenza: '2027-12-31' });
+    // minori: ruolo in italiano, non il codice
+    const resp = JSON.parse(vigentiForModel(vig({ incarichi: [{ ...incarico, role: 'responsabile_servizio' }] }), chk()));
+    expect(resp.incarichi[0].ruolo).toBe('responsabile');
     expect(body.mancanti).toEqual([
       { nome: 'PIAO', stato: 'mancante' },
       { nome: 'Statuto', stato: 'scaduta' },
@@ -98,7 +101,7 @@ describe('fonti_vigenti: definizione e formato', () => {
     const inc = (role: IncaricoVigente['role'], i: number): IncaricoVigente => ({ ...incarico, id: `a${i}`, role, citazione: `${role} ${i} `.repeat(40) });
     const incarichi = [...Array.from({ length: 60 }, (_, i) => inc('dirigente', i)), inc('rpct', 99), inc('segretario', 98)];
     const body = JSON.parse(vigentiForModel(vig({ fonti: [], incarichi }), chk({ items: [] }), 'incarichi'));
-    expect(body.incarichi.slice(0, 2).map((a: { ruolo: string }) => a.ruolo)).toEqual(['segretario', 'rpct']);
+    expect(body.incarichi.slice(0, 2).map((a: { ruolo: string }) => a.ruolo)).toEqual(['segretario generale', 'responsabile della prevenzione della corruzione e della trasparenza']);
     expect(body.incarichi.length).toBeLessThan(62);
     expect(body.nota).toBeDefined();
     expect(body.nota).not.toMatch(/parametro area/);
@@ -151,6 +154,19 @@ describe('FontiToolsService', () => {
     expect(JSON.parse(out.text).error).toMatch(word);
     expect(out.step.error).toMatch(word);
     expect(fonti.perModello).not.toHaveBeenCalled();
+  });
+
+  it('minori: area senza distinzione di maiuscole', async () => {
+    const { svc, fonti } = tools();
+    expect((await svc.run('fonti_vigenti', { area: 'Bilancio' })).step.error).toBeUndefined();
+    expect(fonti.perModello).toHaveBeenCalledWith(undefined, 'bilancio');
+  });
+
+  it('minori: errore interno (DB) → messaggio generico, nessun dettaglio SQL al modello', async () => {
+    const fonti = { perModello: vi.fn().mockRejectedValue(new Error('relation "sources" does not exist')) };
+    const out = await new FontiToolsService(fonti as unknown as FontiService).run('fonti_vigenti', {});
+    expect(out.text).not.toMatch(/relation/);
+    expect(JSON.parse(out.text).error).toMatch(/non disponibili/);
   });
 
   it('nome sconosciuto → errore', async () => {
