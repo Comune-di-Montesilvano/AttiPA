@@ -9,21 +9,20 @@ from app import main, source
 client = TestClient(main.app)
 URN = 'urn:nir:stato:decreto.legislativo:2023-03-31;36'
 FIXTURE = 'tests/fixtures/dlgs36.xml'
-PARAMS = {'dataGU': '20230331', 'codiceRedaz': '23G00044', 'dataVigenza': '20261128'}
+NAME = 'DECRETO LEGISLATIVO_20230331_36/2023-03-31_23G00044_VIGENZA_2026-11-28_V0.xml'
 
 
-def fake_download(calls=None):
-    def download(url, path):
+def fake_export(calls=None):
+    def export(urn, date, *_):
         if calls is not None:
-            calls.append(url)
-        with open(FIXTURE, 'rb') as src, open(path, 'wb') as dst:
-            dst.write(src.read())
-        return dict(PARAMS)
-    return download
+            calls.append((urn, date))
+        with open(FIXTURE, 'rb') as src:
+            return src.read(), NAME
+    return export
 
 
-def setup(monkeypatch, download):
-    monkeypatch.setattr(source, '_download', download)
+def setup(monkeypatch, export):
+    monkeypatch.setattr(source, '_export', export)
     monkeypatch.setattr(source, 'MIN_INTERVAL', 0)
 
 
@@ -32,7 +31,7 @@ def test_health():
 
 
 def test_fetch(monkeypatch):
-    setup(monkeypatch, fake_download())
+    setup(monkeypatch, fake_export())
     r = client.post('/fetch', json={'ref': URN})
     assert r.status_code == 200, r.text
     b = r.json()
@@ -44,49 +43,63 @@ def test_fetch(monkeypatch):
 
 
 def test_atto_diverso_da_quello_chiesto(monkeypatch):
-    # Normattiva risolve gli URN in modo largo: tipo o data sbagliati danno un altro atto.
-    setup(monkeypatch, fake_download())
+    # L'XML deve essere dell'atto chiesto, anche se l'API lo ha trovato.
+    setup(monkeypatch, fake_export())
     for ref in ('urn:nir:stato:legge:2023-03-31;36', 'urn:nir:regione.abruzzo:legge:2020-06-08;14'):
         r = client.post('/fetch', json={'ref': ref})
         assert r.status_code == 404, (ref, r.text)
 
 
+def test_atto_non_trovato_dall_api(monkeypatch):
+    def export(urn, date, *_):
+        raise source.NotFound('atto non trovato')
+
+    setup(monkeypatch, export)
+    assert client.post('/fetch', json={'ref': URN}).status_code == 404
+
+
 def test_data_anteriore_all_atto_senza_rete(monkeypatch):
     calls = []
-    setup(monkeypatch, fake_download(calls))
+    setup(monkeypatch, fake_export(calls))
     assert client.post('/fetch', json={'ref': URN, 'date': '2020-01-01'}).status_code == 422
     assert calls == []
 
 
 def test_data_dal_permalink_e_originale(monkeypatch):
     calls = []
-    setup(monkeypatch, fake_download(calls))
+    setup(monkeypatch, fake_export(calls))
     ref = 'https://www.normattiva.it/uri-res/N2Ls?' + URN + '!vig=2025-01-01'
     assert client.post('/fetch', json={'ref': ref}).status_code == 200
-    assert calls[-1].endswith('!vig=2025-01-01')
+    assert calls[-1] == (URN, '2025-01-01')
     assert client.post('/fetch', json={'ref': URN + '@originale'}).status_code == 400
 
 
 def test_riferimento_non_valido_senza_rete(monkeypatch):
     calls = []
-    setup(monkeypatch, fake_download(calls))
+    setup(monkeypatch, fake_export(calls))
     assert client.post('/fetch', json={'ref': 'http://evil.example/x'}).status_code == 400
     assert client.post('/fetch', json={'ref': URN, 'date': '31/12/2025'}).status_code == 422
     assert calls == []
 
 
 def test_normattiva_non_raggiungibile(monkeypatch):
-    def boom(url, path):
+    def boom(urn, date, *_):
         raise requests.ConnectionError('x')
 
     setup(monkeypatch, boom)
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
-    setup(monkeypatch, lambda url, path: None)
+
+    def fail(urn, date, *_):
+        raise source.FetchError('stato 4')
+
+    setup(monkeypatch, fail)
+    assert client.post('/fetch', json={'ref': URN}).status_code == 502
+    setup(monkeypatch, lambda urn, date, *_: (b'non xml', NAME))
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
 
 
 def test_occupato(monkeypatch):
-    setup(monkeypatch, fake_download())
+    setup(monkeypatch, fake_export())
     monkeypatch.setattr(source, 'LOCK_TIMEOUT', 0.1)
     source._lock.acquire()
     try:
@@ -95,16 +108,30 @@ def test_occupato(monkeypatch):
         source._lock.release()
 
 
+def test_attesa_del_lock_entro_il_tempo_totale(monkeypatch):
+    # Il tempo totale comprende l'attesa del lock: il backend smette di aspettare a 180 s.
+    setup(monkeypatch, fake_export())
+    monkeypatch.setattr(source, 'LOCK_TIMEOUT', 60)
+    monkeypatch.setattr(source, 'TOTAL_DEADLINE', 0.2)
+    source._lock.acquire()
+    try:
+        t = time.monotonic()
+        assert client.post('/fetch', json={'ref': URN}).status_code == 503
+        assert time.monotonic() - t < 5
+    finally:
+        source._lock.release()
+
+
 def test_richieste_serializzate(monkeypatch):
     active, peak = [0], [0]
-    inner = fake_download()
+    inner = fake_export()
 
-    def slow(url, path):
+    def slow(urn, date, *_):
         active[0] += 1
         peak[0] = max(peak[0], active[0])
         time.sleep(0.2)
         active[0] -= 1
-        return inner(url, path)
+        return inner(urn, date)
 
     setup(monkeypatch, slow)
     ts = [threading.Thread(target=lambda: client.post('/fetch', json={'ref': URN})) for _ in range(3)]
@@ -115,25 +142,9 @@ def test_richieste_serializzate(monkeypatch):
     assert peak[0] == 1
 
 
-def test_file_temporanei_rimossi(monkeypatch):
-    # La libreria scrive <xml>.debug.html se la risposta non è XML: tutto nella cartella temporanea.
-    seen = []
-
-    def download(url, path):
-        seen.append(path)
-        with open(path + '.debug.html', 'w') as f:
-            f.write('<html>errore</html>')
-        return None
-
-    setup(monkeypatch, download)
-    assert client.post('/fetch', json={'ref': URN}).status_code == 502
-    import os
-    assert seen and not os.path.exists(os.path.dirname(seen[0]))
-
-
 def test_allegato_restituisce_atto_principale(monkeypatch):
-    # Normattiva serve l'allegato (es. codice civile, ;262:2) dentro l'XML dell'atto che lo approva.
-    setup(monkeypatch, fake_download())
+    # L'allegato (es. codice civile, ;262:2) è dentro l'XML dell'atto che lo approva.
+    setup(monkeypatch, fake_export())
     r = client.post('/fetch', json={'ref': URN + ':1'})
     assert r.status_code == 200, r.text
     assert r.json()['urn'] == URN

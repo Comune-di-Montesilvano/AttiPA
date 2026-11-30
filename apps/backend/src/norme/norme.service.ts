@@ -357,9 +357,10 @@ export class NormeService implements OnApplicationShutdown {
     const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
     if (existing && !existing.archivedAt) throw new ConflictException('Legge già presente');
     if (existing) {
-      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato).
+      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato). Un permalink con
+      // `!vig=` restituisce un testo passato: si scarica di nuovo il vigente, altrimenti sostituirebbe quello di oggi.
       await docs.update(existing.id, { archivedAt: null });
-      await this.syncLaw(existing, text);
+      await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
       return this.detail(user, existing.id);
     }
     const id = randomUUID();
@@ -414,8 +415,9 @@ export class NormeService implements OnApplicationShutdown {
 
   /**
    * Controlla ogni legge su Normattiva. Testo cambiato (sha256) → versione nuova dalla data di
-   * vigenza restituita; stessa data dell'ultima versione → quella versione si aggiorna.
-   * `dataVigenza` da sola non basta: Normattiva restituisce la data richiesta (oggi).
+   * vigenza restituita (inizio della versione vigente); data uguale o anteriore all'ultima versione →
+   * quella versione si aggiorna (le leggi importate dal vecchio link `caricaAKN` hanno come data il
+   * giorno del download: una versione nuova più vecchia resterebbe coperta).
    */
   async syncNormattiva(): Promise<NormaSyncResult> {
     const laws = await this.ds.getRepository(Document).find({ where: { source: 'normattiva', archivedAt: IsNull() }, order: { title: 'ASC' } });
@@ -441,7 +443,7 @@ export class NormeService implements OnApplicationShutdown {
     const validFrom = vigenzaDate(text.dataVigenza) ?? todayRome();
     let versionId = '';
     await this.ds.transaction(async (em) => {
-      if (latest && latest.validFrom === validFrom) {
+      if (latest?.validFrom && validFrom <= latest.validFrom) {
         await em.update(DocumentVersion, latest.id, { markdown: text.markdown, sourceHash: text.sha256, sourceMeta: this.normattivaMeta(text) });
         await em.delete(DocumentChunk, { versionId: latest.id });
         await this.insertChunks(em, latest.id, text.markdown);

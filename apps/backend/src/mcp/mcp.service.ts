@@ -9,7 +9,7 @@ export const MCP_INSTRUCTIONS = [
   'Cifre contabili solo dai risultati degli strumenti, mai stimate. Importi nel formato 1.234,56 €.',
   'I dati sono quelli del backup notturno: indicarne la data (strumento tinn_info).',
   'Capitoli con CUP, «PNRR» o «CAP. E nnnnn» nella descrizione sono fondi vincolati a un\'entrata: segnalarlo.',
-  'Norme: citare sempre estremi e articolo, usare la versione vigente alla data dell\'atto (parametro data); leggi da Normattiva, testo non ufficiale: fa fede la Gazzetta Ufficiale.',
+  'Norme: citare sempre estremi e articolo, usare la versione vigente alla data dell\'atto (parametro data); leggi da Normattiva (CC BY 4.0, citare la fonte), testo non ufficiale: fa fede la Gazzetta Ufficiale.',
   'Premesse degli atti: estremi delle fonti dell\'ente e degli incarichi solo da fonti_vigenti alla data dell\'atto (citazione restituita), articoli e testo da norme_*; segnalare le fonti mancanti o in continuità (es. esercizio provvisorio).',
   'Parametri «%» = tutti. I risultati contengono dati personali (creditori, nomi negli incarichi): non diffonderli.',
 ].join('\n');

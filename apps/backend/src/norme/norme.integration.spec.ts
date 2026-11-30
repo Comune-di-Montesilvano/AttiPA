@@ -286,6 +286,29 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(b.status).toBe(201);
   });
 
+  it('aggiornamento con data di vigenza anteriore all\'ultima versione: si aggiorna quella, niente versione coperta', async () => {
+    // Leggi importate prima delle API Open Data: valid_from = giorno del download, successivo all'inizio vero.
+    const urn = 'urn:nir:stato:legge:2019-05-05;55';
+    fake.laws.set(urn, law(urn, 'Vigenza', '20261128'));
+    const c = (await post<NormaDetail>('/norme/normattiva', admin, { ref: urn })).body;
+    expect(c.validFrom).toBe('2026-11-28');
+
+    fake.laws.set(urn, law(urn, 'Vigenza', '20261007', 'Testo con la data di vigenza vera.'));
+    const s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
+    expect(s.body.errors).toEqual([]);
+    const d = (await api<NormaDetail>(`/norme/${c.id}`, operator)).body;
+    expect(d.versions).toHaveLength(1);
+    expect(d.validFrom).toBe('2026-11-28');
+    expect(d.markdown).toContain('data di vigenza vera');
+
+    // Versione successiva vera: nuova versione dalla sua data.
+    fake.laws.set(urn, law(urn, 'Vigenza', '20261215', 'Testo modificato a dicembre.'));
+    await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
+    const e = (await api<NormaDetail>(`/norme/${c.id}?data=2026-12-31`, operator)).body;
+    expect(e.versions).toHaveLength(2);
+    expect(e.markdown).toContain('modificato a dicembre');
+  });
+
   it('ricerca: parole, significato, vigenza, tipo, input strani', async () => {
     fake.docgenMarkdown = '# Regolamento ricerca\n\n#### Art. 4 – Fondo\n\nIl fondo per le funzioni tecniche è ripartito tra RUP e DEC.\n\n#### Art. 5\n\nGli incentivi sono liquidati a consuntivo.\n';
     const v = await upload(admin);
@@ -405,6 +428,19 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(again.body.id).toBe(a.id);
     expect((await api<NormaSummary[]>('/norme?kind=legge', operator)).body.some((n) => n.id === a.id)).toBe(true);
     expect((await post('/norme/normattiva', admin, { ref: URN_A })).status).toBe(409);
+  });
+
+  it('legge archiviata aggiunta di nuovo con una data passata: resta il testo di oggi', async () => {
+    const urn = 'urn:nir:stato:legge:2010-10-10;10';
+    fake.laws.set(urn, law(urn, 'Archivio', '20261007', 'Testo vigente oggi.'));
+    const c = (await post<NormaDetail>('/norme/normattiva', admin, { ref: urn })).body;
+    expect((await post(`/norme/${c.id}/archivia`, admin)).status).toBe(204);
+
+    const past = `https://www.normattiva.it/uri-res/N2Ls?${urn}!vig=2020-01-01`;
+    fake.laws.set(past, law(urn, 'Archivio', '20190601', 'Testo del 2019.'));
+    const again = await post<NormaDetail>('/norme/normattiva', admin, { ref: past });
+    expect(again.status).toBe(201);
+    expect(again.body.markdown).toContain('Testo vigente oggi.');
   });
 
   it('articolo vigente per estremi o titolo; spezzato in più passaggi; ambiguo o assente', async () => {

@@ -102,6 +102,9 @@ export interface CreatedApiToken extends ApiTokenInfo {
 
 /** Tipo di documento importato (leggi e regolamenti ora; modelli e atti tipo in seguito). */
 export type DocumentKind = 'legge' | 'regolamento' | 'piano' | 'modello' | 'atto_tipo';
+/** Attribuzione (CC BY 4.0) e avviso dei testi Normattiva: interfaccia e strumenti del modello. */
+export const NORMATTIVA_NOTICE =
+  'Fonte: Normattiva (Istituto Poligrafico e Zecca dello Stato), licenza CC BY 4.0. Testo non ufficiale e gratuito: fa fede la Gazzetta Ufficiale.';
 /** Origine del testo: Normattiva (non ufficiale, fa fede la GU) o file caricato. */
 export type DocumentSource = 'normattiva' | 'upload';
 

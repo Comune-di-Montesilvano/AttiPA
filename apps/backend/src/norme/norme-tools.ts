@@ -1,4 +1,4 @@
-import type { NormaArticle, NormaSearchHit } from '@attipa/shared-types';
+import { NORMATTIVA_NOTICE, type NormaArticle, type NormaSearchHit } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
 import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
 
@@ -12,8 +12,6 @@ export const PASSAGE_CHARS = 1500;
 /** Titoli lunghi (decreti omnibus) accorciati nei risultati. */
 const TITLE_CHARS = 300;
 export const SEARCH_KINDS = ['legge', 'regolamento', 'piano'] as const;
-
-export const NORMATTIVA_NOTICE = 'Testi delle leggi da Normattiva: non ufficiali, fa fede la Gazzetta Ufficiale.';
 
 const DATE_HELP = 'Data dell\'atto (GG/MM/AAAA o AAAA-MM-GG): si usa la versione vigente a quella data. Assente = oggi.';
 

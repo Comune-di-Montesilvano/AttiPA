@@ -164,21 +164,30 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   testo vigente alla data (`!vig=AAAA-MM-GG`, assente = oggi). `ref` = URN
   (`urn:nir:stato:decreto.legislativo:2023-03-31;36`, anche maiuscolo) o permalink
   `https://[www.]normattiva.it/uri-res/N2Ls?urn:…`; allegato (`;262:2`, codice civile) → XML dell'atto che lo
-  approva, `urn` della risposta = URN di quell'atto (`;262`); altro o `@originale` → 400 senza chiamate in rete; data anteriore alla data dell'atto → 422; Normattiva
-  irraggiungibile o atto non convertibile → 502; altro download in corso da 90 s → 503.
-- **Normattiva risolve gli URN in modo largo**: tipo o data sbagliati restituiscono comunque un atto
-  (`urn:nir:stato:legge:2023-03-31;36` → D.Lgs. 36/2023; `urn:nir:regione.abruzzo:legge:2020-06-08;14` → D.L.
-  14/2020, verificato 2026-11-28). L'URN dell'XML (`FRBRalias urn:nir`) deve coincidere con quello chiesto,
-  altrimenti 404. Le leggi regionali non sono su Normattiva: si caricano come file.
-- `normattiva2md` (MIT) solo dentro `app/source.py`: permalink → link `caricaAKN` (non documentato) → Akoma Ntoso →
-  `convert_xml`; `no_notes=True` (senza blocchi AGGIORNAMENTO, restano i `((…))`). Il fallback open data della
-  libreria non si usa: cerca per numero e anno (altro atto possibile) e il polling dura minuti.
-  `relevel()` riallinea i soli titoli alla convenzione di docgen (la libreria scrive «### Articolo 1. - …»).
-- Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per richiesta HTTP. Unico servizio che esce verso normattiva.it; nessuno stato.
-- Il testo Normattiva non ha carattere di ufficialità (fa fede la Gazzetta Ufficiale): l'interfaccia lo dice.
-- Test CI senza rete (fixture Akoma Ntoso in `tests/fixtures/`). Prova reale solo in locale:
+  approva, `urn` della risposta = URN di quell'atto (`;262`); altro o `@originale` → 400 senza chiamate in rete; data
+  anteriore alla data dell'atto → 422; atto non trovato (tipo, data o numero sbagliati, leggi regionali) → 404;
+  Normattiva irraggiungibile, export non riuscito, atto non convertibile → 502; tempo totale 150 s (attesa del lock
+  compresa, backend 180 s): download in corso da troppo → 503, oltre durante il download → 502.
+- **API Open Data di Normattiva** (IPZS, licenza **CC BY 4.0** dal 01/01/2026, nessuna autenticazione; specifica
+  `https://dati.normattiva.it/assets/come_fare_per/API_Normattiva_OpenData.pdf`), base
+  `https://api.normattiva.it/t/normattiva.api/bff-opendata/v1/api/v1`: `atto/dettaglio-atto-urn` (URN stretto:
+  400/404 se tipo, data o numero non coincidono) → tipo, giorno, mese, anno, numero → `ricerca-asincrona/nuova-ricerca`
+  (AKN, ricerca avanzata; token nel corpo, nessuna email) → `conferma-ricerca` → `check-status/{token}` fino a 303 con
+  `x-ipzs-location` → ZIP `<TIPO>_<AAAAMMGG>_<numero>/<dataGU>_<redazionale>_(ORIGINALE|VIGENZA_<data>)_V<n>.xml`.
+  Il `dataVigenza` della richiesta **non** sceglie la versione: senza data o con data non passata export `V`
+  (vigente), data passata export `M` (multivigente, tutte le versioni: D.Lgs. 36/2023 10 MB) e versione con inizio più
+  recente ≤ data. `dataVigenza` della risposta = inizio della versione (dall'XML; TUEL vigente: 20261007), dataGU e
+  codice redazionale dal nome del file. Verificato 2026-11-30: TUEL 12 s (al 2020-01-01: 37 s), codice civile 26 s.
+- `normattiva2md` (MIT) solo per `convert_xml` (`no_notes=True`: senza blocchi AGGIORNAMENTO, restano i `((…))`).
+  Il link `caricaAKN` del sito non si usa più (non documentato). L'URN dell'XML (`FRBRalias urn:nir`) deve
+  coincidere con quello chiesto, altrimenti 404. `relevel()` riallinea i soli titoli alla convenzione di docgen.
+- Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per chiamata HTTP (mai oltre il tempo rimasto), ZIP max
+  100 MB in un solo buffer. Unico servizio
+  che esce verso Normattiva; nessuno stato.
+- Il testo Normattiva non ha carattere di ufficialità (fa fede la Gazzetta Ufficiale) e va citata la fonte (CC BY):
+  interfaccia e strumenti lo dicono.
+- Test CI senza rete (fixture Akoma Ntoso in `tests/fixtures/`, sessione HTTP finta). Prova reale solo in locale:
   `docker run --rm attipa/normattiva-gateway:dev python -c "from app.source import fetch; r=fetch('urn:nir:stato:decreto.legislativo:2023-03-31;36', None); print(r['dataVigenza'], r['markdown'].count('#### Art.'))"`
-  (2026-11-28: 233 articoli in 1,3 s).
 
 ### Norme (backend, modulo `norme`)
 
@@ -188,9 +197,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `embedding vector` senza dimensione + `embedding_model`). Full-text: indice GIN a espressione
   `to_tsvector('italian', coalesce(heading,'') || ' ' || text)` (`FTS_EXPR` in `norme/search.ts`, stessa espressione).
 - Vigente alla data D: versione `published` con `valid_from <= D` più recente, documento non archiviato.
-- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = data del download. Controllo giornaliero
-  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**, non per
-  `dataVigenza` (Normattiva restituisce la data richiesta, cioè oggi); stessa data dell'ultima versione → aggiornata.
+- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = `dataVigenza` del gateway (inizio della
+  versione vigente; le leggi importate prima del 2026-11-30 hanno il giorno del download). Controllo giornaliero
+  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**; testo
+  cambiato con data uguale o anteriore all'ultima versione → quella versione aggiornata, successiva → versione nuova.
 - Regolamenti: `POST /norme/upload` (docgen → bozza), `PUT /norme/versioni/:id`, `POST …/pubblica` (serve `validFrom`;
   una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori.
 - Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint) **in coda nel processo** dopo la pubblicazione,
