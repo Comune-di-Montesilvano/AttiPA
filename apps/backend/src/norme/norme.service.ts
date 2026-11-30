@@ -414,8 +414,9 @@ export class NormeService implements OnApplicationShutdown {
 
   /**
    * Controlla ogni legge su Normattiva. Testo cambiato (sha256) → versione nuova dalla data di
-   * vigenza restituita; stessa data dell'ultima versione → quella versione si aggiorna.
-   * `dataVigenza` da sola non basta: Normattiva restituisce la data richiesta (oggi).
+   * vigenza restituita (inizio della versione vigente); data uguale o anteriore all'ultima versione →
+   * quella versione si aggiorna (le leggi importate dal vecchio link `caricaAKN` hanno come data il
+   * giorno del download: una versione nuova più vecchia resterebbe coperta).
    */
   async syncNormattiva(): Promise<NormaSyncResult> {
     const laws = await this.ds.getRepository(Document).find({ where: { source: 'normattiva', archivedAt: IsNull() }, order: { title: 'ASC' } });
@@ -441,7 +442,7 @@ export class NormeService implements OnApplicationShutdown {
     const validFrom = vigenzaDate(text.dataVigenza) ?? todayRome();
     let versionId = '';
     await this.ds.transaction(async (em) => {
-      if (latest && latest.validFrom === validFrom) {
+      if (latest?.validFrom && validFrom <= latest.validFrom) {
         await em.update(DocumentVersion, latest.id, { markdown: text.markdown, sourceHash: text.sha256, sourceMeta: this.normattivaMeta(text) });
         await em.delete(DocumentChunk, { versionId: latest.id });
         await this.insertChunks(em, latest.id, text.markdown);

@@ -196,9 +196,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `embedding vector` senza dimensione + `embedding_model`). Full-text: indice GIN a espressione
   `to_tsvector('italian', coalesce(heading,'') || ' ' || text)` (`FTS_EXPR` in `norme/search.ts`, stessa espressione).
 - Vigente alla data D: versione `published` con `valid_from <= D` più recente, documento non archiviato.
-- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = data del download. Controllo giornaliero
-  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**, non per
-  `dataVigenza` (Normattiva restituisce la data richiesta, cioè oggi); stessa data dell'ultima versione → aggiornata.
+- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = `dataVigenza` del gateway (inizio della
+  versione vigente; le leggi importate prima del 2026-11-30 hanno il giorno del download). Controllo giornaliero
+  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**; testo
+  cambiato con data uguale o anteriore all'ultima versione → quella versione aggiornata, successiva → versione nuova.
 - Regolamenti: `POST /norme/upload` (docgen → bozza), `PUT /norme/versioni/:id`, `POST …/pubblica` (serve `validFrom`;
   una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori.
 - Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint) **in coda nel processo** dopo la pubblicazione,
