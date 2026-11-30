@@ -243,7 +243,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
 - Strumento del modello `fonti_vigenti {data?, area?}` (`fonti-tools*.ts`, assistente e MCP, presente anche con
   tinn-gateway giù): fonti vigenti con citazione, incarichi attivi (nomi delle persone: unico canale verso il modello),
-  `mancanti` (voci mancanti o scadute) e avvisi generali; oltre 15.000 caratteri taglia dalla coda con nota «usare area».
+  `mancanti` (voci mancanti o scadute, con avvisi e strutture scoperte), avvisi degli incarichi (senza quelli sui
+  documenti non collegati); incarichi ordinati per ruolo (unici prima); oltre 15.000 caratteri taglia dalla coda con nota.
   Prompt e istruzioni MCP: estremi delle premesse solo da `fonti_vigenti`, segnalare le mancanti.
 
 ## Sviluppo

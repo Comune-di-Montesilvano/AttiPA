@@ -30,10 +30,9 @@ export class FontiToolsService {
         throw new Error(`parametro area: «${area}» non valida (${FONTE_AREE.join(', ')})`);
       }
       step.params = { ...(data ? { data } : {}), ...(area ? { area } : {}) };
-      const [v, c] = await Promise.all([this.fonti.vigenti(data, area as FonteArea | undefined), this.fonti.checklist(data)]);
-      const checklist = area ? { ...c, items: c.items.filter((i) => i.area === area) } : c;
-      step.rows = v.fonti.length + v.incarichi.length;
-      return { text: vigentiForModel(v, checklist), step };
+      const { vigenti, checklist } = await this.fonti.perModello(data, area as FonteArea | undefined);
+      step.rows = vigenti.fonti.length + vigenti.incarichi.length;
+      return { text: vigentiForModel(vigenti, checklist, area as FonteArea | undefined), step };
     } catch (e) {
       step.error = e instanceof HttpException || e instanceof Error ? e.message : String(e);
       return { text: JSON.stringify({ error: step.error }), step };

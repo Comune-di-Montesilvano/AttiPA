@@ -185,6 +185,14 @@ export class FontiService {
     return { data: d, ente: input.ente, ...buildChecklist(input, d) };
   }
 
+  /** Vigenti e checklist da un solo caricamento dei dati (strumento fonti_vigenti): sempre coerenti tra loro. */
+  async perModello(date?: string, area?: FonteArea): Promise<{ vigenti: VigentiResponse; checklist: ChecklistResponse }> {
+    const d = date ?? todayRome();
+    const input = await this.checklistInput(d);
+    const checklist = { data: d, ente: input.ente, ...buildChecklist(input, d) };
+    return { vigenti: { data: d, ...buildVigenti(input, d, area) }, checklist };
+  }
+
   async vigenti(date?: string, area?: FonteArea): Promise<VigentiResponse> {
     const d = date ?? todayRome();
     return { data: d, ...buildVigenti(await this.checklistInput(d), d, area) };

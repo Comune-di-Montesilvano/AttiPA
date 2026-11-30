@@ -54,15 +54,11 @@ describe('fonti_vigenti: definizione e formato', () => {
       vigente_dal: '2026-01-10',
       vigente_al: null,
     });
-    expect(body.incarichi[0]).toEqual({
-      ruolo: 'dirigente',
-      persona: 'Mario Rossi',
-      struttura: 'Opere pubbliche',
-      interim: false,
-      citazione: incarico.citazione,
-      scadenza: '2027-12-31',
-    });
-    expect(body.mancanti).toEqual(['PIAO (mancante)', 'Statuto (scaduta)']);
+    expect(body.incarichi[0]).toEqual({ ruolo: 'dirigente', citazione: incarico.citazione, scadenza: '2027-12-31' });
+    expect(body.mancanti).toEqual([
+      { nome: 'PIAO', stato: 'mancante' },
+      { nome: 'Statuto', stato: 'scaduta' },
+    ]);
     expect(body.avvisi).toBeUndefined();
   });
 
@@ -72,6 +68,40 @@ describe('fonti_vigenti: definizione e formato', () => {
     );
     expect(body.fonti[0].avvisi).toEqual(['esercizio provvisorio']);
     expect(body.avvisi).toEqual(["Impostare tipo e nome dell'ente"]);
+  });
+
+  it('revisione I-2: mancanti con avvisi e strutture scoperte; avvisi degli incarichi presenti al modello', () => {
+    const c = chk({
+      items: [
+        voce({ nome: 'Dirigenti', stato: 'mancante', area: 'incarichi', avvisi: ['strutture senza titolare: Legale'], scoperte: [{ id: 'u2', code: '06', name: 'Legale', validFrom: '2024-01-01', validTo: null }] }),
+        voce({ nome: 'Segretario generale', stato: 'presente', area: 'incarichi', avvisi: ['incarico di Anna Bianchi in scadenza il 30/04/2026'] }),
+      ],
+    });
+    const body = JSON.parse(vigentiForModel(vig(), c));
+    expect(body.mancanti).toEqual([{ nome: 'Dirigenti', stato: 'mancante', avvisi: ['strutture senza titolare: Legale'], strutture_scoperte: ['Legale'] }]);
+    expect(body.avvisi).toEqual(['Segretario generale: incarico di Anna Bianchi in scadenza il 30/04/2026']);
+  });
+
+  it('revisione I-3: avvisi amministrativi esclusi, limite garantito anche con molte voci mancanti', () => {
+    const c = chk({
+      avvisi: Array.from({ length: 300 }, (_, i) => `Documento pubblicato non collegato a nessuna fonte: Regolamento comunale numero ${i} per la disciplina di qualcosa`),
+      items: Array.from({ length: 400 }, (_, i) => voce({ nome: `Voce obbligatoria con un nome piuttosto lungo numero ${i}`, stato: 'mancante', avvisi: ['un avviso abbastanza lungo da pesare'] })),
+    });
+    const text = vigentiForModel(vig(), c);
+    expect(text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    const body = JSON.parse(text);
+    expect(JSON.stringify(body.avvisi ?? [])).not.toMatch(/non collegato/);
+    expect(body.nota).toBeDefined();
+  });
+
+  it('revisione I-4: incarichi in ordine di importanza; con area già indicata la nota non rimanda ad area', () => {
+    const inc = (role: IncaricoVigente['role'], i: number): IncaricoVigente => ({ ...incarico, id: `a${i}`, role, citazione: `${role} ${i} `.repeat(40) });
+    const incarichi = [...Array.from({ length: 60 }, (_, i) => inc('dirigente', i)), inc('rpct', 99), inc('segretario', 98)];
+    const body = JSON.parse(vigentiForModel(vig({ fonti: [], incarichi }), chk({ items: [] }), 'incarichi'));
+    expect(body.incarichi.slice(0, 2).map((a: { ruolo: string }) => a.ruolo)).toEqual(['segretario', 'rpct']);
+    expect(body.incarichi.length).toBeLessThan(62);
+    expect(body.nota).toBeDefined();
+    expect(body.nota).not.toMatch(/parametro area/);
   });
 
   it('molte fonti: resta entro il limite e chiede di filtrare per area', () => {
@@ -85,7 +115,7 @@ describe('fonti_vigenti: definizione e formato', () => {
 });
 
 function tools() {
-  const fonti = { vigenti: vi.fn().mockResolvedValue(vig()), checklist: vi.fn().mockResolvedValue(chk()) };
+  const fonti = { perModello: vi.fn().mockResolvedValue({ vigenti: vig(), checklist: chk() }) };
   return { svc: new FontiToolsService(fonti as unknown as FontiService), fonti };
 }
 
@@ -93,8 +123,9 @@ describe('FontiToolsService', () => {
   it('data italiana e area passate al servizio, passo registrato', async () => {
     const { svc, fonti } = tools();
     const out = await svc.run('fonti_vigenti', { data: '10/03/2026', area: 'bilancio' });
-    expect(fonti.vigenti).toHaveBeenCalledWith('2026-03-10', 'bilancio');
-    expect(fonti.checklist).toHaveBeenCalledWith('2026-03-10');
+    // revisione I-5: un solo caricamento dei dati per fonti e mancanti
+    expect(fonti.perModello).toHaveBeenCalledTimes(1);
+    expect(fonti.perModello).toHaveBeenCalledWith('2026-03-10', 'bilancio');
     expect(out.step).toEqual({ tool: 'fonti_vigenti', params: { data: '2026-03-10', area: 'bilancio' }, rows: 2 });
     expect(JSON.parse(out.text).fonti).toHaveLength(1);
   });
@@ -102,13 +133,13 @@ describe('FontiToolsService', () => {
   it('senza parametri: data di oggi decisa dal servizio', async () => {
     const { svc, fonti } = tools();
     await svc.run('fonti_vigenti', {});
-    expect(fonti.vigenti).toHaveBeenCalledWith(undefined, undefined);
+    expect(fonti.perModello).toHaveBeenCalledWith(undefined, undefined);
   });
 
   it('mancanti filtrati per area', async () => {
     const { svc } = tools();
     const body = JSON.parse((await svc.run('fonti_vigenti', { area: 'bilancio' })).text);
-    expect(body.mancanti).toEqual(['PIAO (mancante)']);
+    expect(body.mancanti).toEqual([{ nome: 'PIAO', stato: 'mancante' }]);
   });
 
   it.each([
@@ -119,7 +150,7 @@ describe('FontiToolsService', () => {
     const out = await svc.run('fonti_vigenti', args);
     expect(JSON.parse(out.text).error).toMatch(word);
     expect(out.step.error).toMatch(word);
-    expect(fonti.vigenti).not.toHaveBeenCalled();
+    expect(fonti.perModello).not.toHaveBeenCalled();
   });
 
   it('nome sconosciuto → errore', async () => {

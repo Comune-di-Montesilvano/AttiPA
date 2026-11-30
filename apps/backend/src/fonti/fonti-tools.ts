@@ -1,6 +1,15 @@
-import { FONTE_AREE, type ChecklistResponse, type VigentiResponse } from '@attipa/shared-types';
+import {
+  FONTE_AREE,
+  RUOLI_PER_STRUTTURA,
+  RUOLI_UNICI,
+  type AppointmentRole,
+  type ChecklistResponse,
+  type FonteArea,
+  type VigentiResponse,
+} from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
 import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
+import { UNLINKED_PREFIX } from './checklist.js';
 
 export const FONTI_VIGENTI = 'fonti_vigenti';
 export const FONTI_PREFIX = 'fonti_';
@@ -23,11 +32,19 @@ export const FONTI_TOOLS: ToolDefinition[] = [
   },
 ];
 
-const CUT_NOTE = "Elenco tagliato per lunghezza: richiamare fonti_vigenti con il parametro area per vedere il resto.";
+const CUT_NOTE = 'Elenco tagliato per lunghezza: richiamare fonti_vigenti con il parametro area per vedere il resto.';
+const CUT_NOTE_AREA = "Elenco tagliato per lunghezza: non tutti i dati sono mostrati, dirlo all'operatore.";
+
+/** Ordine degli incarichi per le premesse: ruoli unici (segretario, RPCT…), poi titolari delle strutture, poi gli altri. */
+const roleRank = (role: AppointmentRole): number => {
+  const u = RUOLI_UNICI.indexOf(role);
+  if (u >= 0) return u;
+  return RUOLI_PER_STRUTTURA.includes(role) ? 100 : 200;
+};
 
 /** Risultato di fonti_vigenti per il modello, in JSON entro MAX_CHARS_TO_MODEL (taglia dalla coda). */
-export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse): string {
-  const fonti = v.fonti.map((f) => ({
+export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse, area?: FonteArea): string {
+  let fonti = v.fonti.map((f) => ({
     nome: f.nome,
     area: f.area,
     stato: f.stato,
@@ -36,31 +53,49 @@ export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse): strin
     vigente_al: f.versione.validTo,
     ...(f.avvisi.length ? { avvisi: f.avvisi } : {}),
   }));
-  const incarichi = v.incarichi.map((a) => ({
-    ruolo: a.role === 'altro' ? (a.roleLabel ?? 'altro') : a.role,
-    persona: a.person,
-    struttura: a.struttura,
-    interim: a.interim,
-    citazione: a.citazione,
-    scadenza: a.validTo,
-  }));
-  const mancanti = c.items.filter((i) => i.stato === 'mancante' || i.stato === 'scaduta').map((i) => `${i.nome} (${i.stato})`);
-  const body = (f: typeof fonti, a: typeof incarichi, cut: boolean) =>
+  // Persona e struttura sono già nella citazione.
+  let incarichi = [...v.incarichi]
+    .sort((a, b) => roleRank(a.role) - roleRank(b.role))
+    .map((a) => ({
+      ruolo: a.role === 'altro' ? (a.roleLabel ?? 'altro') : a.role,
+      citazione: a.citazione,
+      scadenza: a.validTo,
+      ...(a.interim ? { interim: true } : {}),
+    }));
+  const items = area ? c.items.filter((i) => i.area === area) : c.items;
+  let mancanti = items
+    .filter((i) => i.stato === 'mancante' || i.stato === 'scaduta')
+    .map((i) => ({
+      nome: i.nome,
+      stato: i.stato,
+      ...(i.avvisi.length ? { avvisi: i.avvisi } : {}),
+      ...(i.scoperte?.length ? { strutture_scoperte: i.scoperte.map((u) => u.name) } : {}),
+    }));
+  // Avvisi generali senza quelli amministrativi, più gli avvisi delle voci incarico presenti (scadenze, mandato).
+  let avvisi = [
+    ...c.avvisi.filter((a) => !a.startsWith(UNLINKED_PREFIX)),
+    ...items.filter((i) => i.area === 'incarichi' && (i.stato === 'presente' || i.stato === 'continuita')).flatMap((i) => i.avvisi.map((a) => `${i.nome}: ${a}`)),
+  ];
+  let cut = false;
+  const body = () =>
     JSON.stringify({
       data: v.data,
-      fonti: f,
-      incarichi: a,
+      fonti,
+      incarichi,
       mancanti,
-      ...(c.avvisi.length ? { avvisi: c.avvisi } : {}),
-      ...(cut ? { nota: CUT_NOTE } : {}),
+      ...(avvisi.length ? { avvisi } : {}),
+      ...(cut ? { nota: area ? CUT_NOTE_AREA : CUT_NOTE } : {}),
     });
-  let f = fonti;
-  let a = incarichi;
-  let text = body(f, a, false);
-  while (text.length > MAX_CHARS_TO_MODEL && (f.length > 0 || a.length > 0)) {
-    if (f.length >= a.length) f = f.slice(0, -1);
-    else a = a.slice(0, -1);
-    text = body(f, a, true);
+  let text = body();
+  while (text.length > MAX_CHARS_TO_MODEL) {
+    cut = true;
+    if (fonti.length || incarichi.length) {
+      if (fonti.length >= incarichi.length) fonti = fonti.slice(0, -1);
+      else incarichi = incarichi.slice(0, -1);
+    } else if (mancanti.length) mancanti = mancanti.slice(0, -1);
+    else if (avvisi.length) avvisi = avvisi.slice(0, -1);
+    else break;
+    text = body();
   }
   return text;
 }
