@@ -1,21 +1,27 @@
 """Testo vigente di una legge da Normattiva, in Markdown con i titoli della convenzione di AttiPA.
 
-La libreria normattiva2md (MIT) legge il permalink, scarica l'Akoma Ntoso dal link `caricaAKN`
-e lo converte. Resta dietro questo modulo: se Normattiva cambia, si sostituisce qui.
-Il fallback open data della libreria non si usa: cerca per numero e anno (può restituire un altro
-atto) e il polling può durare minuti. Normattiva risolve gli URN in modo largo (tipo o data
-sbagliati danno comunque un atto): l'URN dell'XML scaricato deve coincidere con quello chiesto.
+L'Akoma Ntoso arriva dalle API Open Data di Normattiva (IPZS, licenza CC BY 4.0 dal 01/01/2026,
+specifica `https://dati.normattiva.it/assets/come_fare_per/API_Normattiva_OpenData.pdf`):
+`dettaglio-atto-urn` risolve l'URN (tipo, data e numero devono coincidere), poi un export asincrono
+in AKN dell'atto (`nuova-ricerca` → `conferma-ricerca` → `check-status` → ZIP). Il `dataVigenza`
+dell'export non sceglie la versione: per una data passata si chiede il multivigente e si prende la
+versione giusta dal nome del file. normattiva2md (MIT) serve solo a convertire l'XML in Markdown.
+L'URN dell'XML deve comunque coincidere con quello chiesto.
 Il testo di Normattiva non ha carattere di ufficialità: fa fede la Gazzetta Ufficiale.
 """
+import datetime
 import hashlib
+import io
 import os
 import re
 import tempfile
 import threading
 import time
+import zipfile
+from zoneinfo import ZoneInfo
 
+import requests
 from normattiva2md import convert_xml
-from normattiva2md.normattiva_api import download_akoma_ntoso, extract_params_from_normattiva_url
 
 PERMALINK = 'https://www.normattiva.it/uri-res/N2Ls?'
 # Permalink accettati in ingresso (anche senza www); si scrive sempre PERMALINK.
@@ -31,20 +37,35 @@ ARTICLE_RE = re.compile(
     r'^(?:Art\.|Articolo)\s*(\d+|unico)\s*[-‐–]?\s*(' + SUFFIXES + r')?\b((?:\.\d+)*)\.?\s*[-–—]?\s*(.*)$', re.I)
 PART_RE = re.compile(r'^(Parte|Libro|Titolo|Capo)\b', re.I)
 
+API_BASE = 'https://api.normattiva.it/t/normattiva.api/bff-opendata/v1/api/v1'
+DOWNLOAD_PREFIX = API_BASE + '/collections/download/'
+TOKEN_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+# <cartella>/<dataGU>_<codice redazionale>_(ORIGINALE|VIGENZA_<data>)_V<n>.xml
+FILE_RE = re.compile(
+    r'^[^/]+/(\d{4})-(\d{2})-(\d{2})_([0-9A-Z]+)_(?:ORIGINALE|VIGENZA_(\d{4}-\d{2}-\d{2}))_V(\d+)\.xml$')
+TZ = ZoneInfo('Europe/Rome')
+
 # Una richiesta alla volta e una pausa tra due richieste: Normattiva non è un servizio a consumo.
-# Ogni richiesta HTTP della libreria ha il suo timeout (30 s): un fetch dura al massimo ~1 minuto.
+# Ogni chiamata HTTP ha il suo timeout; l'attesa dell'export si ferma a DEADLINE (backend: 180 s).
 MIN_INTERVAL = 2.0
 LOCK_TIMEOUT = 90.0
+HTTP_TIMEOUT = 30
+DOWNLOAD_TIMEOUT = 60
+DEADLINE = 90.0
+POLL_INTERVAL = 2.0
+# ZIP multivigente del D.Lgs. 36/2023 (20 versioni): 10 MB; XML vigente del codice civile: 1,8 MB.
+MAX_ZIP = 200 * 1024 * 1024
+MAX_XML = 50 * 1024 * 1024
 _lock = threading.Lock()
 _last = [0.0]
 
 
 class FetchError(Exception):
-    """Normattiva non raggiungibile o XML non convertibile (502)."""
+    """Normattiva non raggiungibile, export non riuscito o XML non convertibile (502)."""
 
 
 class NotFound(Exception):
-    """Normattiva ha restituito un atto diverso da quello chiesto (404)."""
+    """Atto non trovato su Normattiva o XML di un atto diverso da quello chiesto (404)."""
 
 
 class DateError(Exception):
@@ -116,22 +137,170 @@ def relevel(md):
     return '\n'.join(out).strip() + '\n'
 
 
-def _download(url, path):
-    """Scarica l'Akoma Ntoso in path; parametri caricaAKN (dataGU, codiceRedaz, dataVigenza) o None."""
-    params, session = extract_params_from_normattiva_url(url, quiet=True)
-    if not params:
-        return None
-    return params if download_akoma_ntoso(params, path, session, quiet=True) else None
+def api_urn(urn):
+    """URN da chiedere all'API: un allegato (`;262:2`) sta nell'XML dell'atto che lo approva (`;262`)."""
+    head, sep, tail = urn.partition(';')
+    return head + sep + tail.split(':', 1)[0] if sep else urn
 
 
-def _throttled(url, path):
+def today():
+    return datetime.datetime.now(TZ).date().isoformat()
+
+
+def export_body(atto, date, today_iso):
+    """Corpo di `nuova-ricerca`: l'atto per tipo, data e numero; vigente oggi (V) o multivigente (M)."""
+    past = bool(date) and date < today_iso
+    body = {
+        'formato': 'AKN',
+        'tipoRicerca': 'A',
+        'modalita': 'C',
+        'richiestaExport': 'M' if past else 'V',
+        'parametriRicerca': {
+            'filtriMap': {'codice_tipo_provvedimento': str(atto['tipoProvvedimentoCodice'])},
+            'numeroProvvedimento': int(atto['numeroProvvedimento']),
+            'annoProvvedimento': int(atto['annoProvvedimento']),
+            'meseProvvedimento': int(atto['meseProvvedimento']),
+            'giornoProvvedimento': int(atto['giornoProvvedimento']),
+            'titoloContainsType': 'ALL_WORDS',
+            'testoContainsType': 'ALL_WORDS',
+            'limitaAnniVigenza': False,
+        },
+    }
+    if not past:
+        body['dataVigenza'] = today_iso
+    return body
+
+
+def _norm(folder):
+    return re.sub(r'[^0-9A-Z_]', '', folder.upper())
+
+
+def folder_id(atto):
+    """Cartella dell'atto nello ZIP: `<TIPO>_<AAAAMMGG>_<numero>`."""
+    return '%s_%04d%02d%02d_%s' % (atto['tipoProvvedimentoDescrizione'], int(atto['annoProvvedimento']),
+                                   int(atto['meseProvvedimento']), int(atto['giornoProvvedimento']),
+                                   atto['numeroProvvedimento'])
+
+
+def pick_version(names, folder, date):
+    """File dell'atto (cartella `folder`, spazi e trattini ignorati) vigente alla data: la versione con
+    l'inizio più recente <= data (ORIGINALE = la prima); senza data, l'ultima."""
+    want = _norm(folder)
+    best = None
+    for name in names:
+        m = FILE_RE.match(name)
+        if not m or _norm(name.split('/', 1)[0]) != want:
+            continue
+        start = m.group(5) or ''
+        if date and start > date:
+            continue
+        key = (start, int(m.group(6)))
+        if best is None or key > best[0]:
+            best = (key, name)
+    return best[1] if best else None
+
+
+def name_meta(name):
+    """dataGU, codice redazionale e inizio della versione dal nome del file dell'export."""
+    m = FILE_RE.match(name)
+    if not m:
+        return {'dataGU': None, 'codiceRedaz': None, 'dataVigenza': None}
+    vig = m.group(5)
+    return {'dataGU': m.group(1) + m.group(2) + m.group(3), 'codiceRedaz': m.group(4),
+            'dataVigenza': vig.replace('-', '') if vig else None}
+
+
+def _session():
+    s = requests.Session()
+    s.headers['Accept'] = 'application/json'
+    return s
+
+
+def _json(r):
+    try:
+        body = r.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _check_deadline(deadline):
+    if time.monotonic() > deadline:
+        raise FetchError("tempo scaduto in attesa dell'export di Normattiva")
+
+
+def _read_zip(s, url):
+    r = s.get(url, timeout=DOWNLOAD_TIMEOUT, stream=True)
+    try:
+        if r.status_code != 200:
+            raise FetchError(f'download ZIP: HTTP {r.status_code}')
+        buf = io.BytesIO()
+        for chunk in r.iter_content(1024 * 1024):
+            buf.write(chunk)
+            if buf.tell() > MAX_ZIP:
+                raise FetchError('ZIP troppo grande')
+        return buf.getvalue()
+    finally:
+        r.close()
+
+
+def _export(urn, date):
+    """XML Akoma Ntoso dell'atto vigente alla data (None = oggi) e nome del file nello ZIP."""
+    deadline = time.monotonic() + DEADLINE
+    s = _session()
+    r = s.post(API_BASE + '/atto/dettaglio-atto-urn', json={'urn': api_urn(urn)}, timeout=HTTP_TIMEOUT)
+    if r.status_code in (400, 404):
+        raise NotFound(_json(r).get('message') or f'HTTP {r.status_code}')
+    if r.status_code != 200:
+        raise FetchError(f'dettaglio atto: HTTP {r.status_code}')
+    data = _json(r).get('data') or {}
+    atto = data.get('atto') or next(iter(data.get('lista') or []), None)
+    if not atto:
+        raise NotFound('atto non trovato')
+
+    r = s.post(API_BASE + '/ricerca-asincrona/nuova-ricerca', json=export_body(atto, date, today()),
+               timeout=HTTP_TIMEOUT)
+    token = r.text.strip() if r.status_code in (200, 202) else ''
+    if not TOKEN_RE.match(token):
+        raise FetchError(f'richiesta export: HTTP {r.status_code}')
+    r = s.put(API_BASE + '/ricerca-asincrona/conferma-ricerca', json={'token': token}, timeout=HTTP_TIMEOUT)
+    if r.status_code != 200:
+        raise FetchError(f'conferma export: HTTP {r.status_code}')
+
+    while True:
+        r = s.get(API_BASE + '/ricerca-asincrona/check-status/' + token, timeout=HTTP_TIMEOUT,
+                  allow_redirects=False)
+        location = r.headers.get('x-ipzs-location') or ''
+        if r.status_code == 303 and location:
+            break
+        stato = _json(r).get('stato')
+        if stato in (4, 5) or r.status_code >= 400:
+            raise FetchError(f'export non riuscito (stato {stato}, HTTP {r.status_code})')
+        _check_deadline(deadline)
+        time.sleep(POLL_INTERVAL)
+    if not location.startswith(DOWNLOAD_PREFIX):
+        raise FetchError('link di download inatteso')
+
+    try:
+        z = zipfile.ZipFile(io.BytesIO(_read_zip(s, location)))
+        name = pick_version(z.namelist(), folder_id(atto), date)
+        if not name:
+            raise FetchError('atto assente nello ZIP')
+        if z.getinfo(name).file_size > MAX_XML:
+            raise FetchError('XML troppo grande')
+        return z.read(name), name
+    except zipfile.BadZipFile as e:
+        raise FetchError('ZIP non valido') from e
+
+
+def _throttled(urn, date):
     if not _lock.acquire(timeout=LOCK_TIMEOUT):
         raise Busy()
     try:
         wait = _last[0] + MIN_INTERVAL - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        return _download(url, path)
+        return _export(urn, date)
     finally:
         _last[0] = time.monotonic()
         _lock.release()
@@ -147,15 +316,22 @@ def fetch(ref, date):
     with tempfile.TemporaryDirectory() as work:
         path = os.path.join(work, 'atto.xml')
         try:
-            params = _throttled(url, path)
-            result = convert_xml(path, quiet=True, no_notes=True, metadata=params) if params else None
-        except Busy:
+            xml, name = _throttled(urn, date)
+            with open(path, 'wb') as f:
+                f.write(xml)
+            result = convert_xml(path, quiet=True, no_notes=True)
+        except (Busy, NotFound, FetchError):
             raise
-        except Exception as e:  # noqa: BLE001 - rete, pagina senza link caricaAKN, XML non convertibile
+        except Exception as e:  # noqa: BLE001 - rete, XML non convertibile
             raise FetchError(type(e).__name__) from e
     if result is None or not result.markdown.strip():
-        raise FetchError('download o conversione non riusciti')
-    meta = result.metadata or {}
+        raise FetchError('conversione non riuscita')
+    # Dal nome del file dataGU e codice redazionale; l'inizio della versione dall'XML se c'è
+    # (nell'export vigente il nome porta la data della richiesta, non quella della versione).
+    xml_meta = result.metadata or {}
+    meta = name_meta(name)
+    meta['dataVigenza'] = xml_meta.get('dataVigenza') or meta['dataVigenza']
+    meta['urn_nir'] = xml_meta.get('urn_nir')
     real = (meta.get('urn_nir') or '').strip().lower()
     # Un allegato (`;262:2`, codice civile) arriva dentro l'XML dell'atto che lo approva: si restituisce
     # l'URN di quell'atto, così lo stesso testo non si importa due volte.
