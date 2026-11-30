@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import type { ChecklistItem, FonteVersione } from '@attipa/shared-types';
+import {
+  AREA_LABELS,
+  ROLE_LABELS_UI,
+  STATO_COLORS,
+  STATO_LABELS,
+  appointmentFormToDto,
+  emptyAppointmentForm,
+  emptyVersionForm,
+  groupByArea,
+  itDate,
+  parseItDate,
+  versionFormFrom,
+  versionFormToDto,
+  versioneLabel,
+} from '../src/fonti-format';
+
+const voce = (over: Partial<ChecklistItem>): ChecklistItem => ({
+  key: 'k', nome: 'Voce', area: 'bilancio', livello: 'obbligatorio', stato: 'presente', organo: '', sourceId: null, avvisi: [], dove: { ramo: '' }, ...over,
+});
+
+describe('etichette', () => {
+  it('ogni area, stato e ruolo ha un\'etichetta', () => {
+    expect(Object.keys(AREA_LABELS)).toHaveLength(5);
+    expect(STATO_LABELS.continuita).toBe('in continuità');
+    expect(STATO_COLORS.mancante).toBe('red');
+    expect(STATO_COLORS.presente).toBe('green');
+    expect(ROLE_LABELS_UI.rpct).toBe('RPCT');
+  });
+
+  it('data digitata: GG/MM/AAAA (anche con punti, trattini, cifre singole) o ISO; non valida → null', () => {
+    expect(parseItDate('15/03/2020')).toBe('2020-03-15');
+    expect(parseItDate('5.3.2020')).toBe('2020-03-05');
+    expect(parseItDate('05-03-2020')).toBe('2020-03-05');
+    expect(parseItDate('2020-03-15')).toBe('2020-03-15');
+    expect(parseItDate('31/02/2020')).toBeNull();
+    expect(parseItDate('15/03/20')).toBeNull();
+    expect(parseItDate('ieri')).toBeNull();
+  });
+
+  it('date italiane; vuoto → trattino', () => {
+    expect(itDate('2026-03-10')).toBe('10/03/2026');
+    expect(itDate(null)).toBe('—');
+  });
+});
+
+describe('groupByArea', () => {
+  it('gruppi nell\'ordine delle aree, senza gruppi vuoti', () => {
+    const g = groupByArea([voce({ key: 'a', area: 'incarichi' }), voce({ key: 'b', area: 'statuto_regolamenti' }), voce({ key: 'c', area: 'incarichi' })]);
+    expect(g.map((x) => x.area)).toEqual(['statuto_regolamenti', 'incarichi']);
+    expect(g[1]!.items.map((i) => i.key)).toEqual(['a', 'c']);
+    expect(g[1]!.label).toBe('Incarichi');
+  });
+});
+
+describe('versioni', () => {
+  const v: FonteVersione = {
+    id: 'v1', sourceId: 's1', periodFrom: 2026, periodTo: 2028, organ: 'deliberazione del Consiglio comunale', number: '80', register: 'generale',
+    registerUnit: null, actDate: '2025-12-20', executiveDate: null, validFrom: '2026-01-10', validTo: null, subject: '', atUrl: null,
+    documentVersionId: null, documentVersionStatus: null, replacesId: null, notes: '',
+  };
+
+  it('etichetta con estremi e periodo', () => {
+    expect(versioneLabel(v)).toBe('deliberazione del Consiglio comunale n. 80 del 20/12/2025 (2026-2028)');
+    expect(versioneLabel({ ...v, periodFrom: 2025, periodTo: null })).toBe('deliberazione del Consiglio comunale n. 80 del 20/12/2025 (2025)');
+    expect(versioneLabel({ ...v, periodFrom: null, periodTo: null })).toBe('deliberazione del Consiglio comunale n. 80 del 20/12/2025');
+  });
+
+  it('modulo → DTO: vuoti null, anni numerici, registro di settore solo se scelto', () => {
+    const form = { ...emptyVersionForm('deliberazione della Giunta comunale'), number: ' 12 ', actDate: '2026-01-20', validFrom: '2026-01-31', periodFrom: '2026', registerUnit: 'Settore 05' };
+    expect(versionFormToDto(form)).toEqual({
+      periodFrom: 2026,
+      periodTo: null,
+      organ: 'deliberazione della Giunta comunale',
+      number: '12',
+      register: 'generale',
+      registerUnit: null,
+      actDate: '2026-01-20',
+      executiveDate: null,
+      validFrom: '2026-01-31',
+      validTo: null,
+      subject: '',
+      atUrl: null,
+      replacesId: null,
+      documentVersionId: null,
+      notes: '',
+    });
+    expect(versionFormToDto({ ...form, register: 'settore' }).registerUnit).toBe('Settore 05');
+  });
+
+  it('modulo da una versione esistente e ritorno: il testo collegato resta collegato', () => {
+    expect(versionFormToDto(versionFormFrom({ ...v, documentVersionId: 'dv1' })).documentVersionId).toBe('dv1');
+    const f = versionFormFrom(v);
+    expect(f.periodFrom).toBe('2026');
+    expect(f.validTo).toBe('');
+    expect(versionFormToDto(f)).toMatchObject({ periodFrom: 2026, periodTo: 2028, validTo: null, number: '80' });
+  });
+});
+
+describe('incarichi', () => {
+  it('modulo → DTO: struttura e date vuote null, etichetta solo per «altro»', () => {
+    const f = { ...emptyAppointmentForm(), role: 'rpct' as const, person: ' Anna Bianchi ', roleLabel: 'ignorata', actType: 'decreto del Sindaco', actNumber: '4', actDate: '2025-01-01', validFrom: '2025-01-02' };
+    expect(appointmentFormToDto(f)).toEqual({
+      role: 'rpct',
+      roleLabel: null,
+      person: 'Anna Bianchi',
+      orgUnitId: null,
+      interim: false,
+      actType: 'decreto del Sindaco',
+      actNumber: '4',
+      actDate: '2025-01-01',
+      validFrom: '2025-01-02',
+      validTo: null,
+      tiedToMandate: false,
+      revokedOn: null,
+      revokedByAct: null,
+      notes: '',
+    });
+    expect(appointmentFormToDto({ ...f, role: 'altro', roleLabel: 'Responsabile SUAP' }).roleLabel).toBe('Responsabile SUAP');
+  });
+});

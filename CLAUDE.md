@@ -29,7 +29,7 @@ riprese da ComunicaPA (`../comunicapa`): in caso di dubbio su un pattern, guarda
 
 ```
 apps/backend/          NestJS 12 (ESM) + TypeScript — API REST (porta 8080)
-apps/frontend-admin/   React 19 + Vite 8 — interfaccia operatori (nginx in prod, /api → backend)
+apps/frontend-admin/   React 19 + Vite 8 + React Router + Mantine — interfaccia operatori (nginx in prod, /api → backend)
 packages/shared-types/ @attipa/shared-types — tipi e helper condivisi (formatEuro, JWT operatore)
 services/tinn-gateway/ FastAPI + Firebird 5 embedded — sync del backup Tinn e query in sola lettura
 services/docgen/       FastAPI + LibreOffice headless — conversione RTF/DOCX/ODT → PDF/DOCX/ODT
@@ -241,6 +241,13 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `GET/POST /fonti/:id/versioni`, `PUT/DELETE /fonti/versioni/:id`, `GET/POST /fonti/incarichi`, `PUT /fonti/incarichi/:id`
   (anche revoca), `GET /fonti/checklist?data=`, `GET /fonti/vigenti?data=&area=` (citazioni compilate).
 - Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
+- Frontend (`apps/frontend-admin`): pagine Fonti dell'ente (`/fonti`, checklist alla data), Dettaglio fonte (`/fonti/:id`,
+  versioni), Incarichi e strutture (`/incarichi`), Ente (`/ente`); comandi di modifica solo agli admin (`AdminContext`).
+  Logica pura in `fonti-format.ts` (moduli → DTO con vuoti `null`, `documentVersionId` conservato nelle modifiche,
+  `parseItDate` per le date digitate: il parser predefinito di Mantine non legge GG/MM/AAAA) testata in `tests/`.
+  In sviluppo `tests/` non è montata: `docker compose cp apps/frontend-admin/tests frontend-admin:/app/apps/frontend-admin/`.
+  Nuove dipendenze: `pnpm add --lockfile-only` in un container con il repo montato, poi rebuild dell'immagine e
+  rimozione del volume `attipa_admin_node_modules` (stesso per il backend: `attipa_backend_node_modules`).
 - Un documento norme collegato a una sola fonte (`UQ_sources_document`); bozza collegata a una versione fonte: la
   data di vigenza si cambia solo dalla versione fonte (409 da `PUT /norme/versioni/:id`). Fonti proprie: nome unico
   (maiuscole e spazi ignorati). Voce di catalogo scomparsa → fonte `fuoriCatalogo`.

@@ -1,11 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { TinnInfo } from '@attipa/shared-types';
-import { SESSION_EXPIRED_EVENT, formatDateTime, getTinnInfo, getVersion, login } from './api';
+import { BrowserRouter, Route, Routes } from 'react-router';
+import { Alert, Button, Container, PasswordInput, Stack, Text, TextInput, Title } from '@mantine/core';
+import { SESSION_EXPIRED_EVENT, getVersion, login } from './api';
 import { clearSession, loadSession, saveSession, sessionFromLogin, type Session } from './session';
+import { Layout } from './Layout';
+import { Home } from './Home';
 import { Assistant } from './Assistant';
 import { McpTokens } from './McpTokens';
-
-const page = { fontFamily: 'system-ui, sans-serif', maxWidth: 860, margin: '3rem auto', padding: '0 1rem' } as const;
+import { Ente } from './pages/Ente';
+import { Fonti } from './pages/Fonti';
+import { FonteDettaglio } from './pages/FonteDettaglio';
+import { Incarichi } from './pages/Incarichi';
 
 export function App() {
   const [session, setSession] = useState<Session | null>(() => loadSession(localStorage));
@@ -25,23 +30,35 @@ export function App() {
     setSession(null);
   };
 
+  if (!session) {
+    return (
+      <Container size={360} py="xl">
+        <Title order={1} mb="md">
+          AttiPA
+        </Title>
+        <LoginForm onLogin={setSession} />
+        <Text c="dimmed" size="sm" mt="xl">
+          Versione {version}
+        </Text>
+      </Container>
+    );
+  }
+
   return (
-    <main style={page}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h1>AttiPA</h1>
-        {session && (
-          <span>
-            {session.displayName}
-            {session.role === 'admin' ? ' (amministratore)' : ''} ·{' '}
-            <button type="button" onClick={logout}>
-              Esci
-            </button>
-          </span>
-        )}
-      </header>
-      {session ? <Home /> : <LoginForm onLogin={setSession} />}
-      <footer style={{ marginTop: '3rem', color: '#666' }}>Versione {version}</footer>
-    </main>
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout session={session} version={version} onLogout={logout} />}>
+          <Route index element={<Home />} />
+          <Route path="assistente" element={<Assistant />} />
+          <Route path="fonti" element={<Fonti />} />
+          <Route path="fonti/:id" element={<FonteDettaglio />} />
+          <Route path="incarichi" element={<Incarichi />} />
+          <Route path="ente" element={<Ente />} />
+          <Route path="token" element={<McpTokens />} />
+          <Route path="*" element={<Text>Pagina non trovata.</Text>} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
   );
 }
 
@@ -67,52 +84,27 @@ function LoginForm({ onLogin }: { onLogin: (s: Session) => void }) {
   };
 
   return (
-    <form onSubmit={submit} style={{ display: 'grid', gap: '0.75rem', maxWidth: 320 }}>
-      <p>Accedi con le credenziali di dominio del Comune.</p>
-      <label>
-        Utente
-        <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required style={{ display: 'block', width: '100%' }} />
-      </label>
-      <label>
-        Password
-        <input name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ display: 'block', width: '100%' }} />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={busy}>
-        {busy ? 'Accesso…' : 'Accedi'}
-      </button>
+    <form onSubmit={submit}>
+      <Stack>
+        <Text>Accedi con le credenziali di dominio.</Text>
+        <TextInput label="Utente" name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.currentTarget.value)} required />
+        <PasswordInput
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.currentTarget.value)}
+          required
+        />
+        {error && (
+          <Alert color="red" role="alert">
+            {error}
+          </Alert>
+        )}
+        <Button type="submit" loading={busy}>
+          Accedi
+        </Button>
+      </Stack>
     </form>
-  );
-}
-
-function Home() {
-  const [tinn, setTinn] = useState<TinnInfo | null>(null);
-  const [tinnError, setTinnError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getTinnInfo()
-      .then(setTinn)
-      .catch((e: unknown) => setTinnError(e instanceof Error ? e.message : String(e)));
-  }, []);
-
-  return (
-    <>
-      <p>Redazione assistita di atti amministrativi.</p>
-      <h2>Contabilità Tinn</h2>
-      {tinnError ? (
-        <p role="alert">DB Tinn non disponibile: {tinnError}</p>
-      ) : tinn ? (
-        <dl>
-          <dt>Backup del</dt>
-          <dd>{formatDateTime(tinn.backupDate)}</dd>
-          <dt>Ripristinato il</dt>
-          <dd>{formatDateTime(tinn.restoredAt)}</dd>
-        </dl>
-      ) : (
-        <p>Caricamento…</p>
-      )}
-      <Assistant />
-      <McpTokens />
-    </>
   );
 }

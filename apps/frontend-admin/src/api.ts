@@ -3,11 +3,23 @@ import type {
   AssistantChatResponse,
   AssistantMessage,
   AuthResponse,
+  CatalogoItem,
+  ChecklistResponse,
   CreatedApiToken,
+  EnteResponse,
+  EnteSettings,
+  EntityFactInfo,
+  Fonte,
+  FonteArea,
+  FonteValidita,
+  FonteVersione,
+  Incarico,
+  OrgUnitInfo,
   LlmStatus,
   TinnInfo,
   VersionInfo,
 } from '@attipa/shared-types';
+import type { AppointmentDtoBody, VersionDto } from './fonti-format';
 import { clearSession, loadSession } from './session';
 
 export function apiBase(config: Window['__ATTIPA_CONFIG__']): string {
@@ -62,6 +74,47 @@ export const listTokens = () => request<ApiTokensResponse>('/tokens');
 export const createToken = (name: string, days: number) =>
   request<CreatedApiToken>('/tokens', { method: 'POST', body: JSON.stringify({ name, days }) });
 export const revokeToken = (id: string) => request<void>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+// ------------------------------------------------------------ fonti dell'ente
+
+const qs = (params: Record<string, string | undefined>): string => {
+  const p = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
+const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+export const getEnte = () => request<EnteResponse>('/fonti/ente');
+export const putEnte = (e: EnteSettings) => request<EnteResponse>('/fonti/ente', json('PUT', e));
+export const addEnteFact = (f: { asOf: string; population: number | null; employees: number | null; source: string }) =>
+  request<EntityFactInfo>('/fonti/ente/dati', json('POST', f));
+export const deleteEnteFact = (id: string) => request<void>(`/fonti/ente/dati/${encodeURIComponent(id)}`, json('DELETE'));
+export const getCatalogo = (data?: string) => request<CatalogoItem[]>(`/fonti/catalogo${qs({ data })}`);
+export const getChecklist = (data?: string) => request<ChecklistResponse>(`/fonti/checklist${qs({ data })}`);
+
+export type UnitBody = { code: string; name: string; validFrom: string; validTo: string | null };
+export const listUnits = () => request<OrgUnitInfo[]>('/fonti/strutture');
+export const createUnit = (u: UnitBody) => request<OrgUnitInfo>('/fonti/strutture', json('POST', u));
+export const updateUnit = (id: string, u: UnitBody) => request<OrgUnitInfo>(`/fonti/strutture/${encodeURIComponent(id)}`, json('PUT', u));
+export const deleteUnit = (id: string) => request<void>(`/fonti/strutture/${encodeURIComponent(id)}`, json('DELETE'));
+
+export const listAppointments = (q: { data?: string; ruolo?: string } = {}) => request<Incarico[]>(`/fonti/incarichi${qs(q)}`);
+export const createAppointment = (a: AppointmentDtoBody) => request<Incarico>('/fonti/incarichi', json('POST', a));
+export const updateAppointment = (id: string, a: AppointmentDtoBody) => request<Incarico>(`/fonti/incarichi/${encodeURIComponent(id)}`, json('PUT', a));
+
+export type SourceBody = { catalogKey: string } | { name: string; area: FonteArea; validity: FonteValidita; textRequired: boolean };
+export const listSources = () => request<Fonte[]>('/fonti');
+export const createSource = (s: SourceBody) => request<Fonte>('/fonti', json('POST', s));
+export const patchSource = (id: string, p: { notApplicableReason?: string | null; atUrl?: string | null }) =>
+  request<Fonte>(`/fonti/${encodeURIComponent(id)}`, json('PATCH', p));
+export const deleteSource = (id: string) => request<void>(`/fonti/${encodeURIComponent(id)}`, json('DELETE'));
+export const listVersions = (sourceId: string) => request<FonteVersione[]>(`/fonti/${encodeURIComponent(sourceId)}/versioni`);
+export const createVersion = (sourceId: string, v: VersionDto) => request<FonteVersione>(`/fonti/${encodeURIComponent(sourceId)}/versioni`, json('POST', v));
+export const updateVersion = (id: string, v: VersionDto) => request<FonteVersione>(`/fonti/versioni/${encodeURIComponent(id)}`, json('PUT', v));
+export const deleteVersion = (id: string) => request<void>(`/fonti/versioni/${encodeURIComponent(id)}`, json('DELETE'));
+
+/** Messaggio per l'utente da un errore qualsiasi. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export async function login(username: string, password: string): Promise<AuthResponse> {
   try {
