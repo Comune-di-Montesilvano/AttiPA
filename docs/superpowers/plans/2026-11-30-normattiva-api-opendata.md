@@ -21,8 +21,8 @@ Prove con curl del 2026-11-30: TUEL, codice civile, D.Lgs. 36/2023 scaricati in 
 
 - Nessuna rete nei test (CI): HTTP finto.
 - Risposta di `/fetch` invariata (`urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256`).
-- Una richiesta alla volta, pausa tra due fetch; ogni chiamata HTTP con timeout; fetch intero entro
-  `DEADLINE` (150 s) < timeout del backend (180 s).
+- Una richiesta alla volta, pausa tra due fetch; ogni chiamata HTTP con timeout (30 s, ZIP 60 s); attesa
+  dell'export entro `DEADLINE` (90 s): fetch intero < timeout del backend (180 s).
 - Export `V` (vigente) se la data manca o è oggi o futura: `dataVigenza` dell'export non sceglie la versione
   (verificato: TUEL al 2020-01-01 restituisce il vigente). Data passata: export `M` (multivigente, tutte le versioni)
   e versione con `VIGENZA_<data>` più recente ≤ data (`ORIGINALE` = prima versione).

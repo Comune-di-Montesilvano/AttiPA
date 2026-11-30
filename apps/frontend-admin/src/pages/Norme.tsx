@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Alert, Anchor, Badge, Button, FileInput, Group, Loader, Modal, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
-import type { DocumentKind, NormaSearchHit, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchHit, type NormaSummary, type NormaSyncResult } from '@attipa/shared-types';
 import { addNormattiva, errorText, listNorme, searchNorme, syncNormattiva, uploadNorma } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
@@ -53,6 +53,9 @@ export function Norme() {
       <Title order={2}>Norme</Title>
       <Text c="dimmed" size="sm">
         Leggi da Normattiva, regolamenti e piani dell'ente: il testo vigente alla data è quello usato dall'assistente.
+      </Text>
+      <Text c="dimmed" size="xs">
+        {NORMATTIVA_NOTICE}
       </Text>
       <Group align="end">
         <DateField label="Vigenti al" value={data} onChange={setData} />

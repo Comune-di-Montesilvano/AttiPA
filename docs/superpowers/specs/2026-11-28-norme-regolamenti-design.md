@@ -174,9 +174,12 @@ legge saltata, nessun blocco delle altre.
 
 ## Aperti / da verificare
 
-- Licenza e condizioni d'uso dei dati Normattiva e limiti di richieste: verificare prima della
-  produzione.
-- Il link `caricaAKN` non è documentato: se cambia, resta la strada open data.
+- ~~Licenza e condizioni d'uso dei dati Normattiva~~ (verificato 2026-11-30): dati Open Data con licenza
+  **CC BY 4.0** dal 01/01/2026 (`https://dati.normattiva.it/Dati-disponibili`); note legali: citare la fonte e il
+  carattere non autentico e gratuito, fa fede la Gazzetta Ufficiale. Avviso `NORMATTIVA_NOTICE` in interfaccia e strumenti.
+- ~~Link `caricaAKN` non documentato~~: il gateway usa le API Open Data ufficiali (piano
+  `2026-11-30-normattiva-api-opendata.md`). Limiti di richieste non dichiarati (solo HTTP 529 «sovraccarico» e stato 5):
+  per un uso intensivo chiedere a redazione@normattiva.it.
 
 ## Scelte mie (correggibili)
 

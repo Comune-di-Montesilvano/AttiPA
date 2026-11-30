@@ -67,6 +67,7 @@ describe('strumenti norme', () => {
       testo: '1. Le stazioni appaltanti perseguono il risultato.',
     });
     expect(body.avviso).toContain('Gazzetta Ufficiale');
+    expect(body.avviso).toContain('CC BY 4.0');
     expect(out.step).toEqual({ tool: 'norme_cerca', params: { domanda: 'principio del risultato', data: '2025-03-01', tipo: 'legge' }, rows: 1 });
   });
 

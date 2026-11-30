@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Anchor, Badge, Button, FileInput, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core';
-import type { NormaDetail } from '@attipa/shared-types';
+import { NORMATTIVA_NOTICE, type NormaDetail } from '@attipa/shared-types';
 import { archiveNorma, errorText, formatDateTime, getNorma, uploadNorma } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
@@ -81,6 +81,11 @@ export function NormaDettaglio() {
         <Badge variant="outline">{n.source === 'normattiva' ? 'Normattiva' : 'caricato'}</Badge>
         {n.reference && <Text size="sm">{n.reference}</Text>}
       </Group>
+      {n.source === 'normattiva' && (
+        <Text size="xs" c="dimmed">
+          {NORMATTIVA_NOTICE}
+        </Text>
+      )}
       <ErrorAlert error={error} />
       <Group align="end">
         <DateField label="Testo vigente al" description="vuoto = oggi" value={data} onChange={setData} />
