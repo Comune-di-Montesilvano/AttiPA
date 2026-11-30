@@ -8,6 +8,8 @@ import {
   appointmentFormToDto,
   emptyAppointmentForm,
   emptyVersionForm,
+  factFormToDto,
+  dateOrToday,
   groupByArea,
   itDate,
   parseItDate,
@@ -118,5 +120,24 @@ describe('incarichi', () => {
       notes: '',
     });
     expect(appointmentFormToDto({ ...f, role: 'altro', roleLabel: 'Responsabile SUAP' }).roleLabel).toBe('Responsabile SUAP');
+  });
+});
+
+describe('revisione: numeri e date', () => {
+  it('anno non intero (input parziale «-», testo) → errore, non null silenzioso', () => {
+    const f = { ...emptyVersionForm('x'), number: '1', actDate: '2026-01-01', validFrom: '2026-01-01', periodFrom: '2026' };
+    expect(() => versionFormToDto({ ...f, periodTo: '-' })).toThrow(/anno/i);
+    expect(() => versionFormToDto({ ...f, periodFrom: 'abc' })).toThrow(/anno/i);
+  });
+
+  it("dati dell'ente: numeri non interi → errore; vuoti → null", () => {
+    expect(factFormToDto({ asOf: '2026-01-01', population: 12000, employees: '', source: ' ISTAT ' })).toEqual({ asOf: '2026-01-01', population: 12000, employees: null, source: 'ISTAT' });
+    expect(() => factFormToDto({ asOf: '2026-01-01', population: '-', employees: '', source: '' })).toThrow(/popolazione/i);
+    expect(() => factFormToDto({ asOf: '2026-01-01', population: '', employees: 1.5, source: '' })).toThrow(/dipendenti/i);
+  });
+
+  it('data vuota → oggi (gli incarichi «in vigore» non diventano tutti)', () => {
+    expect(dateOrToday('2026-03-10')).toBe('2026-03-10');
+    expect(dateOrToday('')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });

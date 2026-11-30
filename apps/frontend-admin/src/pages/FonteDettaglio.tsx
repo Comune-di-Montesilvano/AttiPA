@@ -35,7 +35,8 @@ export function FonteDettaglio() {
   const [reason, setReason] = useState('');
   const [atUrl, setAtUrl] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (first = false) => {
+    setError(null);
     try {
       const [sources, vs, catalogo, ente] = await Promise.all([listSources(), listVersions(id), getCatalogo(), getEnte()]);
       const f = sources.find((s) => s.id === id) ?? null;
@@ -43,14 +44,16 @@ export function FonteDettaglio() {
       setVersions(vs);
       setEntry(catalogo.find((c) => c.key === f?.catalogKey) ?? null);
       setTipo(ente.ente?.tipo ?? null);
-      setReason(f?.notApplicableReason ?? '');
-      setAtUrl(f?.atUrl ?? '');
+      if (first) {
+        setReason(f?.notApplicableReason ?? '');
+        setAtUrl(f?.atUrl ?? '');
+      }
     } catch (e) {
       setError(errorText(e));
     }
   }, [id]);
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load]);
 
   const patch = async (p: { notApplicableReason?: string | null; atUrl?: string | null }) => {
@@ -277,9 +280,9 @@ function VersionModal(props: {
       <Stack>
         {(periodo || esercizio) && (
           <Group grow>
-            <NumberInput label={periodo ? 'Primo anno del periodo' : 'Esercizio'} value={f.periodFrom} onChange={(v) => set({ periodFrom: String(v) })} allowDecimal={false} required />
+            <NumberInput label={periodo ? 'Primo anno del periodo' : 'Esercizio'} value={f.periodFrom} onChange={(v) => set({ periodFrom: String(v) })} allowDecimal={false} allowNegative={false} min={1900} max={2200} required />
             {periodo && (
-              <NumberInput label="Ultimo anno" description="vuoto = durata tipica" value={f.periodTo} onChange={(v) => set({ periodTo: String(v) })} allowDecimal={false} />
+              <NumberInput label="Ultimo anno" description="vuoto = durata tipica" value={f.periodTo} onChange={(v) => set({ periodTo: String(v) })} allowDecimal={false} allowNegative={false} min={1900} max={2200} />
             )}
           </Group>
         )}
@@ -344,7 +347,7 @@ function VersionModal(props: {
           <Button variant="default" onClick={props.onClose}>
             Annulla
           </Button>
-          <Button onClick={save} loading={busy} disabled={!f.organ.trim() || !f.number.trim() || !f.actDate || !f.validFrom}>
+          <Button onClick={save} loading={busy} disabled={!f.organ.trim() || !f.number.trim() || !f.actDate || !f.validFrom || ((periodo || esercizio) && !f.periodFrom.trim())}>
             Salva
           </Button>
         </Group>

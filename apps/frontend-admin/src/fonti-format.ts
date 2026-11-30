@@ -109,7 +109,27 @@ export const versioneLabel = (v: Pick<FonteVersione, 'organ' | 'number' | 'actDa
   `${v.organ} n. ${v.number} del ${itDate(v.actDate)}${periodo(v.periodFrom, v.periodTo)}`;
 
 const nullIfEmpty = (s: string): string | null => (s.trim() === '' ? null : s.trim());
-const intOrNull = (s: string): number | null => (s.trim() === '' ? null : Number(s.trim()));
+function intField(v: number | string, campo: string): number | null {
+  const s = String(v).trim();
+  if (s === '') return null;
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${campo} non valido: «${s}»`);
+  return n;
+}
+const intOrNull = (s: string): number | null => intField(s, 'Anno');
+
+/** Corpo di POST dei dati dell'ente: interi o null (input parziale → errore, non null silenzioso). */
+export function factFormToDto(f: { asOf: string; population: number | string; employees: number | string; source: string }) {
+  return {
+    asOf: f.asOf,
+    population: intField(f.population, 'Popolazione'),
+    employees: intField(f.employees, 'Numero dei dipendenti'),
+    source: f.source.trim(),
+  };
+}
+
+/** Data del filtro: vuota → oggi (senza data il backend restituirebbe tutti gli incarichi). */
+export const dateOrToday = (d: string): string => d || todayIso();
 
 /** Modulo delle versioni: tutti testi, come nei campi. */
 export interface VersionForm {

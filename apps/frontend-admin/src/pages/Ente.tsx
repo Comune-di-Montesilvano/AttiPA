@@ -4,7 +4,7 @@ import { ENTE_TIPI, type EnteResponse, type EnteSettings, type EnteTipo } from '
 import { addEnteFact, deleteEnteFact, errorText, getEnte, putEnte } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
-import { ENTE_TIPO_LABELS, itDate } from '../fonti-format';
+import { ENTE_TIPO_LABELS, itDate, factFormToDto } from '../fonti-format';
 
 const EMPTY: EnteSettings = { tipo: 'comune', nome: '', atUrl: null, fineMandato: null };
 const num = (n: number | null) => (n === null ? '—' : n.toLocaleString('it-IT'));
@@ -36,7 +36,7 @@ export function Ente() {
     setError(null);
     setSaved(false);
     try {
-      await putEnte({ ...form, nome: form.nome.trim(), atUrl: form.atUrl?.trim() || null, fineMandato: form.fineMandato || null });
+      await putEnte({ tipo: form.tipo, nome: form.nome.trim(), atUrl: form.atUrl?.trim() || null, fineMandato: form.fineMandato || null });
       setSaved(true);
       await load();
     } catch (e) {
@@ -49,12 +49,7 @@ export function Ente() {
   const addFact = async () => {
     setError(null);
     try {
-      await addEnteFact({
-        asOf: fact.asOf,
-        population: fact.population === '' ? null : Number(fact.population),
-        employees: fact.employees === '' ? null : Number(fact.employees),
-        source: fact.source.trim(),
-      });
+      await addEnteFact(factFormToDto(fact));
       setFact({ asOf: '', population: '', employees: '', source: '' });
       await load();
     } catch (e) {
@@ -83,24 +78,38 @@ export function Ente() {
         label="Tipo di ente"
         data={ENTE_TIPI.map((t) => ({ value: t, label: ENTE_TIPO_LABELS[t] }))}
         value={form.tipo}
-        onChange={(v) => v && setForm({ ...form, tipo: v as EnteTipo })}
+        onChange={(v) => {
+          if (v) {
+            setForm({ ...form, tipo: v as EnteTipo });
+            setSaved(false);
+          }
+        }}
         allowDeselect={false}
         disabled={!admin}
         description="Cambia l'elenco delle fonti attese."
       />
-      <TextInput label="Nome" value={form.nome} onChange={(e) => setForm({ ...form, nome: e.currentTarget.value })} required disabled={!admin} />
+      <TextInput label="Nome" value={form.nome} onChange={(e) => {
+          setForm({ ...form, nome: e.currentTarget.value });
+          setSaved(false);
+        }} required disabled={!admin} />
       <TextInput
         label="Amministrazione Trasparente"
         description="Indirizzo della home della sezione, usato per «dove cercarlo»."
         value={form.atUrl ?? ''}
-        onChange={(e) => setForm({ ...form, atUrl: e.currentTarget.value })}
+        onChange={(e) => {
+          setForm({ ...form, atUrl: e.currentTarget.value });
+          setSaved(false);
+        }}
         disabled={!admin}
       />
       <DateField
         label="Fine del mandato degli organi"
         description="Per gli incarichi legati al mandato."
         value={form.fineMandato ?? ''}
-        onChange={(v) => setForm({ ...form, fineMandato: v || null })}
+        onChange={(v) => {
+          setForm({ ...form, fineMandato: v || null });
+          setSaved(false);
+        }}
         disabled={!admin}
       />
       {admin && (
@@ -154,8 +163,8 @@ export function Ente() {
       {admin && (
         <Group align="end">
           <DateField label="Al" value={fact.asOf} onChange={(v) => setFact({ ...fact, asOf: v })} required />
-          <NumberInput label="Popolazione" value={fact.population} onChange={(v) => setFact({ ...fact, population: v })} min={0} thousandSeparator="." decimalSeparator="," allowDecimal={false} w={130} />
-          <NumberInput label="Dipendenti" value={fact.employees} onChange={(v) => setFact({ ...fact, employees: v })} min={0} allowDecimal={false} w={110} />
+          <NumberInput label="Popolazione" value={fact.population} onChange={(v) => setFact({ ...fact, population: v })} min={0} allowNegative={false} thousandSeparator="." decimalSeparator="," allowDecimal={false} w={130} />
+          <NumberInput label="Dipendenti" value={fact.employees} onChange={(v) => setFact({ ...fact, employees: v })} min={0} allowNegative={false} allowDecimal={false} w={110} />
           <TextInput label="Fonte" value={fact.source} onChange={(e) => setFact({ ...fact, source: e.currentTarget.value })} placeholder="ISTAT, conto annuale…" />
           <Button onClick={addFact} disabled={!fact.asOf || (fact.population === '' && fact.employees === '')}>
             Aggiungi

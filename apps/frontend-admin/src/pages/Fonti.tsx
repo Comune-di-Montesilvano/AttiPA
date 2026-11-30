@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Alert, Anchor, Badge, Button, Checkbox, Group, List, Loader, Modal, Select, Stack, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { FONTE_AREE, type ChecklistItem, type ChecklistResponse, type FonteArea, type FonteValidita } from '@attipa/shared-types';
@@ -6,35 +6,43 @@ import { createSource, errorText, getChecklist } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
 import { AREA_LABELS, STATO_COLORS, STATO_LABELS, VALIDITA_LABELS, groupByArea, todayIso, versioneLabel } from '../fonti-format';
+import { latestOnly } from '../latest';
 
 export function Fonti() {
   const admin = useIsAdmin();
   const navigate = useNavigate();
-  const [data, setData] = useState(todayIso());
+  const [data, setData] = useState(todayIso);
   const [area, setArea] = useState<string | null>(null);
   const [res, setRes] = useState<ChecklistResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nuova, setNuova] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
+  const take = useMemo(() => latestOnly(), []);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      setRes(await getChecklist(data || undefined));
+      const r = await take(getChecklist(data || undefined));
+      if (!r.stale) setRes(r.value);
     } catch (e) {
       setError(errorText(e));
     }
-  }, [data]);
+  }, [data, take]);
   useEffect(() => {
     void load();
   }, [load]);
 
   const apri = async (item: ChecklistItem) => {
     if (item.sourceId) return navigate(`/fonti/${item.sourceId}`);
+    if (adding) return;
+    setAdding(item.key);
     try {
       const f = await createSource({ catalogKey: item.key });
       navigate(`/fonti/${f.id}`);
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setAdding(null);
     }
   };
 
@@ -93,18 +101,18 @@ export function Fonti() {
             </Table.Thead>
             <Table.Tbody>
               {g.items.map((i) => (
-                <Riga key={i.key} item={i} admin={admin} onApri={() => void apri(i)} />
+                <Riga key={i.key} item={i} admin={admin} busy={adding === i.key} onApri={() => void apri(i)} />
               ))}
             </Table.Tbody>
           </Table>
         </Stack>
       ))}
-      <NuovaFonte opened={nuova} onClose={() => setNuova(false)} onCreated={(id) => navigate(`/fonti/${id}`)} />
+      {nuova && <NuovaFonte onClose={() => setNuova(false)} onCreated={(id) => navigate(`/fonti/${id}`)} />}
     </Stack>
   );
 }
 
-function Riga({ item: i, admin, onApri }: { item: ChecklistItem; admin: boolean; onApri: () => void }) {
+function Riga({ item: i, admin, busy, onApri }: { item: ChecklistItem; admin: boolean; busy: boolean; onApri: () => void }) {
   const incarico = i.area === 'incarichi' && !i.sourceId;
   return (
     <Table.Tr>
@@ -174,7 +182,7 @@ function Riga({ item: i, admin, onApri }: { item: ChecklistItem; admin: boolean;
           </Button>
         ) : (
           admin && (
-            <Button size="xs" onClick={onApri}>
+            <Button size="xs" onClick={onApri} loading={busy} aria-label={`Aggiungi ${i.nome}`}>
               Aggiungi
             </Button>
           )
@@ -186,7 +194,7 @@ function Riga({ item: i, admin, onApri }: { item: ChecklistItem; admin: boolean;
 
 const VALIDITA_PROPRIE: FonteValidita[] = ['continua', 'periodo', 'atto_annuale', 'atto'];
 
-function NuovaFonte({ opened, onClose, onCreated }: { opened: boolean; onClose: () => void; onCreated: (id: string) => void }) {
+function NuovaFonte({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState('');
   const [area, setArea] = useState<FonteArea>('statuto_regolamenti');
   const [validity, setValidity] = useState<FonteValidita>('continua');
@@ -208,7 +216,7 @@ function NuovaFonte({ opened, onClose, onCreated }: { opened: boolean; onClose: 
   };
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Nuova fonte propria">
+    <Modal opened onClose={onClose} title="Nuova fonte propria">
       <Stack>
         <Text size="sm" c="dimmed">
           Per atti dell'ente non previsti dal catalogo (es. un regolamento specifico).

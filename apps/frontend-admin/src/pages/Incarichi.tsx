@@ -4,14 +4,16 @@ import { RUOLI_PER_STRUTTURA, type AppointmentRole, type ChecklistItem, type Inc
 import { createAppointment, createUnit, deleteUnit, errorText, getChecklist, listAppointments, listUnits, updateAppointment, updateUnit } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
-import { ROLE_LABELS_UI, appointmentFormFrom, appointmentFormToDto, emptyAppointmentForm, itDate, todayIso, type AppointmentForm } from '../fonti-format';
+import { ROLE_LABELS_UI, appointmentFormFrom, appointmentFormToDto, emptyAppointmentForm, itDate, todayIso, type AppointmentForm, dateOrToday } from '../fonti-format';
+import { latestOnly } from '../latest';
 
 const ROLES = Object.keys(ROLE_LABELS_UI) as AppointmentRole[];
 const roleText = (a: Incarico) => (a.role === 'altro' ? (a.roleLabel ?? 'Altro') : ROLE_LABELS_UI[a.role]);
 
 export function Incarichi() {
   const admin = useIsAdmin();
-  const [data, setData] = useState(todayIso());
+  const [data, setData] = useState(todayIso);
+  const take = useMemo(() => latestOnly(), []);
   const [attivi, setAttivi] = useState<Incarico[]>([]);
   const [tutti, setTutti] = useState<Incarico[]>([]);
   const [units, setUnits] = useState<OrgUnitInfo[]>([]);
@@ -23,7 +25,10 @@ export function Incarichi() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [a, t, u, c] = await Promise.all([listAppointments({ data: data || undefined }), listAppointments(), listUnits(), getChecklist(data || undefined)]);
+      const d = dateOrToday(data);
+      const r = await take(Promise.all([listAppointments({ data: d }), listAppointments(), listUnits(), getChecklist(d)]));
+      if (r.stale) return;
+      const [a, t, u, c] = r.value;
       setAttivi(a);
       setTutti(t);
       setUnits(u);
@@ -31,7 +36,7 @@ export function Incarichi() {
     } catch (e) {
       setError(errorText(e));
     }
-  }, [data]);
+  }, [data, take]);
   useEffect(() => {
     void load();
   }, [load]);

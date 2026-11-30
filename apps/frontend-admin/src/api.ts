@@ -85,7 +85,7 @@ const qs = (params: Record<string, string | undefined>): string => {
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 export const getEnte = () => request<EnteResponse>('/fonti/ente');
-export const putEnte = (e: EnteSettings) => request<EnteResponse>('/fonti/ente', json('PUT', e));
+export const putEnte = (e: EnteSettings) => request<EnteSettings>('/fonti/ente', json('PUT', e));
 export const addEnteFact = (f: { asOf: string; population: number | null; employees: number | null; source: string }) =>
   request<EntityFactInfo>('/fonti/ente/dati', json('POST', f));
 export const deleteEnteFact = (id: string) => request<void>(`/fonti/ente/dati/${encodeURIComponent(id)}`, json('DELETE'));
