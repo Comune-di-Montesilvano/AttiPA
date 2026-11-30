@@ -75,7 +75,7 @@ export class NormeController {
   @Roles('admin')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
   upload(@UploadedFile() file: UploadedDoc | undefined, @Body() dto: UploadDto, @Request() req: Req): Promise<NormaDraft> {
-    return this.norme.upload(req.user, file, dto.documentId);
+    return this.norme.upload(req.user, file, dto.documentId, dto.kind);
   }
 
   @Put('versioni/:id')

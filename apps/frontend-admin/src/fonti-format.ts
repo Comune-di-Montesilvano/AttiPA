@@ -209,6 +209,12 @@ export function versionFormToDto(f: VersionForm) {
 }
 export type VersionDto = ReturnType<typeof versionFormToDto>;
 
+/** PUT di una versione che cambia solo il testo collegato (null = scollega): gli estremi restano quelli salvati. */
+export const linkTextDto = (v: FonteVersione, documentVersionId: string | null): VersionDto => ({
+  ...versionFormToDto(versionFormFrom(v)),
+  documentVersionId,
+});
+
 export interface AppointmentForm {
   role: AppointmentRole;
   roleLabel: string;

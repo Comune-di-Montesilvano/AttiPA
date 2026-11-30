@@ -105,10 +105,11 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
   };
   const post = <T>(path: string, token: string, payload?: unknown) =>
     api<T>(path, token, { method: 'POST', ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
-  const upload = (token: string, name = 'Regolamento.rtf', documentId?: string) => {
+  const upload = (token: string, name = 'Regolamento.rtf', documentId?: string, kind?: string) => {
     const form = new FormData();
     form.append('file', new Blob([Buffer.from('{\\rtf1 prova}')]), name);
     if (documentId) form.append('documentId', documentId);
+    if (kind) form.append('kind', kind);
     return api<NormaDraft>('/norme/upload', token, { method: 'POST', body: form });
   };
   const publish = (id: string, validFrom: string) =>
@@ -179,6 +180,16 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(d.body).toMatchObject({ chunks: 2, embedded: 2 });
     expect((await post('/norme/normattiva', admin, { ref: URN_A })).status).toBe(409);
     expect((await post('/norme/normattiva', admin, { ref: 'urn:nir:stato:legge:1999-01-01;9' })).status).toBe(404);
+  });
+
+  it('upload: tipo piano per un documento nuovo; legge rifiutata; nuova versione eredita il tipo', async () => {
+    const piano = await upload(admin, 'PIAO.rtf', undefined, 'piano');
+    expect(piano.status).toBe(201);
+    expect(piano.body.kind).toBe('piano');
+    expect((await upload(admin, 'x.rtf', undefined, 'legge')).status).toBe(400);
+    const v2 = await upload(admin, 'PIAO2.rtf', piano.body.documentId, 'regolamento');
+    expect(v2.status).toBe(201);
+    expect(v2.body.kind).toBe('piano');
   });
 
   it('regolamento: bozza invisibile agli operatori, revisione, pubblicazione', async () => {
