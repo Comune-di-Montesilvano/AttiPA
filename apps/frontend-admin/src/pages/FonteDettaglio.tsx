@@ -5,6 +5,7 @@ import type { CatalogoItem, EnteTipo, Fonte, FonteVersione } from '@attipa/share
 import { createVersion, deleteSource, deleteVersion, errorText, getCatalogo, getEnte, listSources, listVersions, patchSource, updateVersion } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
+import { DocumentoFonte, TestoModal } from './TestoFonte';
 import { AREA_LABELS, VALIDITA_LABELS, emptyVersionForm, itDate, versionFormFrom, versionFormToDto, versioneLabel, type VersionForm } from '../fonti-format';
 
 const testoBadge = (v: FonteVersione) =>
@@ -32,6 +33,7 @@ export function FonteDettaglio() {
   const [tipo, setTipo] = useState<EnteTipo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<FonteVersione | 'new' | null>(null);
+  const [testo, setTesto] = useState<FonteVersione | null>(null);
   const [reason, setReason] = useState('');
   const [atUrl, setAtUrl] = useState('');
 
@@ -166,6 +168,8 @@ export function FonteDettaglio() {
         </Paper>
       )}
 
+      {fonte.textRequired && <DocumentoFonte fonte={fonte} versions={versions} admin={admin} onChanged={() => load()} />}
+
       <Group justify="space-between" mt="md">
         <Title order={3}>Versioni</Title>
         {admin && <Button onClick={() => setEditing('new')}>Aggiungi versione</Button>}
@@ -185,6 +189,11 @@ export function FonteDettaglio() {
               {v.subject && <Text size="sm">{v.subject}</Text>}
               <Group gap="xs" mt={4}>
                 {fonte.textRequired && testoBadge(v)}
+                {admin && fonte.textRequired && (
+                  <Button size="compact-xs" variant="subtle" onClick={() => setTesto(v)} aria-label={`Testo di ${versioneLabel(v)}`}>
+                    Testo
+                  </Button>
+                )}
                 {v.replacesId && (
                   <Badge size="xs" variant="outline">
                     aggiorna una versione precedente
@@ -221,6 +230,9 @@ export function FonteDettaglio() {
             Cancella la fonte
           </Button>
         </Group>
+      )}
+      {testo && (
+        <TestoModal fonte={fonte} version={testo} versions={versions} onClose={() => setTesto(null)} onChanged={() => load()} />
       )}
       {editing && (
         <VersionModal
@@ -339,7 +351,7 @@ function VersionModal(props: {
         <Textarea label="Note" value={f.notes} onChange={(e) => set({ notes: e.currentTarget.value })} autosize minRows={2} />
         {fonte.textRequired && (
           <Text size="xs" c="dimmed">
-            Il testo si collega dalla pagina Norme (prossima versione dell'interfaccia).
+            Il testo si carica o collega dopo il salvataggio, con «Testo» sulla versione.
           </Text>
         )}
         <ErrorAlert error={error} />

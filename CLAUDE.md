@@ -243,6 +243,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Postgres: FK `ON DELETE RESTRICT` dà `23001` (restrict_violation), non `23503`.
 - Frontend (`apps/frontend-admin`): pagine Fonti dell'ente (`/fonti`, checklist alla data), Dettaglio fonte (`/fonti/:id`,
   versioni), Incarichi e strutture (`/incarichi`), Ente (`/ente`); comandi di modifica solo agli admin (`AdminContext`).
+  Norme (`/norme`, `/norme/:id`, revisione bozza `/norme/bozze/:id` con anteprima `react-markdown`, niente HTML grezzo).
+  Testo di una fonte: «Testo» sulla versione → upload (documento nuovo con `kind` `piano` per aree bilancio/performance,
+  poi PATCH `documentId` della fonte) → PUT della versione con `documentVersionId` (`linkTextDto`) → revisione e
+  pubblicazione; la data di vigenza della bozza viene dalla versione fonte (`draftPatch` non la reinvia se invariata).
   Logica pura in `fonti-format.ts` (moduli → DTO con vuoti `null`, `documentVersionId` conservato nelle modifiche,
   `parseItDate` per le date digitate: il parser predefinito di Mantine non legge GG/MM/AAAA) testata in `tests/`.
   In sviluppo `tests/` non è montata: `docker compose cp apps/frontend-admin/tests frontend-admin:/app/apps/frontend-admin/`.

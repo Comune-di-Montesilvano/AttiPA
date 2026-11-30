@@ -14,6 +14,7 @@ import {
   itDate,
   parseItDate,
   versionFormFrom,
+  linkTextDto,
   versionFormToDto,
   versioneLabel,
 } from '../src/fonti-format';
@@ -89,6 +90,14 @@ describe('versioni', () => {
       notes: '',
     });
     expect(versionFormToDto({ ...form, register: 'settore' }).registerUnit).toBe('Settore 05');
+  });
+
+  it('collega/scollega il testo: PUT completo con gli stessi estremi, cambia solo il testo', () => {
+    const full = { ...v, validTo: '2026-12-31', atUrl: 'https://x', notes: 'n' };
+    const linked = linkTextDto(full, 'dv9');
+    expect(linked).toEqual({ ...versionFormToDto(versionFormFrom(full)), documentVersionId: 'dv9' });
+    expect(linked.validFrom).toBe('2026-01-10');
+    expect(linkTextDto({ ...full, documentVersionId: 'dv9' }, null).documentVersionId).toBeNull();
   });
 
   it('modulo da una versione esistente e ritorno: il testo collegato resta collegato', () => {
