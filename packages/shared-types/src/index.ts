@@ -217,6 +217,7 @@ export const ENTE_TIPI: EnteTipo[] = ['comune', 'provincia', 'citta_metropolitan
 /** Come cambia nel tempo una fonte: per periodo, a vigenza continua, un atto per esercizio, atti liberi, incarichi. */
 export type FonteValidita = 'periodo' | 'continua' | 'atto_annuale' | 'atto' | 'incarico';
 export type FonteArea = 'statuto_regolamenti' | 'organizzazione' | 'bilancio' | 'performance' | 'incarichi';
+export const FONTE_AREE: FonteArea[] = ['statuto_regolamenti', 'organizzazione', 'bilancio', 'performance', 'incarichi'];
 export type FonteLivello = 'obbligatorio' | 'condizionato' | 'facoltativo' | 'non_applicabile';
 export type FonteStato = 'presente' | 'continuita' | 'mancante' | 'scaduta' | 'non_applicabile' | 'facoltativa';
 
