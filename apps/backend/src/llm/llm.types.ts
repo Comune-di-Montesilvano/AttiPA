@@ -13,7 +13,7 @@ export type ChatMessage =
 
 /** Parametro di uno strumento (sottoinsieme di JSON Schema). */
 export interface ToolParameter {
-  type: 'string' | 'number' | 'integer' | 'array';
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'array';
   description?: string;
   enum?: string[];
   /** Elementi di un parametro `array`. */

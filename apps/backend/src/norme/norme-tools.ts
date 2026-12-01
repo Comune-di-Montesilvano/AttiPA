@@ -1,4 +1,5 @@
-import { NORMATTIVA_NOTICE, type ContextProfile, type NormaArticle, type NormaSearchHit, type NormaSearchResult } from '@attipa/shared-types';
+import { LAW_AREAS, NORMATTIVA_NOTICE, type ContextProfile, type NormaArticle, type NormaSearchHit, type NormaSearchResult } from '@attipa/shared-types';
+import type { LawCatalogEntry } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
 import { excerpt, pages, splitCommi } from './excerpt.js';
 import { renderOutline, type OutlineNode } from './outline.js';
@@ -7,6 +8,9 @@ export const NORME_CERCA = 'norme_cerca';
 export const NORME_ARTICOLO = 'norme_articolo';
 export const NORME_INDICE = 'norme_indice';
 export const NORME_ELENCO = 'norme_elenco';
+/** Unico strumento che scrive: scarica una legge da Normattiva (solo estremi o poche parole del titolo). */
+export const NORMATTIVA_SCARICA = 'normattiva_scarica';
+export const ESTREMI_MAX = 120;
 export const NORME_PREFIX = 'norme_';
 export const SEARCH_KINDS = ['legge', 'regolamento', 'piano'] as const;
 export const INCLUDE = ['allegati', 'transitorie'] as const;
@@ -98,9 +102,21 @@ export const NORME_TOOLS: ToolDefinition[] = [
       properties: {
         testo: { type: 'string', description: 'Parole del titolo o degli estremi.' },
         tipo: { type: 'string', description: 'Solo «legge», «regolamento» o «piano».', enum: [...SEARCH_KINDS] },
+        area: { type: 'string', description: 'Solo le leggi del catalogo di questa materia.', enum: LAW_AREAS.map((a) => a.value) },
+        anche_da_scaricare: { type: 'boolean', description: 'Aggiunge le leggi del catalogo non ancora scaricate (con normattiva_scarica).' },
         pagina: { type: 'integer', description: 'Pagina (1, 2, …). Assente = 1.' },
       },
       required: [],
+    },
+  },
+  {
+    name: NORMATTIVA_SCARICA,
+    description:
+      'Scarica da Normattiva una legge statale che manca (norme_elenco non la trova). Solo estremi («d.lgs. 152/2006», «legge 7 agosto 1990, n. 241», URN) o al più 6 parole del titolo: mai testo della pratica, nomi o importi.',
+    parameters: {
+      type: 'object',
+      properties: { estremi: { type: 'string', description: 'Estremi dell\'atto, URN o poche parole del titolo.' } },
+      required: ['estremi'],
     },
   },
 ];
@@ -247,3 +263,40 @@ export function listForModel(rows: { id: string; reference: string; title: strin
     ...(nota ? { nota } : {}),
   });
 }
+
+/** Conteggi per area delle leggi presenti (voce del catalogo per URN); fuori catalogo in «altre». */
+export function areasForModel(
+  present: { kind: string; urn: string | null }[],
+  catalog: readonly LawCatalogEntry[],
+  missing: boolean,
+): string {
+  const byUrn = new Map(catalog.map((e) => [e.urn.toLowerCase(), e]));
+  const have = new Set<string>();
+  let altre = 0;
+  for (const d of present) {
+    if (d.kind !== 'legge') continue;
+    const e = d.urn ? byUrn.get(d.urn.toLowerCase()) : undefined;
+    if (e) have.add(e.key);
+    else altre++;
+  }
+  const aree = LAW_AREAS.flatMap((a) => {
+    const entries = catalog.filter((e) => e.aree.includes(a.value));
+    const n = entries.filter((e) => have.has(e.key)).length;
+    const todo = entries.length - n;
+    if (!n && !(missing && todo)) return [];
+    return [`${a.label}: ${n}${missing && todo ? ` (${todo} da scaricare)` : ''}`];
+  });
+  return JSON.stringify({
+    aree,
+    altre_leggi: altre,
+    regolamenti: present.filter((d) => d.kind === 'regolamento').length,
+    piani: present.filter((d) => d.kind === 'piano').length,
+    nota: 'Dettaglio con «area» (valori: ' + LAW_AREAS.map((a) => a.value).join(', ') + ') o «testo».',
+  });
+}
+
+/** Voci del catalogo non ancora presenti, per anche_da_scaricare. */
+export function missingForModel(entries: readonly LawCatalogEntry[]): string[] {
+  return entries.map((e) => `da scaricare | ${e.estremi} | ${cut(e.titolo, LIST_TITLE)}`);
+}
+

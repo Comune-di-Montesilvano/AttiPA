@@ -28,6 +28,7 @@ import type {
   NormaVersionInfo,
   NormaQueued,
   EnteTipo,
+  LawCatalogEntry,
 } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
@@ -40,7 +41,7 @@ import { NormattivaClient, type NormattivaText, type NormattivaUpdated } from '.
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
 import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, reweigh, rrf } from './search.js';
-import { catalogByUrn, catalogFor } from './law-catalog.js';
+import { LAW_CATALOG, catalogByUrn, catalogFor } from './law-catalog.js';
 import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
 import type { LawJobOrigin } from '../entities/law-import.entity.js';
 import { ENTE_KEY } from '../fonti/fonti.service.js';
@@ -176,6 +177,7 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
       const r = job.richiesta ?? {};
       return { atti: (await this.normattiva.updated(String(r['dal']), String(r['al']))).atti };
     });
+    this.lawQueue.register('risolvi', async (job) => ({ candidati: (await this.normattiva.resolve(job.richiesta ?? {})).candidati }));
     this.lawQueue.register('stato', (job) => this.checkRepeal(String(job.richiesta?.['urn'] ?? job.chiave)));
     this.lawQueue.register('scarica', async (job) => {
       const r = job.richiesta ?? {};
@@ -497,21 +499,38 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** Documenti vigenti oggi, LIST_PAGE per pagina, per tipo e titolo; `testo` su titolo ed estremi. */
-  async listDocuments(opts: { testo?: string; tipo?: DocumentKind; pagina: number }): Promise<{
+  async listDocuments(opts: { testo?: string; tipo?: DocumentKind; pagina: number; urns?: string[] }): Promise<{
     rows: { id: string; reference: string; title: string; kind: DocumentKind }[];
     total: number;
   }> {
     const like = opts.testo?.trim() ? `%${opts.testo.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
     const where = `FROM documents d JOIN vig ON vig.document_id = d.id
-       WHERE ($2::varchar IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.title ILIKE $3 OR d.reference ILIKE $3)`;
-    const params = [todayRome(), opts.tipo ?? null, like];
+       WHERE ($2::varchar IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.title ILIKE $3 OR d.reference ILIKE $3)
+         AND ($4::text[] IS NULL OR lower(d.normattiva_urn) = ANY($4))`;
+    const params = [todayRome(), opts.tipo ?? null, like, opts.urns ? opts.urns.map((u) => u.toLowerCase()) : null];
     const [{ n }] = (await this.ds.query(`WITH vig AS (${VIGENTI}) SELECT count(*)::int AS n ${where}`, params)) as { n: number }[];
     const rows = (await this.ds.query(
       `WITH vig AS (${VIGENTI}) SELECT d.id, d.reference, d.title, d.kind ${where}
-       ORDER BY d.kind, d.title, d.id LIMIT ${LIST_PAGE} OFFSET $4`,
+       ORDER BY d.kind, d.title, d.id LIMIT ${LIST_PAGE} OFFSET $5`,
       [...params, (Math.max(1, opts.pagina) - 1) * LIST_PAGE],
     )) as { id: string; reference: string; title: string; kind: DocumentKind }[];
     return { rows, total: n };
+  }
+
+  /** Documento Normattiva con questo URN (anche archiviato), null se assente. */
+  async lawByUrn(urn: string): Promise<{ id: string; reference: string; title: string; archived: boolean } | null> {
+    const [row] = (await this.ds.query(
+      `SELECT id, reference, title, archived_at IS NOT NULL AS archived FROM documents WHERE lower(normattiva_urn) = lower($1) LIMIT 1`,
+      [urn],
+    )) as { id: string; reference: string; title: string; archived: boolean }[];
+    return row ?? null;
+  }
+
+  /** Documenti vigenti oggi: tipo e URN (per i conteggi del catalogo in norme_elenco). */
+  async vigentiOverview(): Promise<{ kind: DocumentKind; urn: string | null }[]> {
+    return (await this.ds.query(`WITH vig AS (${VIGENTI}) SELECT d.kind, d.normattiva_urn AS urn FROM documents d JOIN vig ON vig.document_id = d.id`, [
+      todayRome(),
+    ])) as { kind: DocumentKind; urn: string | null }[];
   }
 
   /**
@@ -618,9 +637,19 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** Voci del catalogo per il tipo dell'ente senza documento (archiviate comprese) messe in coda. */
-  async enqueueCatalog(): Promise<number> {
+  /** Catalogo per il tipo di ente configurato; tutto il catalogo se il tipo non è impostato. */
+  async catalogForEnte(): Promise<LawCatalogEntry[]> {
+    const tipo = await this.enteTipo();
+    return tipo ? catalogFor(tipo) : [...LAW_CATALOG];
+  }
+
+  private async enteTipo(): Promise<EnteTipo | undefined> {
     const [row] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [ENTE_KEY])) as { value: { tipo?: EnteTipo } | null }[];
-    const tipo = row?.value?.tipo;
+    return row?.value?.tipo;
+  }
+
+  async enqueueCatalog(): Promise<number> {
+    const tipo = await this.enteTipo();
     if (!tipo) return 0;
     const have = new Set(
       ((await this.ds.query(`SELECT normattiva_urn FROM documents WHERE normattiva_urn IS NOT NULL`)) as { normattiva_urn: string }[]).map(

@@ -59,7 +59,7 @@ describe('AssistantService', () => {
     expect(res).toEqual({ reply: 'Ciao', steps: [] });
     expect(requests[0]!.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('27/11/2026') });
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
-    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'fonti_vigenti']);
+    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi e articolo') });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringMatching(/Premesse[^]*fonti_vigenti/) });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('mancanti') });
@@ -128,7 +128,7 @@ describe('AssistantService', () => {
   it('gateway giù: nessuno strumento, avviso nel prompt', async () => {
     const { llm, requests } = fakeLlm([text('Il DB non è disponibile.')]);
     await new AssistantService(llm, fakeTinn({ listQueries: vi.fn().mockRejectedValue(new Error('giù')) })).chat(ask, 'u', now);
-    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'fonti_vigenti']);
+    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('non è raggiungibile') });
   });
 

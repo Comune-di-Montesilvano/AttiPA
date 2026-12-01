@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { NORMATTIVA_SCARICA } from '../norme/norme-tools.js';
 import { McpServer, createMcpHandler, fromJsonSchema, type McpHttpHandler, type McpRequestContext } from '@modelcontextprotocol/server';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -54,7 +55,10 @@ export class McpService implements OnModuleDestroy {
         {
           description: t.description,
           inputSchema: fromJsonSchema<Record<string, unknown>>(t.parameters),
-          annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+          annotations:
+            t.name === NORMATTIVA_SCARICA
+              ? { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+              : { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         },
         async (args: Record<string, unknown>) => {
           const out = await this.tools.run(toolset, t.name, args ?? {}, profile);

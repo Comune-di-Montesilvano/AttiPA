@@ -1,7 +1,10 @@
 import { HttpException, Injectable } from '@nestjs/common';
-import { DEFAULT_CONTEXT_PROFILE, type AssistantStep, type ContextProfile, type DocumentKind } from '@attipa/shared-types';
+import { DEFAULT_CONTEXT_PROFILE, LAW_AREAS, type AssistantStep, type ContextProfile, type DocumentKind, type LawArea } from '@attipa/shared-types';
 import type { ToolOutcome } from '../tools/tinn-tools.service.js';
 import type { ChunkScope } from './chunks.js';
+import { estremiKey, parseEstremi, titleWords, type ResolveQuery } from './estremi.js';
+import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
+import type { NormattivaCandidate } from './normattiva.client.js';
 import { parseToolDate } from './lookup.js';
 import { LIST_PAGE, NormeService } from './norme.service.js';
 import {
@@ -11,7 +14,11 @@ import {
   NORME_CERCA,
   NORME_ELENCO,
   NORME_INDICE,
+  NORMATTIVA_SCARICA,
+  ESTREMI_MAX,
   SEARCH_KINDS,
+  areasForModel,
+  missingForModel,
   articleForModel,
   listForModel,
   outlineForModel,
@@ -65,10 +72,32 @@ function date(args: Record<string, unknown>): string | undefined {
   return d;
 }
 
+/** Attesa complessiva di normattiva_scarica (risoluzione + download): oltre, la legge resta in coda. */
+export const SCARICA_WAIT_MS = 60_000;
+const CANDIDATES_SHOWN = 5;
+const UNREACHABLE = 'Normattiva non raggiungibile: riprova più tardi.';
+const candidateLine = (c: NormattivaCandidate): string => `${c.urn} | ${c.estremi} | ${c.titolo.length > 60 ? `${c.titolo.slice(0, 60).trimEnd()}…` : c.titolo}`;
+
+function flag(args: Record<string, unknown>, name: string): boolean {
+  const v = args[name];
+  return v === true || v === 'true';
+}
+
+function area(args: Record<string, unknown>): LawArea | undefined {
+  const a = text(args, 'area', { required: false, max: 40 });
+  if (a !== undefined && !LAW_AREAS.some((x) => x.value === a)) {
+    throw new Error(`parametro area: «${a}» non valida (${LAW_AREAS.map((x) => x.value).join(', ')})`);
+  }
+  return a as LawArea | undefined;
+}
+
 /** Strumenti norme per assistente e MCP: argomenti del modello → NormeService → JSON entro il profilo. */
 @Injectable()
 export class NormeToolsService {
-  constructor(private readonly norme: NormeService) {}
+  constructor(
+    private readonly norme: NormeService,
+    private readonly queue: LawQueueService,
+  ) {}
 
   /** Esegue uno strumento; ogni errore diventa testo per il modello, mai un'eccezione. */
   async run(name: string, args: Record<string, unknown>, profile: ContextProfile = DEFAULT_CONTEXT_PROFILE): Promise<ToolOutcome> {
@@ -103,20 +132,104 @@ export class NormeToolsService {
         step.rows = 1;
         return { text: outlineForModel(doc, nodes, sezione, profile), step };
       }
-      if (name === NORME_ELENCO) {
-        const testo = text(args, 'testo', { required: false, max: 100 });
-        const tipo = kind(args);
-        const pagina = positive(args, 'pagina') ?? 1;
-        step.params = { ...(testo ? { testo } : {}), ...(tipo ? { tipo } : {}), pagina };
-        const { rows, total } = await this.norme.listDocuments({ ...(testo ? { testo } : {}), ...(tipo ? { tipo } : {}), pagina });
-        step.rows = rows.length;
-        return { text: listForModel(rows, total, pagina, LIST_PAGE), step };
-      }
+      if (name === NORME_ELENCO) return await this.elenco(args, step);
+      if (name === NORMATTIVA_SCARICA) return await this.scarica(args, step);
       throw new Error(`strumento inesistente: ${name}`);
     } catch (e) {
       step.error = e instanceof HttpException || e instanceof Error ? e.message : String(e);
       return { text: JSON.stringify({ error: step.error }), step };
     }
+  }
+
+  private async elenco(args: Record<string, unknown>, step: AssistantStep): Promise<ToolOutcome> {
+    const testo = text(args, 'testo', { required: false, max: 100 });
+    const tipo = kind(args);
+    const materia = area(args);
+    const anche = flag(args, 'anche_da_scaricare');
+    const pagina = positive(args, 'pagina') ?? 1;
+    step.params = {
+      ...(testo ? { testo } : {}),
+      ...(tipo ? { tipo } : {}),
+      ...(materia ? { area: materia } : {}),
+      ...(anche ? { anche_da_scaricare: true } : {}),
+      pagina,
+    };
+    const needCatalog = anche || materia !== undefined || (!testo && !tipo);
+    const [catalog, present] = needCatalog ? await Promise.all([this.norme.catalogForEnte(), this.norme.vigentiOverview()]) : [[], []];
+    if (!testo && !tipo && !materia) {
+      step.rows = present.length;
+      return { text: areasForModel(present, catalog, anche), step };
+    }
+    const entries = materia ? catalog.filter((e) => e.aree.includes(materia)) : catalog;
+    const { rows, total } = await this.norme.listDocuments({
+      ...(testo ? { testo } : {}),
+      ...(tipo ? { tipo } : {}),
+      ...(materia ? { urns: entries.map((e) => e.urn) } : {}),
+      pagina,
+    });
+    step.rows = rows.length;
+    const out = listForModel(rows, total, pagina, LIST_PAGE);
+    if (!anche || (tipo && tipo !== 'legge')) return { text: out, step };
+    const have = new Set(present.map((d) => d.urn?.toLowerCase()).filter(Boolean));
+    const words = testo?.toLowerCase();
+    const missing = entries.filter(
+      (e) => !have.has(e.urn.toLowerCase()) && (!words || e.titolo.toLowerCase().includes(words) || e.estremi.toLowerCase().includes(words)),
+    );
+    return { text: JSON.stringify({ ...(JSON.parse(out) as object), da_scaricare: missingForModel(missing.slice(0, LIST_PAGE)) }), step };
+  }
+
+  /** Estremi → lavoro `risolvi` → un solo candidato vigente → lavoro `scarica`, entro SCARICA_WAIT_MS. */
+  private async scarica(args: Record<string, unknown>, step: AssistantStep): Promise<ToolOutcome> {
+    const raw = text(args, 'estremi', { required: true, min: 2, max: ESTREMI_MAX })!;
+    step.params = { estremi: raw };
+    const deadline = Date.now() + SCARICA_WAIT_MS;
+    const left = () => Math.max(0, deadline - Date.now());
+    const query: ResolveQuery = parseEstremi(raw) ?? { titolo: titleWords(raw) };
+    const answer = (body: Record<string, unknown>): ToolOutcome => {
+      if (typeof body['error'] === 'string') step.error = body['error'];
+      return { text: JSON.stringify(body), step };
+    };
+    const r = await this.queue.wait(
+      await this.queue.enqueue({ azione: 'risolvi', chiave: estremiKey(query), richiesta: { ...query }, origine: 'assistente', richiestoDa: 'assistente' }),
+      left(),
+    );
+    if (r.stato !== 'fatto') return answer(this.notDone(r));
+    const candidati = ((r.esito?.['candidati'] ?? []) as NormattivaCandidate[]).slice(0, CANDIDATES_SHOWN);
+    if (!candidati.length) return answer({ esito: 'Nessun atto trovato su Normattiva con questi estremi.' });
+    if ('titolo' in query) {
+      return answer({
+        esito: 'Nessun atto scaricato: candidati per parole del titolo.',
+        candidati: candidati.map(candidateLine),
+        nota: 'Richiamare normattiva_scarica con l\'URN del candidato giusto.',
+      });
+    }
+    const vigenti = candidati.filter((c) => c.vigente);
+    if (!vigenti.length) return answer({ esito: 'Abrogato: non scaricabile.' });
+    if (vigenti.length > 1) {
+      return answer({ esito: 'Più atti con questi estremi: richiamare con l\'URN di quello giusto.', candidati: vigenti.map(candidateLine) });
+    }
+    const c = vigenti[0]!;
+    const present = await this.norme.lawByUrn(c.urn);
+    if (present && !present.archived) return answer({ esito: `Già presente: ${present.reference || c.estremi} — ${present.title}`, id: present.id });
+    const s = await this.queue.wait(
+      await this.queue.enqueue({ azione: 'scarica', chiave: c.urn, richiesta: { ref: c.urn }, origine: 'assistente', richiestoDa: 'assistente' }),
+      left(),
+    );
+    if (s.stato !== 'fatto') return answer(this.notDone(s));
+    step.rows = 1;
+    return answer({
+      esito: `Scaricata: ${c.estremi} — ${c.titolo}`,
+      id: s.esito?.['documentId'] ?? null,
+      nota: 'Articoli e ricerca per parole disponibili ora, per significato quando gli embedding sono pronti.',
+    });
+  }
+
+  private notDone(s: LawJobStatus): Record<string, unknown> {
+    if (s.stato === 'errore') {
+      const status = Number(s.esito?.['status']);
+      return { error: !status || status >= 500 ? UNREACHABLE : (s.errore ?? UNREACHABLE) };
+    }
+    return { esito: s.posizione ? `In coda, posizione ${s.posizione}: riprova tra qualche minuto.` : 'In corso: riprova tra qualche minuto.' };
   }
 
   private async cerca(args: Record<string, unknown>, profile: ContextProfile, step: AssistantStep): Promise<ToolOutcome> {
