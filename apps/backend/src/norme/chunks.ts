@@ -47,7 +47,8 @@ const NOTE_REF_RE = /\(\(\d+\)\)|\(\d+\)/g;
 /** Articolo che contiene solo la nota di abrogazione: «((ARTICOLO ABROGATO DAL …))». */
 function isRepealed(text: string): boolean {
   const t = text.replace(NOTE_REF_RE, '').trim();
-  return t.length < 400 && t.startsWith('((') && t.endsWith('))') && /abrogat/i.test(t) && t.indexOf('))') === t.length - 2;
+  // Una sola nota: nessuna chiusura «))» prima di quella finale.
+  return t.length < 400 && t.startsWith('((') && t.endsWith('))') && /abrogat/i.test(t) && !t.slice(0, -2).includes('))');
 }
 
 /** Frasi di un paragrafo troppo lungo; una frase oltre il limite si taglia a misura. */
