@@ -1,128 +1,146 @@
-# Catalogo delle leggi e leggi a richiesta — design
+# Catalogo delle leggi e contesto delle norme per il modello — design
 
-Data: 2026-12-01. Parte dal gateway sulle API Open Data di Normattiva (PR #29). Le scelte marcate
-**[scelta di Claude]** sono correggibili dall'utente.
+Data: 2026-12-01. Parte dal gateway sulle API Open Data di Normattiva (PR #29). Rivisto dopo una revisione separata
+centrata su **cosa arriva nel contesto del modello**. Le scelte marcate **[scelta di Claude]** sono correggibili.
 
 ## Perché
 
 AttiPA deve poter scrivere e rivedere qualsiasi testo di un ente (determine, delibere, ordinanze, regolamenti e loro
-revisioni, PEG, pareri…). Oggi le leggi si aggiungono a mano una per URN: l'assistente conosce solo quelle poche. Il
-perimetro del contesto lo decide il modello, atto per atto: AttiPA deve **avere a disposizione** le leggi che servono a
-un ente locale e saper **procurarsi le altre** quando una domanda esce da quel perimetro (es. parere su una materia di
-un altro tipo di ente).
+revisioni, bandi, PEG, pareri, lettere…). Il perimetro del contesto lo decide il modello, atto per atto. Servono due
+cose: **avere a disposizione** le leggi utili a un ente locale (e potersi procurare le altre) e **non riempire il
+contesto** con testo che in un caso normale nessuno guarda (es. i ~38 allegati del codice appalti in un affidamento
+ordinario). Il modello può essere locale e piccolo: il contesto è la risorsa scarsa, non lo spazio su disco.
 
 ## Obiettivi
 
-1. **Catalogo delle leggi** fornito con il software: atti statali **vigenti** rilevanti per gli enti locali, per tutti i
-   tipi di ente (comune, provincia, città metropolitana, unione), con area e tipi d'atto in cui servono.
-2. **Scaricamento automatico** delle leggi del catalogo che riguardano il tipo dell'ente, alla configurazione e quando il
-   catalogo cresce con un aggiornamento del software. Nessuna spunta: l'admin vede lo stato e può scaricare anche quelle
-   degli altri tipi di ente.
-3. **Strumenti dell'assistente** per vedere quali leggi ci sono e per scaricarne una vigente non presente.
-4. **Aggiornamento giornaliero** di tutte le leggi presenti usando «atti aggiornati tra due date», non un download per
-   legge.
-5. Legge abrogata: resta per le date precedenti all'abrogazione, sparisce dopo.
+1. **Catalogo delle leggi** nel software: atti statali **vigenti** utili agli enti locali, per tutti i tipi di ente,
+   con le aree di materia. Scaricati automaticamente quelli del tipo dell'ente.
+2. **Contesto su richiesta**: la ricerca restituisce estratti brevi del corpo delle leggi; testo intero, allegati, norme
+   transitorie e parti rare solo quando il modello li chiede.
+3. **Strumenti** con cui il modello sceglie il perimetro (elenco, indice di una legge, ricerca limitata a certe leggi) e
+   si procura una legge vigente che manca.
+4. **Aggiornamento giornaliero** solo delle leggi modificate su Normattiva; legge abrogata esclusa.
 
 ## Non obiettivi
 
-- Tutto il vigente di Normattiva (~82.000 atti, di cui ~72.000 mai modificati, in gran parte atti puntuali: regi
-  decreti, DPR su singoli enti, ratifiche): troppo rumore e ore di embedding per testi mai usati.
-- Atti abrogati: né nel catalogo né scaricabili dall'assistente (decisione dell'utente).
-- Leggi regionali (non su Normattiva: restano caricabili come file), normativa UE, circolari, prassi, giurisprudenza.
-- Scelta manuale «attiva / disattiva» delle singole leggi (decisione dell'utente: decide il modello).
+- **Versioni passate**: sempre e solo il testo vigente oggi. Gli atti passati non si revisionano, al massimo si usano
+  come base (decisione dell'utente). Il parametro `data` degli strumenti norme resta per i regolamenti dell'ente.
+- Atti abrogati, leggi regionali (caricabili come file), normativa UE, circolari, giurisprudenza.
+- Tutto il vigente di Normattiva (~82.000 atti, in gran parte atti puntuali).
+- Scelta manuale «attiva / disattiva» delle singole leggi.
+- Intervista iniziale dell'assistente: progetto successivo (vedi in fondo).
 
 ## Anti-obiettivi
 
-- Una legge abrogata che continua a comparire come vigente.
-- L'assistente che manda a Normattiva testo della conversazione o dati delle pratiche.
-- Lo scaricamento del catalogo che blocca il gateway per ore alle richieste interattive.
-- Un URN del catalogo che punta all'atto sbagliato.
+- Allegati o norme transitorie che entrano nel contesto di un atto ordinario senza che il modello li abbia chiesti.
+- Una legge grande che occupa tutti i risultati di una ricerca.
+- Strumenti che restituiscono decine di migliaia di caratteri (limite attuale 15.000 per risposta).
+- Una legge abrogata che compare come vigente; un URN del catalogo che punta all'atto sbagliato.
+- Testo della conversazione o dati delle pratiche inviati a Normattiva.
 
 ## Numeri (API, 2026-12-01)
 
-Vigenti 82.046 (72.180 senza aggiornamenti + 9.866 aggiornati), abrogati 123.092. Collezioni: 2.939 decreti
-legislativi, 257 testi unici, 40 codici, 7.449 DL con leggi di conversione, 1.944 regolamenti governativi, 2.080
-ministeriali. Un download per atto: 12–25 s (TUEL 12 s, codice civile 26 s). Catalogo atteso: **300–800 atti**.
+Vigenti 82.046 (72.180 mai modificati + 9.866 modificati), abrogati 123.092. Un download: 12–25 s. Catalogo atteso:
+alcune centinaia di atti; **la dimensione del catalogo non pesa sul contesto**: pesa solo ciò che la ricerca restituisce.
 
 ## Approcci considerati
 
-1. **Catalogo curato nel codice + scaricamento a richiesta per estremi** (scelto). Insieme di base controllato,
-   allargabile dal modello quando serve.
-2. Tutto il vigente con le collezioni precompilate di Normattiva: niente da curare, ma 82.000 atti, > 1 milione di
-   passaggi da indicizzare, ricerca rumorosa.
-3. Solo a richiesta, senza catalogo: leggero, ma la ricerca nel testo non trova ciò che non è stato ancora scaricato e
-   ogni prima domanda attende ~20 s.
+1. **Catalogo curato + regole di recupero + scaricamento per estremi** (scelto).
+2. Tutto il vigente con le collezioni di Normattiva: niente da curare, ricerca rumorosa, ore di embedding inutili.
+3. Solo a richiesta senza catalogo: la ricerca non trova ciò che non è stato scaricato.
 
-La ricerca di Normattiva via API ordina per data, non per pertinenza («incentivi funzioni tecniche» → 4.292 atti, i
-più recenti per primi): non serve a scoprire la legge giusta. Il modello conosce gli estremi delle leggi che vuole
-citare; lo strumento principale è quindi lo **scaricamento per estremi**, la ricerca per parole del **titolo** solo come
-aiuto.
+La ricerca di Normattiva via API ordina per data, non per pertinenza: lo strumento verso Normattiva lavora per
+**estremi** (il modello sa quale legge citare); se gli estremi non bastano, propone fino a 5 candidati per titolo.
 
 ## Design
 
-### Catalogo (`norme/law-catalog.ts`, dati nel codice)
+### 1. Cosa arriva al modello
 
-Voce: `key`, `urn` (verificato con `dettaglio-atto-urn`), `titolo` breve, `estremi` (es. «D.Lgs. 18/08/2000, n.
-267»), `aree` (ordinamento, contabilità e bilancio, personale, contratti pubblici, trasparenza e anticorruzione,
-digitale e privacy, procedimento, tributi ed entrate, urbanistica ed edilizia, ambiente, polizia locale e
-sicurezza, servizi sociali, istruzione, cultura e turismo, commercio e attività produttive, protezione civile,
-mobilità e trasporti, patrimonio, società partecipate, elezioni e anagrafe), `tipiAtto` (determina, delibera,
-ordinanza, decreto, regolamento, PEG/piani, parere, contratto), `enti`: per tipo di ente `base` o `—`.
+- Un solo budget, `NORME_CONTEXT_CHARS` (default 6.000 **[scelta di Claude]**), rispettato da tutti gli strumenti norme.
+- `norme_cerca`: **5 risultati** di ~600–700 caratteri: estratto attorno alle parole cercate (`ts_headline`) con legge,
+  articolo e comma; mai il testo intero. Riga finale «trovato anche in: Codice civile (4), D.Lgs. 152/2006 (2)» e
+  «N passaggi pertinenti in allegati/transitorie: usa `includi`».
+- `norme_articolo`: articolo intero se entra nel budget; altrimenti elenco dei commi con la prima riga e lettura per
+  `comma` o `parte`.
+- `norme_indice`: struttura di una legge (Parti/Titoli/Capi, elenco degli allegati con titolo), solo il primo livello
+  senza `sezione`, < 2.000 caratteri.
+- `norme_elenco`: senza filtri conteggi per area (< 1.500 caratteri); con `area` o `testo` righe «chiave | estremi |
+  titolo breve», max 25, con `pagina`; voci del catalogo non scaricate solo con `anche_da_scaricare`.
 
-Compilazione: ricerca per area sulle fonti ufficiali (Normattiva, GU, siti ministeriali), poi script che verifica
-ogni URN sull'API (atto trovato, vigente, tipo/data/numero coincidenti) e fallisce se uno non torna. Un test CI
-controlla la forma (URN validi, chiavi uniche, aree e tipi noti).
+### 2. Granularità e perimetro predefinito
 
-### Scaricamento in coda (backend)
+- Ogni passaggio ha `ambito` (`corpo`, `allegato`, `transitorie`, `abrogato`) e, se in un allegato, l'etichetta
+  (`II.14`). Regole uguali per tutte le leggi: titolo che inizia con «Allegato» → allegato; Parte/Titolo/Capo o rubrica
+  con «disposizioni transitorie», «disposizioni finali», «abrogazioni» → transitorie; articolo il cui testo è solo
+  «abrogato» o `((…))` vuoto → abrogato.
+- **Ricerca predefinita: solo `corpo`** (decisione dell'utente: tutto il resto su richiesta, nessuna eccezione per
+  legge). `includi: ["allegati","transitorie"]` le aggiunge; una domanda che nomina «allegato X» o «disposizioni
+  transitorie» le include da sola. I passaggi `abrogato` non escono mai. Le esclusioni sono nella `WHERE` (non
+  consumano i candidati); il conteggio degli esclusi pertinenti è una query full-text separata.
+- Correzioni: `relevel()` emette gli allegati come `##`; in `chunks.ts` un titolo «Allegato» azzera parte e sezione;
+  gli articoli si individuano per (allegato, articolo). `norme_articolo {documento, articolo, allegato?, comma?, parte?}`.
 
-- Tabella `law_imports` (`urn`, `origine` catalogo|assistente|admin, `stato` in coda|scaricata|errore|abrogata,
-  `tentativi`, `ultimo_errore`, date). Un worker nel processo del backend scarica **una legge alla volta**; tra due
-  download una richiesta interattiva (admin o assistente) passa avanti.
-- All'avvio e dopo ogni aggiornamento del software: le voci del catalogo per il tipo dell'ente non ancora presenti
-  vanno in coda. Errori: nuovi tentativi con attesa crescente, poi «errore» visibile all'admin.
-- Pagina admin «Catalogo leggi»: per area, stato di ogni legge, avanzamento della coda, pulsanti «scarica anche gli
-  altri tipi di ente», «riprova errori»; l'aggiunta per URN resta.
+### 3. Ordinamento della ricerca
 
-### Aggiornamento giornaliero
+RRF come oggi × peso per legge (catalogo > scaricata dall'assistente **[scelta di Claude]**), poi **max 2 risultati per
+legge**, poi i passaggi «solo significato» al massimo 2 e sopra una soglia di somiglianza. Parametro `leggi` (chiavi
+o estremi) per limitare la ricerca al perimetro scelto dal modello.
 
-`ricerca/aggiornati` dal giorno dell'ultimo controllo (intervalli ≤ 12 mesi, ≤ 7.000 atti) → per le sole leggi presenti
-nell'elenco: download e confronto sha256 come oggi. Legge risultata abrogata (dettaglio atto o classe del
-provvedimento) → `abrogata_dal` sul documento: la ricerca e `norme_articolo` la escludono per le date successive.
-Una volta a settimana controllo completo di sicurezza **[scelta di Claude]** (le API non dicono se «aggiornati» copre
-anche le abrogazioni).
+### 4. Catalogo (`norme/law-catalog.ts`)
 
-### Strumenti dell'assistente (e MCP)
+Voce: `key`, `urn`, `estremi`, `titolo` breve, `aree` (ordinamento, contabilità e bilancio, personale, contratti
+pubblici, trasparenza e anticorruzione, digitale e privacy, procedimento, tributi ed entrate, urbanistica ed edilizia,
+ambiente, polizia locale e sicurezza, servizi sociali, istruzione, cultura e turismo, commercio e attività produttive,
+protezione civile, mobilità e trasporti, patrimonio, società partecipate, elezioni e anagrafe), `enti` (tipi di ente
+per cui è di base). Niente «tipi d'atto»: non curabili in modo affidabile, la ricerca non li usa.
 
-- `norme_elenco {area?, tipo_atto?, testo?}` → leggi presenti: estremi, titolo, aree, vigente dal; più le voci di
-  catalogo non ancora scaricate (con stato). Serve al modello per scegliere il perimetro.
-- `normattiva_scarica {estremi}` → accetta URN o estremi («d.lgs. 152/2006», «legge 241/1990», «dpr 380/2001»):
-  conversione in URN con la tabella dei tipi, verifica sull'API (solo vigenti), poi scaricamento con priorità e
-  attesa fino a ~60 s; oltre, risponde «in coda, riprova tra poco». Origine «assistente», visibile all'admin.
-- `normattiva_cerca_titolo {parole}` → atti vigenti con quelle parole nel titolo (ricerca avanzata, max 10): aiuto
-  quando il modello non ricorda gli estremi.
-- Ai due strumenti verso Normattiva arrivano solo estremi o parole del titolo: descrizione e validazione
-  (lunghezza, caratteri) impediscono testo libero; istruzioni: mai nomi, importi o dati delle pratiche.
+Regole: un decreto-legge punta al DL (Normattiva vi riporta la conversione); gli atti puramente modificativi (es.
+D.Lgs. 209/2024) non sono voci. Compilazione con ricerca per area; uno script verifica ogni URN sull'API (trovato,
+vigente, tipo/data/numero coincidenti) e scrive l'esito con la data in un file del repo; si esegue a mano e prima di
+ogni rilascio, non in CI. La CI controlla solo la forma.
 
-### Gateway
+### 5. Normattiva: un'unica coda
 
-- `POST /resolve {estremi|urn}` → URN, titolo, vigente sì/no (dettaglio atto).
-- `POST /search-title {parole}` → lista atti vigenti (ricerca avanzata per titolo, `classeProvvedimento` vigenti).
-- `POST /updated {dal, al}` → atti aggiornati tra due date.
-- Stesso lock e stessi tempi del `/fetch`.
+- Tabella `law_imports` (urn, origine catalogo|assistente|admin|aggiornamento, stato, tentativi, ultimo errore). **Tutte**
+  le chiamate a Normattiva passano di qui, con un solo consumatore (`FOR UPDATE SKIP LOCKED`), priorità assistente >
+  admin > aggiornamento > catalogo. Attesa massima di una richiesta interattiva: il download in corso (tipico ≤ 26 s,
+  massimo 150 s).
+- All'avvio e dopo un aggiornamento del software: le voci del catalogo per il tipo dell'ente non presenti vanno in coda.
+- Pagina admin «Catalogo leggi»: per area, stato di ogni legge e della coda, «riprova errori»; aggiunta per URN; atti
+  scaricati dall'assistente evidenziati (archiviabili).
+
+### 6. Aggiornamento
+
+- Giornaliero: gateway `/updated` dal giorno dell'ultimo controllo riuscito con 2 giorni di sovrapposizione (≤ 12 mesi,
+  ≤ 7.000 atti); si riscaricano solo le leggi presenti nell'elenco; cursore salvato a giro completo.
+- Settimanale: solo controllo di stato (`/resolve`, 1–3 s per legge) per le abrogazioni. Da dove si legge
+  l'abrogazione (campo del dettaglio o classe del provvedimento) va verificato su un atto abrogato noto prima di
+  implementarlo. Legge abrogata → `abrogata_dal` sul documento, esclusa da ricerca e articoli.
+
+### 7. Strumenti verso Normattiva
+
+- `normattiva_scarica {estremi}`: URN o estremi («d.lgs. 152/2006», «legge 241/1990»). Il gateway `/resolve` cerca per
+  tipo + anno + numero (la data completa non serve); più atti → candidati, nessuna scelta a caso; estremi non
+  risolti → fino a 5 candidati per titolo. Solo atti vigenti. Coda con priorità, attesa fino a ~60 s, poi «in coda,
+  posizione N». Dopo il download: articoli e ricerca per parole subito, per significato quando gli embedding sono pronti.
+- Validazione: estremi con espressione regolare, parole del titolo ≤ 6 e ≤ 80 caratteri; descrizione e istruzioni:
+  mai nomi, importi o dati delle pratiche.
+- Gateway: `POST /resolve`, `POST /updated`, oltre a `/fetch`; stesso lock e stesso tempo massimo.
 
 ## Vincoli
 
-- Solo atti vigenti alla data della richiesta.
-- Unico servizio che esce verso Normattiva resta il gateway; nessun dato delle pratiche nelle richieste.
-- Licenza CC BY 4.0 con `NORMATTIVA_NOTICE` (già presente).
-- Embedding in coda come oggi: lo scaricamento del catalogo non aspetta il modello.
+- Solo atti vigenti oggi; licenza CC BY 4.0 con `NORMATTIVA_NOTICE`.
+- Unico servizio verso Normattiva: il gateway. Embedding in coda come oggi.
+- Misurare passaggi ed embedding del catalogo per il tipo dell'ente sulla macchina di destinazione prima del rilascio
+  (oggi ricerca vettoriale esatta senza indice: verificarne la latenza a decine di migliaia di passaggi).
 
 ## Lasciato al builder
 
-Nomi delle tabelle e dei campi, priorità della coda, forma della pagina admin, tabella di conversione estremi → URN
-(tipi atto Normattiva: `PLE` legge, `PLL` d.lgs., `PDL` d.l., `PPR` dpr, `PRD` r.d., …).
+Nomi di tabelle e campi, pesi e soglie esatte, forma della pagina admin, testo delle righe di suggerimento al modello.
 
-## Da decidere più avanti
+## Progetto successivo: intervista iniziale dell'assistente (decisione dell'utente: misto)
 
-- Leggi regionali: banca dati abruzzese (punto 15 del catalogo fonti).
-- Atti abrogati per pareri su fatti passati (oggi esclusi per scelta dell'utente).
+Prima della chat, tre domande a passi: **cosa vuoi fare** (scrivere / revisionare / parere), **tipo d'atto**
+(determina, delibera, ordinanza, regolamento, bando di gara, altro a testo libero: allegato di gara, lettera, CRE…),
+**testo di partenza** (caricalo / modello già caricato / nessuno). Poi l'assistente fa le domande specifiche
+(oggetto, settore, importo, procedura…) e sceglie il perimetro con gli strumenti di questo progetto. Design a parte.
