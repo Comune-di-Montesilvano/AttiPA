@@ -603,6 +603,8 @@ export class NormeService implements OnApplicationShutdown {
           createdBy: user.username,
           createdAt: new Date(),
           archivedAt: null,
+          origine: null,
+          abrogataDal: null,
         };
         await em.insert(Document, doc);
       }

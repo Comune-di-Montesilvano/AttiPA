@@ -37,4 +37,12 @@ export class Document {
 
   @Column({ name: 'archived_at', type: 'timestamptz', nullable: true })
   archivedAt!: Date | null;
+
+  /** Leggi Normattiva: chi l'ha fatta scaricare (catalogo, assistente, admin). */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  origine!: 'catalogo' | 'assistente' | 'admin' | null;
+
+  /** Data in cui la legge risulta abrogata su Normattiva: esclusa da ricerca e articoli. */
+  @Column({ name: 'abrogata_dal', type: 'date', nullable: true })
+  abrogataDal!: string | null;
 }
