@@ -11,13 +11,22 @@ export type ChatMessage =
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
   | { role: 'tool'; toolCallId: string; content: string };
 
+/** Parametro di uno strumento (sottoinsieme di JSON Schema). */
+export interface ToolParameter {
+  type: 'string' | 'number' | 'integer' | 'array';
+  description?: string;
+  enum?: string[];
+  /** Elementi di un parametro `array`. */
+  items?: { type: 'string'; enum?: string[] };
+}
+
 /** Strumento offerto al modello (parametri in JSON Schema). */
 export interface ToolDefinition {
   name: string;
   description: string;
   parameters: {
     type: 'object';
-    properties: Record<string, { type: 'string' | 'number'; description?: string; enum?: string[] }>;
+    properties: Record<string, ToolParameter>;
     required: string[];
   };
 }

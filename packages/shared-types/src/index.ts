@@ -83,6 +83,8 @@ export interface ApiTokenInfo {
   expiresAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Profilo di contesto degli strumenti norme; null = quello dell'assistente. */
+  contextProfile: ContextProfile | null;
 }
 
 /** GET /tokens */

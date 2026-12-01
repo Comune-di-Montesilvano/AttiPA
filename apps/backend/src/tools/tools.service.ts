@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { DEFAULT_CONTEXT_PROFILE, type ContextProfile } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
 import { FONTI_PREFIX, FONTI_TOOLS } from '../fonti/fonti-tools.js';
 import { FontiToolsService } from '../fonti/fonti-tools.service.js';
@@ -27,8 +28,9 @@ export class ToolsService {
     return { tinnAvailable: tinn.available, tools: [...tinn.tools, ...NORME_TOOLS, ...FONTI_TOOLS], tinn };
   }
 
-  run(toolset: Toolset, name: string, args: Record<string, unknown>): Promise<ToolOutcome> {
-    if (name.startsWith(NORME_PREFIX)) return this.norme.run(name, args);
+  /** `profile`: quanto testo delle norme mandare al modello (assistente o token MCP). */
+  run(toolset: Toolset, name: string, args: Record<string, unknown>, profile: ContextProfile = DEFAULT_CONTEXT_PROFILE): Promise<ToolOutcome> {
+    if (name.startsWith(NORME_PREFIX)) return this.norme.run(name, args, profile);
     if (name.startsWith(FONTI_PREFIX)) return this.fonti.run(name, args);
     if (toolset.tinn.tools.some((t) => t.name === name)) return this.tinn.run(toolset.tinn, name, args);
     const error = `strumento inesistente: ${name}`;

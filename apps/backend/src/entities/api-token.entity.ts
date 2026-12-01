@@ -1,3 +1,4 @@
+import type { ContextProfile } from '@attipa/shared-types';
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { User } from './user.entity.js';
 
@@ -43,4 +44,8 @@ export class ApiToken {
 
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true })
   revokedAt!: Date | null;
+
+  /** Profilo di contesto per gli strumenti norme; null = quello dell'assistente. */
+  @Column({ name: 'context_profile', type: 'jsonb', nullable: true })
+  contextProfile!: ContextProfile | null;
 }
