@@ -5,9 +5,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { DataSource, type Repository } from 'typeorm';
 import { ApiToken } from '../entities/api-token.entity.js';
-import type { ApiTokensResponse, AuthResponse, CreatedApiToken } from '@attipa/shared-types';
+import { ToolsService } from '../tools/tools.service.js';
+import type { ApiTokenInfo, ApiTokensResponse, AuthResponse, ContextProfile, CreatedApiToken } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 
 /** tinn-gateway finto: una query con un parametro numerico. Dati fittizi. */
@@ -149,7 +150,7 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
 
     const list = await rpcResult(await mcp(token, 'tools/list'));
     const tools = (list.result?.['tools'] ?? []) as { name: string; annotations?: { readOnlyHint?: boolean } }[];
-    expect(tools.map((t) => t.name).sort()).toEqual(['fonti_vigenti', 'norme_articolo', 'norme_cerca', 'tinn_info', 'tinn_storia_capitolo']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['fonti_vigenti', 'norme_articolo', 'norme_cerca', 'norme_elenco', 'norme_indice', 'tinn_info', 'tinn_storia_capitolo']);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
 
     const call = await rpcResult(await mcp(token, 'tools/call', { name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 10565 } }));
@@ -171,6 +172,50 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
     const bad = await mcp(token, 'tools/call', { name: 'tinn_storia_capitolo', arguments: {} });
     expect(bad.status).toBe(200);
     expect((await rpcResult(bad)).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("'CAPITOLO'") }] });
+  });
+
+  it('profilo di contesto: impostazione admin, profilo del token, ritorno al predefinito', async () => {
+    const adminJwt = (
+      (await (
+        await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'admin' }) })
+      ).json()) as AuthResponse
+    ).access_token;
+    const asAdmin = { Authorization: `Bearer ${adminJwt}` };
+    const put = (headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/assistant/impostazioni`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    expect((await put({ Authorization: `Bearer ${jwt}` }, { preset: 'piccolo' })).status).toBe(403);
+    const custom = await put(asAdmin, { preset: 'personalizzato', results: 50 });
+    expect(custom.status).toBe(200);
+    expect(((await custom.json()) as ContextProfile).results).toBe(10);
+    expect((await put(asAdmin, { preset: 'enorme' })).status).toBe(400);
+    expect((await put(asAdmin, { preset: 'piccolo' })).status).toBe(200);
+    expect(((await (await api('/assistant/impostazioni')).json()) as ContextProfile).preset).toBe('piccolo');
+
+    const run = vi.spyOn(app.get(ToolsService), 'run');
+    const lastPreset = () => (run.mock.calls.at(-1)![3] as ContextProfile).preset;
+    const call = (token: string) => mcp(token, 'tools/call', { name: 'norme_cerca', arguments: { domanda: 'principio del risultato' } });
+
+    const plain = await create('senza profilo');
+    expect(plain.contextProfile).toBeNull();
+    await call(plain.token);
+    expect(lastPreset()).toBe('piccolo');
+
+    const patch = (id: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${base}/tokens/${id}`, { method: 'PATCH', headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const big = await patch(plain.id, { contextProfile: { preset: 'grande' } });
+    expect(big.status).toBe(200);
+    expect(((await big.json()) as ApiTokenInfo).contextProfile?.preset).toBe('grande');
+    await call(plain.token);
+    expect(lastPreset()).toBe('grande');
+    expect((await patch(plain.id, { contextProfile: null })).status).toBe(200);
+    await call(plain.token);
+    expect(lastPreset()).toBe('piccolo');
+    expect((await patch(plain.id, { contextProfile: { preset: 'grande' } }, asAdmin)).status).toBe(404);
+
+    const withProfile = await api('/tokens', { method: 'POST', body: JSON.stringify({ name: 'con profilo', days: 7, contextProfile: { preset: 'medio' } }) });
+    expect(((await withProfile.json()) as CreatedApiToken).contextProfile?.preset).toBe('medio');
+    run.mockRestore();
+    await app.get(DataSource).query(`DELETE FROM app_settings WHERE key = 'assistente.contesto'`);
   });
 
   it('token scaduto → 401', async () => {

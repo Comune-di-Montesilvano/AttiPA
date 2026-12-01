@@ -1,3 +1,4 @@
+import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import { describe, expect, it, vi } from 'vitest';
 import type { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { NormeToolsService } from '../norme/norme-tools.service.js';
@@ -25,20 +26,20 @@ describe('ToolsService', () => {
   it('strumenti Tinn e norme insieme', async () => {
     const ts = await setup().svc.toolset();
     expect(ts.tinnAvailable).toBe(true);
-    expect(ts.tools.map((t) => t.name)).toEqual(['tinn_info', 'norme_cerca', 'norme_articolo', 'fonti_vigenti']);
+    expect(ts.tools.map((t) => t.name)).toEqual(['tinn_info', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'fonti_vigenti']);
   });
 
   it('tinn-gateway giù: restano gli strumenti norme', async () => {
     const ts = await setup(false).svc.toolset();
     expect(ts.tinnAvailable).toBe(false);
-    expect(ts.tools.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'fonti_vigenti']);
+    expect(ts.tools.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'fonti_vigenti']);
   });
 
   it('instradamento per prefisso; nome sconosciuto → errore per il modello', async () => {
     const { svc, tinn, norme, fonti } = setup();
     const ts = await svc.toolset();
     expect((await svc.run(ts, 'norme_cerca', { domanda: 'x' })).text).toBe('{"norme":1}');
-    expect(norme.run).toHaveBeenCalledWith('norme_cerca', { domanda: 'x' });
+    expect(norme.run).toHaveBeenCalledWith('norme_cerca', { domanda: 'x' }, DEFAULT_CONTEXT_PROFILE);
     expect((await svc.run(ts, 'tinn_info', {})).text).toBe('{"tinn":1}');
     expect(tinn.run).toHaveBeenCalledWith(ts.tinn, 'tinn_info', {});
     expect((await svc.run(ts, 'fonti_vigenti', { area: 'bilancio' })).text).toBe('{"fonti":1}');

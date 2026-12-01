@@ -1,6 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Request } from '@nestjs/common';
-import type { ApiTokensResponse, CreatedApiToken, JwtOperatorPayload } from '@attipa/shared-types';
-import { CreateTokenDto } from './dto/create-token.dto.js';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Request } from '@nestjs/common';
+import type { ApiTokenInfo, ApiTokensResponse, CreatedApiToken, JwtOperatorPayload } from '@attipa/shared-types';
+import { CreateTokenDto, TokenContextDto } from './dto/create-token.dto.js';
 import { TokensService } from './tokens.service.js';
 
 /** Token personali dell'operatore loggato (ognuno vede e revoca solo i propri). */
@@ -15,7 +15,12 @@ export class TokensController {
 
   @Post()
   create(@Body() dto: CreateTokenDto, @Request() req: { user: JwtOperatorPayload }): Promise<CreatedApiToken> {
-    return this.tokens.create(req.user.username, dto.name, dto.days);
+    return this.tokens.create(req.user.username, dto.name, dto.days, new Date(), dto.contextProfile ?? null);
+  }
+
+  @Patch(':id')
+  setContext(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: TokenContextDto, @Request() req: { user: JwtOperatorPayload }): Promise<ApiTokenInfo> {
+    return this.tokens.setContextProfile(req.user.username, id, dto.contextProfile);
   }
 
   @Delete(':id')

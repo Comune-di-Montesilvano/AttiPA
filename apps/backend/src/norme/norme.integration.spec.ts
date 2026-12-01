@@ -5,8 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchHit, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
+import { CHUNKER_VERSION } from './chunks.js';
 
 /** Legge finta servita dal gateway finto. Testi fittizi. */
 interface FakeLaw {
@@ -314,19 +315,19 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     const v = await upload(admin);
     await publish(v.body.id, '2025-05-01');
     await idle();
-    const cerca = (q: string, extra = '') => api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent(q)}${extra}`, operator);
+    const cerca = (q: string, extra = '') => api<NormaSearchResult>(`/norme/cerca?q=${encodeURIComponent(q)}${extra}`, operator);
 
     const words = await cerca('ripartizione del fondo');
     expect(words.status).toBe(200);
-    expect(words.body.find((h) => h.documentId === v.body.documentId)).toMatchObject({ documentId: v.body.documentId, article: '4', heading: 'Art. 4 – Fondo', kind: 'regolamento', validFrom: '2025-05-01' });
+    expect(words.body.hits.find((h) => h.documentId === v.body.documentId)).toMatchObject({ documentId: v.body.documentId, article: '4', heading: 'Art. 4 – Fondo', kind: 'regolamento', validFrom: '2025-05-01' });
 
     // Nessuna parola in comune: lo trova solo il vettore (finto) di «compensi tecnici» = «incentivi».
     const meaning = await cerca('compensi tecnici');
-    expect(meaning.body.some((h) => h.documentId === v.body.documentId && h.article === '5')).toBe(true);
+    expect(meaning.body.hits.some((h) => h.documentId === v.body.documentId && h.article === '5')).toBe(true);
 
-    expect((await cerca('ripartizione del fondo', '&data=2025-04-01')).body.some((h) => h.documentId === v.body.documentId)).toBe(false);
-    expect((await cerca('ripartizione del fondo', '&kind=legge')).body.some((h) => h.documentId === v.body.documentId)).toBe(false);
-    expect((await cerca('fondo', '&limit=1')).body).toHaveLength(1);
+    expect((await cerca('ripartizione del fondo', '&data=2025-04-01')).body.hits.some((h) => h.documentId === v.body.documentId)).toBe(false);
+    expect((await cerca('ripartizione del fondo', '&kind=legge')).body.hits.some((h) => h.documentId === v.body.documentId)).toBe(false);
+    expect((await cerca('fondo', '&limit=1')).body.hits).toHaveLength(1);
 
     const odd = await cerca('"il" & : " ) (');
     expect(odd.status).toBe(200);
@@ -336,19 +337,19 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
   it('ricerca senza embedding (endpoint giù): solo parole, nessun errore', async () => {
     fake.embedDown = true;
-    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
+    const r = await api<NormaSearchResult>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
     expect(r.status).toBe(200);
-    expect(r.body.some((h) => h.article === '4')).toBe(true);
+    expect(r.body.hits.some((h) => h.article === '4')).toBe(true);
   });
 
   it('chunk di un altro modello (dimensione diversa) esclusi dal coseno, senza errori', async () => {
     const { DataSource } = await import('typeorm');
     const ds = app.get(DataSource);
     await ds.query(`UPDATE document_chunks SET embedding = '[1,0]'::vector, embedding_model = 'vecchio' WHERE ordinal = 0`);
-    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('compensi tecnici')}`, operator);
+    const r = await api<NormaSearchResult>(`/norme/cerca?q=${encodeURIComponent('compensi tecnici')}`, operator);
     expect(r.status).toBe(200);
     // L'art. 5 si trova solo col vettore: un errore di dimensione farebbe ripiegare sul full-text.
-    expect(r.body.some((h) => h.article === '5' && h.text.includes('consuntivo'))).toBe(true);
+    expect(r.body.hits.some((h) => h.article === '5' && h.text.includes('consuntivo'))).toBe(true);
     expect((await post<{ chunks: number }>('/norme/embedding/ricalcola', admin)).body.chunks).toBeGreaterThan(0);
     await idle();
     const [{ n }] = (await ds.query(`SELECT count(*)::int AS n FROM document_chunks WHERE embedding_model IS DISTINCT FROM 'emb'`)) as { n: number }[];
@@ -358,10 +359,10 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
   it('endpoint embedding lento: la ricerca ripiega sulle parole senza aspettare', async () => {
     fake.queryEmbedDelayMs = 5000;
     const start = Date.now();
-    const r = await api<NormaSearchHit[]>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
+    const r = await api<NormaSearchResult>(`/norme/cerca?q=${encodeURIComponent('funzioni tecniche')}`, operator);
     expect(r.status).toBe(200);
     expect(Date.now() - start).toBeLessThan(2000);
-    expect(r.body.some((h) => h.article === '4')).toBe(true);
+    expect(r.body.hits.some((h) => h.article === '4')).toBe(true);
   });
 
   it('testo grande: pubblicato a lotti, chunk entro il limite, tutti con embedding', async () => {
@@ -472,12 +473,200 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
   });
 
   it('ricerca: come è stato trovato ogni passaggio', async () => {
-    const words = await svc.search('funzioni tecniche', {});
+    const { hits: words } = await svc.search('funzioni tecniche', {});
     expect(words.find((h) => h.article === '4' && h.title === 'Regolamento ricerca')?.matchedBy).toContain('parole');
     // Nessun passaggio contiene «compensi» e «tecnici»: tutti trovati solo per vicinanza.
-    const meaning = await svc.search('compensi tecnici', {});
+    const { hits: meaning } = await svc.search('compensi tecnici', {});
     expect(meaning.length).toBeGreaterThan(0);
     for (const h of meaning) expect(h.matchedBy).toEqual(['significato']);
+  });
+
+  describe('ricerca: perimetro e limiti', () => {
+    const URN_S = 'urn:nir:stato:legge:2000-04-04;4';
+    const URN_T = 'urn:nir:stato:legge:2000-05-05;5';
+    let idS = '';
+    let idT = '';
+
+    beforeAll(async () => {
+      fake.laws.set(URN_S, {
+        ...law(URN_S, 'S', '20260101'),
+        markdown:
+          '# Legge di prova S\n\n#### Art. 1 – Garanzie\n\n1. La fideiussione quinquennale è richiesta.\n\n' +
+          '#### Art. 2\n\n((ARTICOLO ABROGATO DALLA L. 1 GENNAIO 2020, N. 1))\n\n' +
+          '#### Art. 3 – Norme transitorie\n\n1. La fideiussione quinquennale resta per le gare in corso.\n\n' +
+          '## Allegato II.14 – Esecuzione\n\n#### Art. 2\n\n1. Il direttore verifica la fideiussione quinquennale.\n',
+      });
+      fake.laws.set(URN_T, {
+        ...law(URN_T, 'T', '20260101'),
+        markdown:
+          '# Legge di prova T\n\n' +
+          [1, 2, 3, 4].map((n) => `#### Art. ${n}\n\n${n}. Fideiussione quinquennale, caso ${n}.`).join('\n\n') +
+          '\n',
+      });
+      idS = (await post<NormaDetail>('/norme/normattiva', admin, { ref: URN_S })).body.id;
+      idT = (await post<NormaDetail>('/norme/normattiva', admin, { ref: URN_T })).body.id;
+      await idle();
+    });
+
+    it('predefinito: solo corpo, esclusi contati', async () => {
+      const r = await svc.search('fideiussione quinquennale', { documents: [idS] });
+      expect(r.hits.map((h) => [h.article, h.scope])).toEqual([['1', 'corpo']]);
+      expect(r.excluded).toEqual({ allegato: 1, transitorie: 1 });
+    });
+
+    it('allegati chiesti o nominati nella domanda; abrogati mai', async () => {
+      const r = await svc.search('fideiussione quinquennale', { documents: [idS], scopes: ['corpo', 'allegato'] });
+      expect(r.hits.find((h) => h.scope === 'allegato')).toMatchObject({ annex: 'II.14', article: '2' });
+      expect(r.excluded).toEqual({ allegato: 0, transitorie: 1 });
+      const named = await svc.search('allegato II.14 fideiussione quinquennale', { documents: [idS] });
+      expect(named.hits.some((h) => h.scope === 'allegato')).toBe(true);
+      const transitorie = await svc.search('disposizioni transitorie fideiussione', { documents: [idS] });
+      expect(transitorie.hits.some((h) => h.scope === 'transitorie')).toBe(true);
+      const repealed = await svc.search('articolo abrogato', { documents: [idS], scopes: ['corpo', 'abrogato'] });
+      expect(repealed.hits.some((h) => h.scope === 'abrogato')).toBe(false);
+    });
+
+    it('massimo per legge, «trovato anche in», limite ai documenti scelti', async () => {
+      const r = await svc.search('fideiussione quinquennale', { documents: [idS, idT], perDocument: 2, limit: 5 });
+      expect(r.hits.filter((h) => h.documentId === idT)).toHaveLength(2);
+      expect(r.alsoIn).toContainEqual(expect.objectContaining({ documentId: idT, count: 2, title: 'Legge di prova T' }));
+      const onlyT = await svc.search('fideiussione quinquennale', { documents: [idT] });
+      expect(new Set(onlyT.hits.map((h) => h.documentId))).toEqual(new Set([idT]));
+    });
+
+    it('passaggi solo per significato limitati', async () => {
+      const r = await svc.search('compensi tecnici', { meaningOnly: 1 });
+      expect(r.hits.filter((h) => !h.matchedBy.includes('parole')).length).toBeLessThanOrEqual(1);
+    });
+  });
+
+  describe('articoli degli allegati, indice, elenco', () => {
+    const URN_U = 'urn:nir:stato:legge:2000-06-06;6';
+    let idU = '';
+
+    beforeAll(async () => {
+      fake.laws.set(URN_U, {
+        ...law(URN_U, 'U', '20260101'),
+        markdown:
+          '# Legge di prova U\n\n## Parte I – Principi\n\n#### Art. 1 – Oggetto\n\nCorpo uno.\n\n' +
+          '## Allegato II.14 – Esecuzione\n\n#### Art. 1\n\nAllegato uno.\n\n#### Art. 7\n\nAllegato sette.\n',
+      });
+      idU = (await post<NormaDetail>('/norme/normattiva', admin, { ref: URN_U })).body.id;
+      await idle();
+    });
+
+    it('articolo del corpo o dell\'allegato indicato', async () => {
+      expect((await svc.article(idU, '1')).text).toBe('Corpo uno.');
+      expect(await svc.article(idU, '1', undefined, 'II.14')).toMatchObject({ text: 'Allegato uno.', annex: 'II.14' });
+      expect((await svc.article(idU, '1')).annex).toBeNull();
+    });
+
+    it('articolo solo in un allegato chiesto senza allegato: errore che indica l\'allegato', async () => {
+      await expect(svc.article(idU, '7')).rejects.toThrow(/II\.14/);
+      await expect(svc.article(idU, '9', undefined, 'II.14')).rejects.toThrow(/allegato II\.14/);
+    });
+
+    it('indice dal Markdown della versione vigente', async () => {
+      const { doc, nodes } = await svc.outlineOf(idU);
+      expect(doc.id).toBe(idU);
+      expect(nodes.map((n) => n.title)).toEqual(['Parte I – Principi', 'Allegato II.14 – Esecuzione']);
+    });
+
+    it('elenco dei documenti vigenti a pagine, filtro per testo', async () => {
+      const all = await svc.listDocuments({ pagina: 1 });
+      expect(all.rows.length).toBe(Math.min(25, all.total));
+      expect(all.total).toBeGreaterThan(0);
+      const u = await svc.listDocuments({ testo: 'prova U', pagina: 1 });
+      expect(u).toEqual({ rows: [{ id: idU, reference: expect.any(String), title: 'Legge di prova U', kind: 'legge' }], total: 1 });
+      expect((await svc.listDocuments({ testo: 'prova U', pagina: 2 })).rows).toEqual([]);
+    });
+  });
+
+  it('riclassificazione all\'avvio: scope e allegati sui passaggi esistenti, embedding conservati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-03-03;3';
+    fake.laws.set(urn, {
+      ...law(urn, 'R', '20260101'),
+      markdown:
+        '# Legge di prova R\n\n#### Art. 1 – Oggetto\n\nTesto del corpo.\n\n#### Art. 2\n\n((ARTICOLO ABROGATO DALLA L. 1 GENNAIO 2020, N. 1))\n\n' +
+        '#### Art. 3 – Norme transitorie\n\nTransitoria.\n\n## Allegato II.14 – Esecuzione\n\n#### Art. 1\n\nTesto dell\'allegato.\n',
+    });
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    await idle();
+    const ds = app.get(DataSource);
+    // Passaggi come prima della PR: tutti corpo, senza allegato; chunker mai eseguito.
+    await ds.query(
+      `UPDATE document_chunks c SET scope = 'corpo', annex = NULL, heading = 'vecchio' FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    await ds.query(`DELETE FROM app_settings WHERE key = 'norme.chunker'`);
+    const res = await svc.reclassify();
+    expect(res.versions).toBeGreaterThan(0);
+    const rows = (await ds.query(
+      `SELECT c.article, c.scope, c.annex, c.heading, c.embedding IS NOT NULL AS emb FROM document_chunks c
+       JOIN document_versions v ON v.id = c.version_id WHERE v.document_id = $1 ORDER BY c.ordinal`,
+      [r.body.id],
+    )) as { article: string; scope: string; annex: string | null; heading: string; emb: boolean }[];
+    expect(rows.map((x) => [x.article, x.scope, x.annex])).toEqual([
+      ['1', 'corpo', null],
+      ['2', 'abrogato', null],
+      ['3', 'transitorie', null],
+      ['1', 'allegato', 'II.14'],
+    ]);
+    expect(rows[3]!.heading).toBe('Allegato II.14 – Esecuzione › Art. 1');
+    expect(rows.every((x) => x.emb)).toBe(true);
+    const [setting] = (await ds.query(`SELECT value FROM app_settings WHERE key = 'norme.chunker'`)) as { value: number }[];
+    expect(setting!.value).toBe(CHUNKER_VERSION);
+    expect((await svc.reclassify()).versions).toBe(0);
+  });
+
+  it('aggiornamento nello stesso giorno: embedding dei passaggi invariati conservati, nuovi solo per i testi cambiati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-08-08;8';
+    fake.laws.set(urn, law(urn, 'E', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    await idle();
+    const ds = app.get(DataSource);
+    // Vettore riconoscibile: se resta, il passaggio non è stato ricalcolato.
+    await ds.query(
+      `UPDATE document_chunks c SET embedding = '[9,9,9,9]'::vector FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    fake.laws.set(urn, law(urn, 'E', '20260101', 'Testo cambiato in un solo articolo.'));
+    expect((await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin)).body.updated).toBeGreaterThan(0);
+    await idle();
+    const rows = (await ds.query(
+      `SELECT c.article, c.embedding::text AS e FROM document_chunks c JOIN document_versions v ON v.id = c.version_id
+       WHERE v.document_id = $1 ORDER BY c.ordinal`,
+      [r.body.id],
+    )) as { article: string; e: string | null }[];
+    expect(rows.map((x) => x.article)).toEqual(['1', '2']);
+    expect(rows[0]!.e).not.toBeNull();
+    expect(rows[0]!.e).not.toBe('[9,9,9,9]');
+    expect(rows[1]!.e).toBe('[9,9,9,9]');
+  });
+
+  it('riclassificazioni contemporanee (avvio di due repliche): passaggi mai duplicati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-09-09;9';
+    fake.laws.set(urn, law(urn, 'F', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    await idle();
+    const ds = app.get(DataSource);
+    // Testi diversi dal Markdown: la riclassificazione deve rifare i passaggi.
+    await ds.query(
+      `UPDATE document_chunks c SET text = 'vecchio ' || c.text FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    await ds.query(`DELETE FROM app_settings WHERE key = 'norme.chunker'`);
+    await Promise.all([svc.reclassify(), svc.reclassify()]);
+    const [{ n }] = (await ds.query(
+      `SELECT count(*)::int AS n FROM document_chunks c JOIN document_versions v ON v.id = c.version_id WHERE v.document_id = $1`,
+      [r.body.id],
+    )) as [{ n: number }];
+    expect(n).toBe(2);
+    await idle();
   });
 
   it('archiviazione', async () => {

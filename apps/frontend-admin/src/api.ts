@@ -1,9 +1,11 @@
 import type {
+  ApiTokenInfo,
   ApiTokensResponse,
   AssistantChatResponse,
   AssistantMessage,
   AuthResponse,
   CatalogoItem,
+  ContextProfile,
   ChecklistResponse,
   CreatedApiToken,
   DocumentKind,
@@ -20,7 +22,7 @@ import type {
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
-  NormaSearchHit,
+  NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
   TinnInfo,
@@ -79,8 +81,13 @@ export const getLlmStatus = () => request<LlmStatus>('/llm/status');
 export const askAssistant = (messages: AssistantMessage[]) =>
   request<AssistantChatResponse>('/assistant/chat', { method: 'POST', body: JSON.stringify({ messages }) });
 export const listTokens = () => request<ApiTokensResponse>('/tokens');
-export const createToken = (name: string, days: number) =>
-  request<CreatedApiToken>('/tokens', { method: 'POST', body: JSON.stringify({ name, days }) });
+export const createToken = (name: string, days: number, contextProfile: ContextProfile | null = null) =>
+  request<CreatedApiToken>('/tokens', { method: 'POST', body: JSON.stringify({ name, days, ...(contextProfile ? { contextProfile } : {}) }) });
+/** Profilo di contesto di un token; null = quello dell'assistente. */
+export const setTokenContext = (id: string, contextProfile: ContextProfile | null) =>
+  request<ApiTokenInfo>(`/tokens/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ contextProfile }) });
+export const getAssistantSettings = () => request<ContextProfile>('/assistant/impostazioni');
+export const putAssistantSettings = (p: ContextProfile) => request<ContextProfile>('/assistant/impostazioni', { method: 'PUT', body: JSON.stringify(p) });
 export const revokeToken = (id: string) => request<void>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 // ------------------------------------------------------------ fonti dell'ente
@@ -125,7 +132,8 @@ export const deleteVersion = (id: string) => request<void>(`/fonti/versioni/${en
 // ------------------------------------------------------------ norme
 
 export const listNorme = (q: { kind?: DocumentKind; data?: string } = {}) => request<NormaSummary[]>(`/norme${qs(q)}`);
-export const searchNorme = (q: { q: string; kind?: DocumentKind; data?: string; limit?: string }) => request<NormaSearchHit[]>(`/norme/cerca${qs(q)}`);
+export const searchNorme = (q: { q: string; kind?: DocumentKind; data?: string; limit?: string; includi?: string }) =>
+  request<NormaSearchResult>(`/norme/cerca${qs(q)}`);
 export const getNorma = (id: string, data?: string) => request<NormaDetail>(`/norme/${encodeURIComponent(id)}${qs({ data })}`);
 export const getDraft = (id: string) => request<NormaDraft>(`/norme/versioni/${encodeURIComponent(id)}`);
 export const addNormattiva = (ref: string, reference?: string) => request<NormaDetail>('/norme/normattiva', json('POST', { ref, ...(reference ? { reference } : {}) }));

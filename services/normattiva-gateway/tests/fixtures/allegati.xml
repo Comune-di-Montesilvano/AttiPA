@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0">
+  <act name="decreto.legislativo">
+    <meta>
+      <identification source="#normattiva">
+        <FRBRWork><FRBRthis value="/akn/it/act/decretoLegislativo/stato/2023-03-31/36/!main"/>
+          <FRBRuri value="/akn/it/act/decretoLegislativo/stato/2023-03-31/36/!main"/>
+          <FRBRalias name="urn:nir" value="urn:nir:stato:decreto.legislativo:2023-03-31;36"/>
+          <FRBRdate date="2023-03-31" name=""/><FRBRauthor href="#"/><FRBRcountry value="it"/></FRBRWork>
+      </identification>
+    </meta>
+    <preface><p class="title">Codice di prova</p></preface>
+    <body>
+      <article eId="art_1">
+        <num>Art. 1.</num>
+        <heading>Oggetto</heading>
+        <paragraph><num>1.</num><content><p>Testo del corpo del codice di prova.</p></content></paragraph>
+      </article>
+    </body>
+    <attachments>
+      <attachment>
+        <doc name="Allegati - Indice allegati">
+          <mainBody><paragraph><content><p> INDICE ALLEGATI
+
+Allegato I.1
+
+Definizioni di prova.
+
+Allegato I 13
+
+Parametri di prova.
+
+Allegato II.14 bis
+
+Esecuzione di prova.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+      <attachment>
+        <doc name="Allegato I.1-art. 1">
+          <mainBody><paragraph><content><p> Allegato I.1
+ Definizioni di prova
+
+Articolo 1.
+ Definizioni dei soggetti.
+
+1. Nel codice si intende per:
+a) prima lettera di prova;
+b) seconda lettera di prova.
+
+2. Secondo comma dell'allegato.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+      <attachment>
+        <doc name="Allegato I.1-art. 2 bis">
+          <mainBody><paragraph><content><p> Articolo 2-bis.
+ Altre definizioni.
+
+1. Testo <ins>modificato</ins> di prova.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+      <attachment>
+        <doc name="Allegato I 13">
+          <mainBody><paragraph><content><p> Allegato I.13
+ Parametri di prova
+
+Tabella dei parametri.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+      <attachment>
+        <doc name="Allegato II.14-Allegato II.14 bis art. 2">
+          <mainBody><paragraph><content><p> Articolo 2.
+ Direttore di prova.
+
+1. Il direttore di prova esegue.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+      <attachment>
+        <doc name="Allegato II.18-Tabella A">
+          <mainBody><paragraph><content><p> Tabella A
+ Valori di prova.
+</p></content></paragraph></mainBody>
+        </doc>
+      </attachment>
+    </attachments>
+  </act>
+</akomaNtoso>

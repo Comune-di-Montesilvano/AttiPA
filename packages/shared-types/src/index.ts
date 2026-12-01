@@ -83,6 +83,8 @@ export interface ApiTokenInfo {
   expiresAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Profilo di contesto degli strumenti norme; null = quello dell'assistente. */
+  contextProfile: ContextProfile | null;
 }
 
 /** GET /tokens */
@@ -194,6 +196,21 @@ export interface NormaSearchHit {
   score: number;
   /** Come è stato trovato: parole della domanda nel testo, vicinanza di significato, o entrambe. */
   matchedBy: ('parole' | 'significato')[];
+  /** Parte del documento: corpo, allegato, norme transitorie (gli abrogati non escono mai). */
+  scope: NormaScope;
+  /** Etichetta dell'allegato («II.14»); null fuori dagli allegati. */
+  annex: string | null;
+}
+
+export type NormaScope = 'corpo' | 'allegato' | 'transitorie' | 'abrogato';
+
+/** Risultato della ricerca nelle norme: passaggi scelti e quello che è rimasto fuori. */
+export interface NormaSearchResult {
+  hits: NormaSearchHit[];
+  /** Passaggi pertinenti (per parole) negli allegati e nelle norme transitorie non incluse. */
+  excluded: { allegato: number; transitorie: number };
+  /** Documenti con altri passaggi pertinenti oltre il limite per documento o il numero di risultati. */
+  alsoIn: { documentId: string; title: string; reference: string; count: number }[];
 }
 
 /** Testo completo di un articolo vigente (strumento norme_articolo). */
@@ -205,6 +222,8 @@ export interface NormaArticle {
   source: DocumentSource;
   validFrom: string;
   article: string;
+  /** Etichetta dell'allegato dell'articolo; null = corpo del documento. */
+  annex: string | null;
   /** Percorso dei titoli: «Capo II › Art. 12 – Incentivi». */
   heading: string;
   text: string;
@@ -464,4 +483,57 @@ export interface VigentiResponse {
   data: string;
   fonti: FonteVigente[];
   incarichi: IncaricoVigente[];
+}
+
+// ---------------------------------------------------------------- contesto degli strumenti norme
+
+/** Quanto testo delle norme arriva al modello: dipende dalla sua finestra di contesto. */
+export type ContextPreset = 'piccolo' | 'medio' | 'grande' | 'personalizzato';
+
+export interface ContextProfile {
+  preset: ContextPreset;
+  /** Caratteri massimi di una risposta di uno strumento norme. */
+  maxChars: number;
+  /** Passaggi restituiti da norme_cerca. */
+  results: number;
+  /** Caratteri dell'estratto di ciascun passaggio. */
+  excerptChars: number;
+  /** Passaggi massimi dalla stessa legge in una ricerca. */
+  perDocument: number;
+  /** Passaggi massimi trovati solo per significato (senza le parole cercate). */
+  meaningOnly: number;
+}
+
+export type ContextValues = Omit<ContextProfile, 'preset'>;
+
+export const CONTEXT_PRESETS: Record<Exclude<ContextPreset, 'personalizzato'>, ContextProfile> = {
+  piccolo: { preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1 },
+  medio: { preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2 },
+  grande: { preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3 },
+};
+
+export const CONTEXT_LIMITS: Record<keyof ContextValues, [number, number]> = {
+  maxChars: [2000, 15000],
+  results: [1, 10],
+  excerptChars: [200, 1500],
+  perDocument: [1, 10],
+  meaningOnly: [0, 10],
+};
+
+export const DEFAULT_CONTEXT_PROFILE: ContextProfile = CONTEXT_PRESETS.medio;
+
+/** Profilo valido da qualsiasi valore salvato o ricevuto: mai eccezioni, nel dubbio il predefinito. */
+export function normalizeContextProfile(v: unknown): ContextProfile {
+  if (!v || typeof v !== 'object') return { ...DEFAULT_CONTEXT_PROFILE };
+  const o = v as Record<string, unknown>;
+  if (o['preset'] === 'piccolo' || o['preset'] === 'medio' || o['preset'] === 'grande') return { ...CONTEXT_PRESETS[o['preset']] };
+  if (o['preset'] !== 'personalizzato') return { ...DEFAULT_CONTEXT_PROFILE };
+  const out: ContextProfile = { ...DEFAULT_CONTEXT_PROFILE, preset: 'personalizzato' };
+  for (const key of Object.keys(CONTEXT_LIMITS) as (keyof ContextValues)[]) {
+    const raw = o[key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+    const [min, max] = CONTEXT_LIMITS[key];
+    out[key] = Math.min(max, Math.max(min, Math.round(raw)));
+  }
+  return out;
 }

@@ -20,11 +20,12 @@ import type {
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
-  NormaSearchHit,
+  NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
 } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
+import type { ChunkScope } from './chunks.js';
 import { DateQuery, ListQuery, NormattivaDto, SearchQuery, UpdateDraftDto, UploadDto } from './dto/norme.dto.js';
 import { NormeService, type UploadedDoc } from './norme.service.js';
 
@@ -44,8 +45,9 @@ export class NormeController {
   }
 
   @Get('cerca')
-  search(@Query() q: SearchQuery): Promise<NormaSearchHit[]> {
-    return this.norme.search(q.q, { date: q.data, kind: q.kind, limit: q.limit });
+  search(@Query() q: SearchQuery): Promise<NormaSearchResult> {
+    const extra = (q.includi?.split(',') ?? []).map((s) => (s === 'allegati' ? 'allegato' : 'transitorie') as ChunkScope);
+    return this.norme.search(q.q, { date: q.data, kind: q.kind, limit: q.limit, scopes: ['corpo', ...extra] });
   }
 
   @Get('versioni/:id')

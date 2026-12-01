@@ -49,6 +49,8 @@ describe('Inventario sicurezza route', () => {
       "
       GET / | public | roles=- | guards=-
       POST /assistant/chat | auth | roles=- | guards=-
+      GET /assistant/impostazioni | auth | roles=- | guards=-
+      PUT /assistant/impostazioni | auth | roles=admin | guards=-
       POST /auth/login | public | roles=- | guards=-
       GET /auth/me | auth | roles=- | guards=-
       GET /fonti | auth | roles=- | guards=-
@@ -91,6 +93,7 @@ describe('Inventario sicurezza route', () => {
       GET /tokens | auth | roles=- | guards=-
       POST /tokens | auth | roles=- | guards=-
       DELETE /tokens/:id | auth | roles=- | guards=-
+      PATCH /tokens/:id | auth | roles=- | guards=-
       GET /version | public | roles=- | guards=-
       "
     `);

@@ -10,11 +10,23 @@ const config = (syncHour: number) => ({ get: () => ({ syncHour }) }) as unknown 
 describe('NormeScheduler', () => {
   it('job giornaliero all\'ora configurata, fuso Europe/Rome', () => {
     const registry = new SchedulerRegistry();
-    const s = new NormeScheduler(config(7), registry, { syncNormattiva: vi.fn() } as unknown as NormeService);
+    const reclassify = vi.fn().mockResolvedValue({ versions: 0, replaced: 0 });
+    const s = new NormeScheduler(config(7), registry, { syncNormattiva: vi.fn(), reclassify } as unknown as NormeService);
     s.onModuleInit();
+    expect(reclassify).toHaveBeenCalledTimes(1);
     const job = registry.getCronJob('norme-normattiva');
     expect(job.cronTime.source).toBe('0 0 7 * * *');
     expect(job.cronTime.timeZone).toBe('Europe/Rome');
+    s.onModuleDestroy();
+  });
+
+  it('riclassificazione all\'avvio non riuscita: loggata, l\'avvio continua', async () => {
+    const registry = new SchedulerRegistry();
+    const reclassify = vi.fn().mockRejectedValue(new Error('db giù'));
+    const s = new NormeScheduler(config(7), registry, { syncNormattiva: vi.fn(), reclassify } as unknown as NormeService);
+    expect(() => s.onModuleInit()).not.toThrow();
+    await Promise.resolve();
+    expect(reclassify).toHaveBeenCalled();
     s.onModuleDestroy();
   });
 

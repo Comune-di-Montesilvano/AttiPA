@@ -17,6 +17,7 @@ import re
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET  # noqa: S405 - XML dell'API ufficiale, entità esterne non risolte
 import zipfile
 from zoneinfo import ZoneInfo
 
@@ -136,6 +137,131 @@ def relevel(md):
         else:
             out.append('### ' + text)
     return '\n'.join(out).strip() + '\n'
+
+
+ATTACHMENTS_TAG_RE = re.compile(rb'<(/?)(?:\w+:)?attachments\b[^>]*?(/?)>')
+ANNEX_RE = re.compile(r'Allegato\s+([IVX]+)[.\s]\s*(\d+(?:\.\d+)?)(?:\s*[-‐–]?\s*(' + SUFFIXES + r'))?\b', re.I)
+ANNEX_ART_RE = re.compile(r'\bart\.?\s*(\d+)(?:\s*[-‐–]?\s*(' + SUFFIXES + r'))?\b', re.I)
+OTHER_ANNEX_RE = re.compile(
+    r'^\s*(?:Allegat[oi]\b\s*[-‐–]?\s*)?(.*?)\s*(?:-\s*art\.?\s*(\d[\w./]*(?:\s+[a-z][\w.]*)?)\s*)?$', re.I | re.S
+)
+
+
+def strip_attachments(xml):
+    """XML dell'atto senza gli allegati (normattiva2md li appiattisce in un'unica riga), blocchi annidati compresi."""
+    out, depth, start, pos = [], 0, 0, 0
+    for m in ATTACHMENTS_TAG_RE.finditer(xml):
+        closing, empty = m.group(1), m.group(2)
+        if not closing:
+            if depth == 0:
+                start = m.start()
+            if not empty:
+                depth += 1
+            elif depth == 0:
+                out.append(xml[pos:start])
+                pos = m.end()
+        elif depth > 0:
+            depth -= 1
+            if depth == 0:
+                out.append(xml[pos:start])
+                pos = m.end()
+    out.append(xml[pos:])
+    return b''.join(out)
+
+
+def other_label(name):
+    """Nome fuori schema («Allegato XV», «Allegato 4/2-art. 3», «CODICE CIVILE-art. 1»): (etichetta, articolo)."""
+    m = OTHER_ANNEX_RE.match(name or '')
+    label = ' '.join(m.group(1).split()) if m else ''
+    label = label or ' '.join((name or '').split()) or '?'
+    # «314/2», «2409 duodecies.1» → «2409-duodecies.1», «2545 sexdecies» → «2545-sexdecies».
+    art = re.sub(r'\s+', '-', m.group(2).lower()) if m and m.group(2) else None
+    return label, art
+
+
+def attachment_label(name):
+    """Dal nome del `<doc>` di un allegato: (etichetta, articolo, altro titolo), es. «I.1», «2-bis», «Tabella A»."""
+    found = list(ANNEX_RE.finditer(name or ''))
+    if not found:
+        return None, None, None
+    m = found[-1]
+    label = m.group(1).upper() + '.' + m.group(2) + ('-' + m.group(3).lower() if m.group(3) else '')
+    rest = name[m.end():].strip(' -‐–')
+    a = ANNEX_ART_RE.search(rest)
+    if a:
+        return label, a.group(1) + ('-' + a.group(2).lower() if a.group(2) else ''), None
+    return label, None, rest or None
+
+
+def _local(tag):
+    return tag.rsplit('}', 1)[-1] if isinstance(tag, str) else ''
+
+
+def _doc_text(doc):
+    """Testo dei `<p>` del corpo di un allegato: righe conservate, paragrafi separati da una riga vuota."""
+    body = next((e for e in doc.iter() if _local(e.tag) == 'mainBody'), None)
+    if body is None:
+        return ''
+    out = []
+    for p in body.iter():
+        if _local(p.tag) != 'p':
+            continue
+        blank = True
+        for line in ''.join(p.itertext()).split('\n'):
+            line = ' '.join(line.split())
+            if line:
+                out.append(line)
+                blank = False
+            elif not blank:
+                out.append('')
+                blank = True
+        if out and out[-1] != '':
+            out.append('')
+    return '\n'.join(out).strip()
+
+
+def _index_titles(text):
+    """Titoli dall'indice degli allegati: riga «Allegato X» seguita dal titolo."""
+    titles = {}
+    lines = [l for l in text.split('\n') if l.strip()]
+    for i, line in enumerate(lines[:-1]):
+        label, art, other = attachment_label(line)
+        if label and not art and not other and line.strip().lower().startswith('allegato'):
+            titles.setdefault(label, lines[i + 1].strip().rstrip('.'))
+    return titles
+
+
+def render_attachments(xml):
+    """Allegati in Markdown: `## Allegato X – titolo`, `#### Art. N` per articolo, `### Tabella …` per il resto."""
+    root = ET.fromstring(xml)
+    docs = [e for att in root.iter() if _local(att.tag) == 'attachment' for e in att if _local(e.tag) == 'doc']
+    titles = {}
+    items = []
+    for doc in docs:
+        name = doc.get('name') or ''
+        text = _doc_text(doc)
+        label, art, other = attachment_label(name)
+        if label is None:
+            if 'indice' in name.lower() and not ANNEX_ART_RE.search(name):
+                titles.update(_index_titles(text))
+                continue
+            # Mai scartare: nomi fuori schema e codici approvati dall'atto (codice civile) restano allegati.
+            label, art = other_label(name)
+        items.append((label, art, other, text))
+    out = []
+    current = None
+    for label, art, other, text in items:
+        if label != current:
+            title = titles.get(label)
+            out.append('## Allegato ' + label + (' – ' + title if title else ''))
+            current = label
+        if art:
+            out.append('#### Art. ' + art)
+        elif other:
+            out.append('### ' + other)
+        if text:
+            out.append(text)
+    return '\n\n'.join(out).strip() + '\n' if out else ''
 
 
 def api_urn(urn):
@@ -327,7 +453,7 @@ def fetch(ref, date):
         try:
             xml, name = _throttled(urn, date)
             with open(path, 'wb') as f:
-                f.write(xml)
+                f.write(strip_attachments(xml))
             result = convert_xml(path, quiet=True, no_notes=True)
         except (Busy, NotFound, FetchError):
             raise
@@ -347,7 +473,11 @@ def fetch(ref, date):
     if not real or (real != urn and not urn.startswith(real + ':')):
         raise NotFound(real or 'URN assente')
     urn = real
-    md = relevel(result.markdown)
+    try:
+        annexes = render_attachments(xml)
+    except ET.ParseError as e:
+        raise FetchError('XML degli allegati non valido') from e
+    md = relevel(result.markdown) + ('\n' + annexes if annexes else '')
     title = result.title or next((l[2:] for l in md.split('\n') if l.startswith('# ')), '')
     return {
         'urn': urn,

@@ -14,6 +14,7 @@ import { Norme } from './pages/Norme';
 import { NormaDettaglio } from './pages/NormaDettaglio';
 import { Bozza } from './pages/Bozza';
 import { Incarichi } from './pages/Incarichi';
+import { ImpostazioniAssistente } from './pages/ImpostazioniAssistente';
 
 export function App() {
   const [session, setSession] = useState<Session | null>(() => loadSession(localStorage));
@@ -61,6 +62,7 @@ export function App() {
           <Route path="incarichi" element={<Incarichi />} />
           <Route path="ente" element={<Ente />} />
           <Route path="token" element={<McpTokens />} />
+          <Route path="impostazioni-assistente" element={<ImpostazioniAssistente />} />
           <Route path="*" element={<Text>Pagina non trovata.</Text>} />
         </Route>
       </Routes>
