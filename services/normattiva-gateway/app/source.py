@@ -385,12 +385,17 @@ def _export(urn, date, deadline=None):
                timeout=_remaining(deadline, HTTP_TIMEOUT))
     if r.status_code in (400, 404):
         raise NotFound(_json(r).get('message') or f'HTTP {r.status_code}')
-    if r.status_code != 200:
-        raise FetchError(f'dettaglio atto: HTTP {r.status_code}')
-    data = _json(r).get('data') or {}
-    atto = data.get('atto') or next(iter(data.get('lista') or []), None)
-    if not atto:
-        raise NotFound('atto non trovato')
+    if r.status_code == 200:
+        data = _json(r).get('data') or {}
+        atto = data.get('atto') or next(iter(data.get('lista') or []), None)
+        if not atto:
+            raise NotFound('atto non trovato')
+    else:
+        # Il dettaglio di alcuni atti risponde sempre 500 (L. 296/2006, 2026-12-01) mentre ricerca ed export
+        # funzionano: l'atto si prende dalla ricerca per anno e numero.
+        atto = _atto_by_search(urn, deadline)
+        if not atto:
+            raise FetchError(f'dettaglio atto: HTTP {r.status_code}')
 
     r = s.post(API_BASE + '/ricerca-asincrona/nuova-ricerca', json=export_body(atto, date, today()),
                timeout=_remaining(deadline, HTTP_TIMEOUT))
@@ -425,6 +430,25 @@ def _export(urn, date, deadline=None):
         return z.read(name), name
     except zipfile.BadZipFile as e:
         raise FetchError('ZIP non valido') from e
+
+
+def _atto_by_search(urn, deadline):
+    """Atto di `ricerca/avanzata` con lo stesso URN, con i campi del dettaglio che servono all'export; None se assente."""
+    target = api_urn(urn)
+    m = RESOLVE_URN_RE.match(target)
+    if not m:
+        return None
+    try:
+        atti = _post_search('/ricerca/avanzata', _search_body(annoProvvedimento=int(m.group(2)), numeroProvvedimento=m.group(5)),
+                            deadline)
+    except FetchError:
+        return None
+    for atto in atti:
+        denominazione = (atto.get('denominazioneAtto') or '').strip().upper()
+        if denominazione in CODE_BY_DENOMINAZIONE and urn_of(atto) == target:
+            return dict(atto, tipoProvvedimentoCodice=CODE_BY_DENOMINAZIONE[denominazione],
+                        tipoProvvedimentoDescrizione=denominazione)
+    return None
 
 
 def _throttled_call(fn):
@@ -514,6 +538,22 @@ TYPE_BY_DENOMINAZIONE = {
     'DECRETO LEGISLATIVO LUOGOTENENZIALE': 'decreto.legislativo.luogotenenziale',
     'DECRETO-LEGGE LUOGOTENENZIALE': 'decreto.legge.luogotenenziale',
     'DECRETO LUOGOTENENZIALE': 'decreto.luogotenenziale',
+}
+# Codice del tipo per l'export (`tipologiche/denominazione-atto`, letto 2026-12-01): serve quando il dettaglio
+# dell'atto non risponde e l'atto arriva dalla ricerca, che riporta solo la denominazione.
+CODE_BY_DENOMINAZIONE = {
+    'LEGGE': 'PLE',
+    'DECRETO LEGISLATIVO': 'PLL',
+    'DECRETO-LEGGE': 'PDL',
+    'DECRETO DEL PRESIDENTE DELLA REPUBBLICA': 'PPR',
+    'REGIO DECRETO': 'PRD',
+    'REGIO DECRETO LEGISLATIVO': 'RDL',
+    'REGIO DECRETO-LEGGE': 'PRL',
+    'COSTITUZIONE': 'COS',
+    'LEGGE COSTITUZIONALE': 'PLC',
+    'DECRETO LEGISLATIVO LUOGOTENENZIALE': 'PLG',
+    'DECRETO-LEGGE LUOGOTENENZIALE': 'DLL',
+    'DECRETO LUOGOTENENZIALE': 'PLU',
 }
 # DECRETO, DECRETO MINISTERIALE e DPCM non hanno un URN `urn:nir:stato:` deducibile dalla denominazione
 # (emanante nel prefisso): restano fuori dai candidati.
