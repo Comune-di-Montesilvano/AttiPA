@@ -72,6 +72,13 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
   private lastCleanup = 0;
   /** Attesa quando la coda è vuota (ms). */
   pollMs = 2000;
+  /** Attesa prima del 2° e del 3° tentativo (s): un gateway che si riavvia non manda tutto il catalogo in errore. */
+  retryDelaysS = [60, 300];
+  /**
+   * Dopo un lavoro dell'assistente il consumatore aspetta il suo seguito (risolvi → scarica) prima di prendere
+   * un lavoro meno urgente: l'assistente aspetta al più il download in corso (spec §5).
+   */
+  assistantGraceMs = 1500;
 
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
@@ -180,15 +187,15 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
         if (this.running) this.log.warn(`Coda Normattiva: ${e instanceof Error ? e.message : String(e)}`);
       }
       if (!job) {
-        await new Promise<void>((r) => {
-          const t = setTimeout(r, this.pollMs);
-          this.wake = () => {
-            clearTimeout(t);
-            r();
-          };
-        });
-        this.wake = null;
+        await this.idle(this.pollMs);
         continue;
+      }
+      if (!this.running) {
+        // Fermato durante il claim: il lavoro torna in coda subito, senza aspettare STALE_MINUTES.
+        await this.ds
+          .query(`UPDATE law_imports SET stato = 'in_coda', tentativi = tentativi - 1, iniziato = NULL WHERE id = $1 AND stato = 'in_corso'`, [job.id])
+          .catch(() => undefined);
+        break;
       }
       try {
         await this.run(job);
@@ -196,7 +203,20 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
         // Esito non salvato (DB giù): il lavoro resta in_corso e torna in coda dopo STALE_MINUTES.
         this.log.warn(`Coda Normattiva, esito di ${job.id} non salvato: ${e instanceof Error ? e.message : String(e)}`);
       }
+      if (job.priorita === PRIORITY.assistente && this.assistantGraceMs > 0 && this.running) await this.idle(this.assistantGraceMs);
     }
+  }
+
+  /** Attesa interrotta da un nuovo accodamento o da stop(). */
+  private async idle(ms: number): Promise<void> {
+    await new Promise<void>((r) => {
+      const t = setTimeout(r, ms);
+      this.wake = () => {
+        clearTimeout(t);
+        r();
+      };
+    });
+    this.wake = null;
   }
 
   private async claim(): Promise<LawImport | null> {
@@ -206,8 +226,11 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
     );
     const res = (await this.ds.query(
       `UPDATE law_imports SET stato = 'in_corso', iniziato = now(), tentativi = tentativi + 1
-       WHERE id = (SELECT id FROM law_imports WHERE stato = 'in_coda' ORDER BY priorita, creato FOR UPDATE SKIP LOCKED LIMIT 1)
+       WHERE id = (SELECT id FROM law_imports WHERE stato = 'in_coda'
+         AND (tentativi = 0 OR iniziato <= now() - make_interval(secs => coalesce(($1::float8[])[tentativi], 0)))
+         ORDER BY priorita, creato FOR UPDATE SKIP LOCKED LIMIT 1)
        RETURNING *`,
+      [this.retryDelaysS],
     )) as [Row[], number] | Row[];
     const rows = (Array.isArray(res[0]) ? res[0] : res) as Row[];
     return rows[0] ? toJob(rows[0]) : null;

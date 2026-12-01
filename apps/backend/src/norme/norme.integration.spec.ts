@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';
@@ -166,6 +166,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     const norme = app.get(NormeService);
     idle = () => norme.idle();
     svc = norme;
+    // Errori 503 del gateway finto: nuovi tentativi subito.
+    app.get(LawQueueService).retryDelaysS = [0, 0];
     const login = async (u: string) =>
       (
         (await (
@@ -284,14 +286,14 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     // Stesso testo, data diversa: niente di nuovo.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301'));
     fake.laws.set(URN_B, law(URN_B, 'B', '20260301'));
-    let s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body).toEqual({ checked: 2, updated: 0, errors: [] });
+    let s = await svc.syncNormattiva({ tutte: true });
+    expect(s).toEqual({ checked: 2, updated: 0, errors: [] });
 
     // A cambia testo; B non raggiungibile.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301', 'Testo modificato dalla legge di bilancio.'));
     fake.gatewayDown.add(URN_B);
-    s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body).toMatchObject({ checked: 2, updated: 1, errors: [{ title: 'Legge di prova B' }] });
+    s = await svc.syncNormattiva({ tutte: true });
+    expect(s).toMatchObject({ checked: 2, updated: 1, errors: [{ title: 'Legge di prova B' }] });
     let d = await api<NormaDetail>(`/norme/${a.id}`, operator);
     expect(d.body.validFrom).toBe('2026-03-01');
     expect(d.body.versions).toHaveLength(2);
@@ -299,8 +301,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
     // Correzione nello stesso giorno: la versione del 01/03 si aggiorna, nessuna versione nuova.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301', 'Testo corretto nello stesso giorno.'));
-    s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body.updated).toBe(1);
+    s = await svc.syncNormattiva({ tutte: true });
+    expect(s.updated).toBe(1);
     d = await api<NormaDetail>(`/norme/${a.id}`, operator);
     expect(d.body.versions).toHaveLength(2);
     expect(d.body.markdown).toContain('Testo corretto');
@@ -316,8 +318,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(c.validFrom).toBe('2026-11-28');
 
     fake.laws.set(urn, law(urn, 'Vigenza', '20261007', 'Testo con la data di vigenza vera.'));
-    const s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body.errors).toEqual([]);
+    const s = await svc.syncNormattiva({ tutte: true });
+    expect(s.errors).toEqual([]);
     const d = (await api<NormaDetail>(`/norme/${c.id}`, operator)).body;
     expect(d.versions).toHaveLength(1);
     expect(d.validFrom).toBe('2026-11-28');
@@ -325,7 +327,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
     // Versione successiva vera: nuova versione dalla sua data.
     fake.laws.set(urn, law(urn, 'Vigenza', '20261215', 'Testo modificato a dicembre.'));
-    await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
+    await svc.syncNormattiva({ tutte: true });
     const e = (await api<NormaDetail>(`/norme/${c.id}?data=2026-12-31`, operator)).body;
     expect(e.versions).toHaveLength(2);
     expect(e.markdown).toContain('modificato a dicembre');
@@ -655,7 +657,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
       [r.body.id],
     );
     fake.laws.set(urn, law(urn, 'E', '20260101', 'Testo cambiato in un solo articolo.'));
-    expect((await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin)).body.updated).toBeGreaterThan(0);
+    expect((await svc.syncNormattiva({ tutte: true })).updated).toBeGreaterThan(0);
     await idle();
     const rows = (await ds.query(
       `SELECT c.article, c.embedding::text AS e FROM document_chunks c JOIN document_versions v ON v.id = c.version_id
@@ -871,6 +873,28 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
       const r = await svc.syncNormattiva();
       expect(r.errors).toHaveLength(1);
       expect(await cursor()).toBe(start);
+    });
+
+    it('solo errori permanenti (atto sparito, 404): cursore avanzato, errore segnalato', async () => {
+      const X = 'urn:nir:stato:legge:2002-03-08;26';
+      await addLaw(X, 'UP', 'UPDP0001');
+      fake.laws.delete(X);
+      await setCursor(shift(today(), -3));
+      fake.updated = [{ urn: X, codiceRedaz: 'UPDP0001', dataUltimaModifica: today() }];
+      const r = await svc.syncNormattiva();
+      expect(r.errors).toHaveLength(1);
+      expect(await cursor()).toBe(today());
+    });
+
+    it("«Aggiorna ora» dell'admin: 202 subito, controllo di tutte le leggi in coda", async () => {
+      const n = (await ds().query(
+        `SELECT count(*)::int AS n FROM documents WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL AND abrogata_dal IS NULL`,
+      )) as { n: number }[];
+      expect((await post('/norme/normattiva/aggiorna', operator)).status).toBe(403);
+      const r = await post<NormaSyncStarted>('/norme/normattiva/aggiorna', admin);
+      expect(r.status).toBe(202);
+      expect(r.body).toEqual({ leggi: n[0]!.n });
+      await svc.lastFullSync;
     });
 
     it('elenco degli aggiornati non riuscito → cursore fermo, nessun download', async () => {

@@ -31,6 +31,7 @@ import type {
   LawCatalogEntry,
   CatalogLaw,
   CatalogResponse,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
@@ -783,6 +784,7 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
         id: await this.lawQueue.enqueue({ azione: 'scarica', chiave: l.urn, richiesta: { ref: l.urn }, origine: 'aggiornamento', richiestoDa: 'normattiva' }),
       })),
     );
+    let transient = 0;
     for (const { law, id } of jobs) {
       result.checked++;
       const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
@@ -792,10 +794,28 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
         const error = s.errore ?? 'download non concluso';
         this.log.warn(`Aggiornamento di «${law.title}» non riuscito: ${error}`);
         result.errors.push({ title: law.title, error });
+        // 4xx (atto sparito o cambiato su Normattiva): riprovare domani non serve, il cursore può avanzare.
+        const status = Number(s.esito?.['status']);
+        if (!(s.stato === 'errore' && status >= 400 && status < 500)) transient++;
       }
     }
-    if (!result.errors.length) await this.saveCursor(today);
+    if (!transient) await this.saveCursor(today);
     return result;
+  }
+
+  /** Giro completo avviato da «Aggiorna ora» (admin): in background, l'avanzamento si vede nel Catalogo leggi. */
+  lastFullSync: Promise<NormaSyncResult | null> = Promise.resolve(null);
+
+  async startFullSync(): Promise<NormaSyncStarted> {
+    const [{ n }] = (await this.ds.query(
+      `SELECT count(*)::int AS n FROM documents
+       WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL AND abrogata_dal IS NULL`,
+    )) as { n: number }[];
+    this.lastFullSync = this.syncNormattiva({ tutte: true }).catch((e: unknown) => {
+      this.log.error(`Aggiornamento completo non riuscito: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    });
+    return { leggi: n };
   }
 
   /** Controllo settimanale delle abrogazioni: un lavoro `stato` per legge Normattiva presente. */

@@ -19,6 +19,8 @@ describe.skipIf(!process.env.DATABASE_URL)('coda verso Normattiva', () => {
     queue?.stop();
     queue = new LawQueueService(ds);
     queue.pollMs = 20;
+    queue.retryDelaysS = [0, 0];
+    queue.assistantGraceMs = 0;
   };
 
   beforeAll(async () => {
@@ -72,6 +74,41 @@ describe.skipIf(!process.env.DATABASE_URL)('coda verso Normattiva', () => {
     await queue.wait(a, 3000);
     const b = await queue.enqueue({ azione: 'scarica', chiave: 'x', origine: 'admin' });
     expect(b).not.toBe(a);
+  });
+
+  it("dopo un lavoro dell'assistente il seguito (scarica) passa prima del catalogo", async () => {
+    queue.assistantGraceMs = 400;
+    queue.register('risolvi', () => Promise.resolve({ candidati: [] }));
+    await queue.enqueue({ azione: 'scarica', chiave: 'cat-1', origine: 'catalogo' });
+    const r = await queue.enqueue({ azione: 'risolvi', chiave: 'l:2006:152', origine: 'assistente' });
+    queue.start();
+    expect((await queue.wait(r, 3000)).stato).toBe('fatto');
+    await queue.enqueue({ azione: 'scarica', chiave: 'ass-2', origine: 'assistente' });
+    await queue.drain(3000);
+    expect(ran).toEqual(['ass-2', 'cat-1']);
+  });
+
+  it('errore temporaneo: nuovo tentativo solo dopo l\'attesa', async () => {
+    queue.retryDelaysS = [3600, 3600];
+    let calls = 0;
+    queue.register('stato', () => {
+      calls++;
+      return Promise.reject(new ServiceUnavailableException('normattiva-gateway non raggiungibile'));
+    });
+    const id = await queue.enqueue({ azione: 'stato', chiave: 'giu-breve', origine: 'aggiornamento' });
+    queue.start();
+    await sleep(300);
+    expect(calls).toBe(1);
+    expect((await queue.status(id)).stato).toBe('in_coda');
+  });
+
+  it('consumatore fermato durante il claim: il lavoro resta in coda, non eseguito', async () => {
+    const id = await queue.enqueue({ azione: 'scarica', chiave: 'ferma', origine: 'catalogo' });
+    queue.start();
+    queue.stop();
+    await sleep(200);
+    expect(ran).toEqual([]);
+    expect((await queue.status(id)).stato).toBe('in_coda');
   });
 
   it('errore dopo 3 tentativi, la coda prosegue', async () => {

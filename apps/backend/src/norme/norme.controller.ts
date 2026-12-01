@@ -25,8 +25,8 @@ import type {
   NormaQueued,
   NormaSearchResult,
   NormaSummary,
-  NormaSyncResult,
   CatalogResponse,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import type { ChunkScope } from './chunks.js';
@@ -89,10 +89,12 @@ export class NormeController {
 
   @Post('normattiva/aggiorna')
   @Roles('admin')
-  sync(): Promise<NormaSyncResult> {
-    // Controllo completo a richiesta; il giro giornaliero scarica solo le leggi modificate.
-    return this.norme.syncNormattiva({ tutte: true });
+  @HttpCode(HttpStatus.ACCEPTED)
+  syncNormattiva(): Promise<NormaSyncStarted> {
+    // Controllo completo in background: con il catalogo dura ore, la pagina Catalogo leggi ne mostra l'avanzamento.
+    return this.norme.startFullSync();
   }
+
 
   @Post('upload')
   @Roles('admin')

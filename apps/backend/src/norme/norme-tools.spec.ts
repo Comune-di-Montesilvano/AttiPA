@@ -394,6 +394,21 @@ describe('strumenti norme', () => {
       expect(jobs.map((j) => j.azione)).toEqual(['risolvi']);
     });
 
+    it('oltre 5 candidati: si decide su tutti i vigenti, non sui primi 5', async () => {
+      const abrogati = Array.from({ length: 5 }, (_, i) => cand({ urn: `urn:nir:stato:legge:2020-01-0${i + 1};1`, estremi: `LEGGE ${i + 1} gennaio 2020, n. 1`, vigente: false }));
+      const sesto = cand({ urn: 'urn:nir:stato:decreto.legge:2020-01-09;1', estremi: 'DECRETO-LEGGE 9 gennaio 2020, n. 1' });
+      const one = fakeQueue({ risolvi: done({ candidati: [...abrogati, sesto] }), scarica: done({ documentId: 'd6', nuovo: true }) });
+      const { body } = await run(tools({}, one.queue).svc, '1/2020');
+      expect(body.esito).toMatch(/^Scaricata: DECRETO-LEGGE 9 gennaio 2020/);
+      expect(one.jobs.map((j) => j.chiave)).toContain(sesto.urn);
+
+      const two = fakeQueue({ risolvi: done({ candidati: [cand({ urn: 'urn:a' }), ...abrogati, sesto] }) });
+      const b2 = (await run(tools({}, two.queue).svc, '1/2020')).body;
+      expect(b2.esito).toMatch(/^Più atti/);
+      expect(b2.candidati).toHaveLength(2);
+      expect(two.jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
     it('per titolo: candidati, mai download automatico', async () => {
       const { queue, jobs } = fakeQueue({ risolvi: done({ candidati: [cand(), cand({ urn: 'urn:nir:stato:legge:2000-01-01;1' })] }) });
       const { svc } = tools({}, queue);

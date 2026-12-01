@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Alert, Anchor, Badge, Button, Checkbox, FileInput, Group, Loader, Modal, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
-import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchResult, type NormaSummary, type NormaSyncResult } from '@attipa/shared-types';
+import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchResult, type NormaSummary, type NormaSyncStarted } from '@attipa/shared-types';
 import { addNormattiva, errorText, listNorme, searchNorme, syncNormattiva, uploadNorma } from '../api';
 import { excludedLine, scopeLabel } from '../context-format';
 import { useIsAdmin } from '../admin';
@@ -20,7 +20,7 @@ export function Norme() {
   const [rows, setRows] = useState<NormaSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [modal, setModal] = useState<'normattiva' | 'upload' | null>(null);
-  const [sync, setSync] = useState<NormaSyncResult | null>(null);
+  const [sync, setSync] = useState<NormaSyncStarted | null>(null);
   const [syncing, setSyncing] = useState(false);
   const take = useMemo(() => latestOnly(), []);
 
@@ -84,13 +84,12 @@ export function Norme() {
         )}
       </Group>
       {sync && (
-        <Alert color={sync.errors.length ? 'yellow' : 'green'} withCloseButton onClose={() => setSync(null)}>
-          Leggi controllate: {sync.checked}, aggiornate: {sync.updated}.
-          {sync.errors.map((e) => (
-            <Text key={e.title} size="sm">
-              {e.title}: {e.error}
-            </Text>
-          ))}
+        <Alert color="blue" withCloseButton onClose={() => setSync(null)}>
+          Aggiornamento avviato: {sync.leggi} leggi in coda. L'avanzamento e gli eventuali errori sono nella pagina{' '}
+          <Anchor component={Link} to="/catalogo-leggi">
+            Catalogo leggi
+          </Anchor>
+          .
         </Alert>
       )}
       <ErrorAlert error={error} />

@@ -194,19 +194,20 @@ export class NormeToolsService {
       left(),
     );
     if (r.stato !== 'fatto') return answer(this.notDone(r));
-    const candidati = ((r.esito?.['candidati'] ?? []) as NormattivaCandidate[]).slice(0, CANDIDATES_SHOWN);
+    // Tutti i candidati per decidere; solo i primi CANDIDATES_SHOWN nelle risposte.
+    const candidati = (r.esito?.['candidati'] ?? []) as NormattivaCandidate[];
     if (!candidati.length) return answer({ esito: 'Nessun atto trovato su Normattiva con questi estremi.' });
     if ('titolo' in query) {
       return answer({
         esito: 'Nessun atto scaricato: candidati per parole del titolo.',
-        candidati: candidati.map(candidateLine),
+        candidati: candidati.slice(0, CANDIDATES_SHOWN).map(candidateLine),
         nota: 'Richiamare normattiva_scarica con l\'URN del candidato giusto.',
       });
     }
     const vigenti = candidati.filter((c) => c.vigente);
     if (!vigenti.length) return answer({ esito: 'Abrogato: non scaricabile.' });
     if (vigenti.length > 1) {
-      return answer({ esito: 'Più atti con questi estremi: richiamare con l\'URN di quello giusto.', candidati: vigenti.map(candidateLine) });
+      return answer({ esito: 'Più atti con questi estremi: richiamare con l\'URN di quello giusto.', candidati: vigenti.slice(0, CANDIDATES_SHOWN).map(candidateLine) });
     }
     const c = vigenti[0]!;
     const present = await this.norme.lawByUrn(c.urn);

@@ -175,6 +175,11 @@ export interface NormaPublishResult {
 }
 
 /** POST /norme/normattiva (202): legge ancora in coda verso Normattiva, il download prosegue. */
+/** POST /norme/normattiva/aggiorna (202): leggi messe in coda per il controllo completo. */
+export interface NormaSyncStarted {
+  leggi: number;
+}
+
 export interface NormaQueued {
   stato: 'in_coda' | 'in_corso';
   /** Posizione in coda (1 = la prossima); null se il download è in corso. */

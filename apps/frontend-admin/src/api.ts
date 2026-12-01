@@ -24,11 +24,11 @@ import type {
   NormaPublishResult,
   NormaSearchResult,
   NormaSummary,
-  NormaSyncResult,
   TinnInfo,
   VersionInfo,
   CatalogResponse,
   NormaQueued,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import type { AppointmentDtoBody, VersionDto } from './fonti-format';
 import type { DraftPatch } from './norme-format';
@@ -143,7 +143,7 @@ export const addNormattiva = (ref: string, reference?: string) =>
   request<NormaDetail | NormaQueued>('/norme/normattiva', json('POST', { ref, ...(reference ? { reference } : {}) }));
 export const getCatalogoLeggi = () => request<CatalogResponse>('/norme/catalogo');
 export const retryCatalogoLeggi = () => request<{ rimessi: number }>('/norme/catalogo/riprova', { method: 'POST' });
-export const syncNormattiva = () => request<NormaSyncResult>('/norme/normattiva/aggiorna', { method: 'POST' });
+export const syncNormattiva = () => request<NormaSyncStarted>('/norme/normattiva/aggiorna', { method: 'POST' });
 export function uploadNorma(file: File, opts: { documentId?: string; kind?: 'regolamento' | 'piano' } = {}): Promise<NormaDraft> {
   const form = new FormData();
   form.append('file', file);
