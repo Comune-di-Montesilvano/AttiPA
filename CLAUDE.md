@@ -50,8 +50,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - `apps/backend/src/assistant`: `POST /assistant/chat` (`{messages:[{role:user|assistant, content}]}`,
   niente ruoli system/tool dal client). Ciclo strumenti: `tinn_info` + uno strumento `tinn_<query>`
   per ogni query della whitelist di tinn-gateway (descrizione = commento in testa al `.sql`,
-  parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca` e
-  `norme_articolo` (sezione Norme) e `fonti_vigenti` (sezione Fonti). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
+  parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca`,
+  `norme_articolo`, `norme_indice` e `norme_elenco` (sezione Norme) e `fonti_vigenti` (sezione Fonti). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
   restituiti al modello come testo; al massimo `LLM_MAX_STEPS` chiamate, poi una finale senza
   strumenti. Al modello al più 100 righe / 15.000 caratteri per risultato, con nota sul taglio.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
@@ -128,7 +128,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `Authorization: Bearer attipa_pat_<32 byte base64url>`. Tabella `api_tokens`: SHA-256 del token
   (mai in chiaro), prefisso, scadenza (max `MCP_TOKEN_MAX_DAYS`, default 90), revoca, ultimo uso
   (aggiornato al più ogni 5 minuti), max 10 attivi per operatore. `GET/POST /tokens`,
-  `DELETE /tokens/:id`: ognuno vede e revoca solo i propri.
+  `DELETE /tokens/:id`: ognuno vede e revoca solo i propri. `PATCH /tokens/:id {contextProfile}`: profilo di
+  contesto proprio del token (colonna `context_profile`, null = quello dell'assistente), anche in creazione.
 - Limite noto: il token vale finché non scade o viene revocato anche se l'operatore esce dal
   gruppo AD (il ruolo è quello dell'ultimo login). Scadenza breve per questo.
 - Log: utente e nome dello strumento, mai parametri o risultati.
@@ -181,6 +182,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - `normattiva2md` (MIT) solo per `convert_xml` (`no_notes=True`: senza blocchi AGGIORNAMENTO, restano i `((…))`).
   Il link `caricaAKN` del sito non si usa più (non documentato). L'URN dell'XML (`FRBRalias urn:nir`) deve
   coincidere con quello chiesto, altrimenti 404. `relevel()` riallinea i soli titoli alla convenzione di docgen.
+- Allegati: normattiva2md li appiattisce in una riga sotto `### Allegato`, quindi `<attachments>` è tolto dall'XML prima
+  della conversione (`strip_attachments`) e reso a parte (`render_attachments`): `## Allegato X – titolo`, ogni
+  `<doc name="Allegato I.1-art. 3">` un `#### Art. N`, tabelle `### Tabella …`. D.Lgs. 36/2023: 41 allegati, 298
+  articoli. TUEL, L. 241/1990, DPR 380/2001 non hanno `<attachments>`.
 - Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per chiamata HTTP (mai oltre il tempo rimasto), ZIP max
   100 MB in un solo buffer. Unico servizio
   che esce verso Normattiva; nessuno stato.
@@ -194,7 +199,11 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Tabelle `documents` (kind `legge`|`regolamento`|`piano`|`modello`|`atto_tipo`, source `normattiva`|`upload`,
   `normattiva_urn` unico), `document_versions` (`valid_from`, `draft`|`published`, Markdown, sha256,
   originale in `bytea`), `document_chunks` (un passaggio per articolo, articoli > 2.000 caratteri spezzati per comma;
-  `embedding vector` senza dimensione + `embedding_model`). Full-text: indice GIN a espressione
+  `embedding vector` senza dimensione + `embedding_model`; `scope` `corpo`|`allegato`|`transitorie`|`abrogato` e
+  `annex` = etichetta dell'allegato, da `chunks.ts`: «Allegato…» in `##`/`###` → allegato; rubrica dell'articolo (se
+  l'heading ha « – ») o della sezione con disposizioni transitorie/finali/abrogazioni → transitorie; «((ARTICOLO
+  ABROGATO…))» → abrogato). All'avvio `reclassify()` riclassifica se `app_settings['norme.chunker']` <
+  `CHUNKER_VERSION` (testo uguale: solo UPDATE, embedding conservati). Full-text: indice GIN a espressione
   `to_tsvector('italian', coalesce(heading,'') || ' ' || text)` (`FTS_EXPR` in `norme/search.ts`, stessa espressione).
 - Vigente alla data D: versione `published` con `valid_from <= D` più recente, documento non archiviato.
 - Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = `dataVigenza` del gateway (inizio della
@@ -206,14 +215,25 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint) **in coda nel processo** dopo la pubblicazione,
   a lotti di 32: la pubblicazione non aspetta il modello. Stato in `GET /norme/:id` (`chunks`, `embedded`). Endpoint
   giù o modello cambiato → `POST /norme/embedding/ricalcola`. Coseno solo tra vettori dello stesso `embedding_model`.
-- Ricerca `GET /norme/cerca?q=&data=&kind=&limit=`: `websearch_to_tsquery('italian')` + coseno esatto (top 50 ciascuno),
-  fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text.
+- Ricerca `GET /norme/cerca?q=&data=&kind=&limit=&includi=allegati,transitorie`: `websearch_to_tsquery('italian')` +
+  coseno esatto (top 50 ciascuno), fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre
+  `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text. Di base solo `corpo`: allegati se la domanda dice
+  «allegato/i» o con `includi`, transitorie se dice «transitori»/«abrogazion» o con `includi`, abrogati mai
+  (`searchScopes`). Risposta `{hits, excluded:{allegato,transitorie}, alsoIn}`: pertinenti esclusi e altre leggi
+  oltre il tetto per documento.
 - Bozze: modifica e pubblicazione bloccano la riga (`FOR UPDATE`). Legge archiviata aggiunta di nuovo → ripristinata.
 - JSON fino a 10 MB (`setup-app.ts`, usato anche dai test): le bozze in Markdown superano i 100 kB di Express.
-- Strumenti del modello (`norme-tools*.ts`, assistente e MCP): `norme_cerca {domanda, data?, tipo?}` (tipo `legge`,
-  `regolamento` o `piano`) → 8 passaggi
-  (testo max 1.500 caratteri, `corrispondenza` «solo significato» se le parole non ci sono); `norme_articolo
-  {documento, articolo, data?}` → testo intero dell'articolo vigente (chunk riuniti). Documento per id, estremi
+- Strumenti del modello (`norme-tools*.ts`, assistente e MCP), contesto **su richiesta** entro il profilo:
+  `norme_cerca {domanda, data?, tipo?, leggi?, includi?}` → estratti (paragrafo con più parole cercate, `comma`),
+  tetto per documento con nota «trovato anche in», conteggio degli esclusi, `corrispondenza` «solo significato» se
+  le parole non ci sono, JSON mai oltre `maxChars` (risultati tolti dal fondo); `norme_articolo {documento,
+  articolo, allegato?, comma?, parte?, data?}` → articolo intero se entra, altrimenti elenco dei commi, un comma o
+  pezzi (`parte`); `norme_indice {documento, sezione?}` → struttura con numero di articoli (< 2.000 caratteri
+  senza sezione); `norme_elenco {testo?, tipo?, pagina?}` → `id | estremi | titolo`, 25 per pagina.
+- Profilo di contesto (`ContextProfile` in shared-types: preset `piccolo`/`medio`/`grande`/`personalizzato`,
+  `maxChars`, `results`, `excerptChars`, `perDocument`, `meaningOnly`, limiti `CONTEXT_LIMITS`): admin in
+  `app_settings['assistente.contesto']` (`GET/PUT /assistant/impostazioni`, pagina «Impostazioni assistente»),
+  dipende dalla finestra del modello; token MCP col profilo proprio o quello admin. Documento per id, estremi
   («d.lgs. 36/2023»: numeri tutti presenti) o parole del titolo (tutte presenti); pari merito → errore con i
   candidati. Date GG/MM/AAAA o ISO; articoli «art. 12 bis» → `12-bis` (`lookup.ts`). Leggi con avviso: testo
   Normattiva non ufficiale, fa fede la GU. Strumenti norme presenti anche con tinn-gateway giù.
