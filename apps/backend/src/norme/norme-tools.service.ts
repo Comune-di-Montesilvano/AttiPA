@@ -43,7 +43,7 @@ export class NormeToolsService {
           throw new Error(`parametro tipo: «${tipo}» non valido (${SEARCH_KINDS.join(', ')})`);
         }
         step.params = { domanda, ...(data ? { data } : {}), ...(tipo ? { tipo } : {}) };
-        const hits = await this.norme.search(domanda, {
+        const { hits } = await this.norme.search(domanda, {
           ...(data ? { date: data } : {}),
           ...(tipo ? { kind: tipo as DocumentKind } : {}),
           limit: SEARCH_LIMIT,
@@ -52,7 +52,9 @@ export class NormeToolsService {
         // Data anteriore ai testi caricati: dirlo, invece di un elenco vuoto che sembra «nessuna norma».
         let note: string | undefined;
         if (hits.length === 0 && data) {
-          const [later] = await this.norme.search(domanda, { ...(tipo ? { kind: tipo as DocumentKind } : {}), limit: 1 });
+          const {
+            hits: [later],
+          } = await this.norme.search(domanda, { ...(tipo ? { kind: tipo as DocumentKind } : {}), limit: 1 });
           if (later) {
             note = `Nessun testo vigente al ${data}. Ci sono risultati in versioni successive (es. «${later.title}» vigente dal ${later.validFrom}): versioni precedenti non caricate.`;
           }

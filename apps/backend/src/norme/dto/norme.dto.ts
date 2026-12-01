@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -60,6 +61,12 @@ export class SearchQuery extends ListQuery {
   @Min(1)
   @Max(20)
   limit?: number;
+
+  /** Parti da aggiungere al corpo, separate da virgola: «allegati», «transitorie». */
+  @IsOptional()
+  @IsString()
+  @Matches(/^(allegati|transitorie)(,(allegati|transitorie))?$/)
+  includi?: string;
 }
 
 export class NormattivaDto {

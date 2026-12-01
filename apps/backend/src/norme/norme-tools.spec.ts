@@ -34,9 +34,11 @@ const article: NormaArticle = {
   text: '1. Il fondo è costituito…',
 };
 
+const result = (hits: unknown[]) => ({ hits, excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
+
 function tools(over: Partial<Record<'search' | 'article', unknown>> = {}) {
   const norme = {
-    search: vi.fn().mockResolvedValue([hit()]),
+    search: vi.fn().mockResolvedValue(result([hit()])),
     article: vi.fn().mockResolvedValue(article),
     ...over,
   } as unknown as NormeService & { search: ReturnType<typeof vi.fn>; article: ReturnType<typeof vi.fn> };
@@ -72,7 +74,7 @@ describe('strumenti norme', () => {
   });
 
   it('norme_cerca: passaggio trovato solo per significato segnalato; testo lungo tagliato; niente avviso senza leggi', async () => {
-    const { svc } = tools({ search: vi.fn().mockResolvedValue([hit({ source: 'upload', kind: 'regolamento', matchedBy: ['significato'], text: 'x'.repeat(3000) })]) });
+    const { svc } = tools({ search: vi.fn().mockResolvedValue(result([hit({ source: 'upload', kind: 'regolamento', matchedBy: ['significato'], text: 'x'.repeat(3000) })])) });
     const body = JSON.parse((await svc.run('norme_cerca', { domanda: 'compensi tecnici' })).text);
     expect(body.risultati[0].corrispondenza).toMatch(/solo significato/);
     expect(body.risultati[0].testo.length).toBeLessThanOrEqual(PASSAGE_CHARS + 1);
@@ -82,9 +84,9 @@ describe('strumenti norme', () => {
   });
 
   it('norme_cerca: nessun risultato → nota; risultato entro il limite del modello', async () => {
-    const empty = tools({ search: vi.fn().mockResolvedValue([]) });
+    const empty = tools({ search: vi.fn().mockResolvedValue(result([])) });
     expect(JSON.parse((await empty.svc.run('norme_cerca', { domanda: 'tributi' })).text)).toMatchObject({ risultati: [], nota: expect.stringContaining('Nessun') });
-    const many = tools({ search: vi.fn().mockResolvedValue(Array.from({ length: 8 }, () => hit({ text: 'y'.repeat(2000) }))) });
+    const many = tools({ search: vi.fn().mockResolvedValue(result(Array.from({ length: 8 }, () => hit({ text: 'y'.repeat(2000) })))) });
     expect((await many.svc.run('norme_cerca', { domanda: 'tutto' })).text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
   });
 
@@ -138,7 +140,7 @@ describe('strumenti norme', () => {
 
   it('limite sul JSON: titoli lunghi e testi pieni di a capo e virgolette', async () => {
     const heavy = hit({ title: 'T'.repeat(800), heading: 'H'.repeat(300), matchedBy: ['significato'], text: '"a"\n'.repeat(500) });
-    const { svc } = tools({ search: vi.fn().mockResolvedValue(Array.from({ length: 8 }, () => heavy)) });
+    const { svc } = tools({ search: vi.fn().mockResolvedValue(result(Array.from({ length: 8 }, () => heavy))) });
     const out = await svc.run('norme_cerca', { domanda: 'tutto' });
     expect(out.text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
     expect(JSON.parse(out.text).risultati.length).toBeGreaterThan(0);
@@ -149,7 +151,7 @@ describe('strumenti norme', () => {
   });
 
   it('norme_cerca con data anteriore ai testi caricati: nota invece di un elenco vuoto muto', async () => {
-    const search = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([hit()]);
+    const search = vi.fn().mockResolvedValueOnce(result([])).mockResolvedValueOnce(result([hit()]));
     const { svc } = tools({ search });
     const body = JSON.parse((await svc.run('norme_cerca', { domanda: 'risultato', data: '01/03/2025' })).text);
     expect(body.risultati).toEqual([]);

@@ -62,7 +62,7 @@ describe('AssistantService', () => {
   });
 
   it('strumento norme: ricerca eseguita, risultato al modello', async () => {
-    const search = vi.fn().mockResolvedValue([]);
+    const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
     const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'incentivi tecnici' }), text('Nessuna norma trovata.')]);
     const res = await new AssistantService(llm, fakeTinn(), { search }).chat(ask, 'u', now);
     expect(search).toHaveBeenCalledWith('incentivi tecnici', { limit: 8 });

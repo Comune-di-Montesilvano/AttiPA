@@ -18,6 +18,7 @@ import type {
   NormaDraft,
   NormaPublishResult,
   NormaSearchHit,
+  NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
   NormaVersionInfo,
@@ -27,7 +28,7 @@ import { Document } from '../entities/document.entity.js';
 import { DocumentChunk } from '../entities/document-chunk.entity.js';
 import { DocumentVersion } from '../entities/document-version.entity.js';
 import { LlmService } from '../llm/llm.service.js';
-import { CHUNKER_VERSION, chunkMarkdown } from './chunks.js';
+import { CHUNKER_VERSION, chunkMarkdown, type ChunkScope } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
@@ -42,6 +43,19 @@ export interface UploadedDoc {
 
 /** Chunk inseriti per statement (limite di parametri di Postgres). */
 const INSERT_BATCH = 500;
+/** Scope che la ricerca può escludere (e contare); `abrogato` è sempre fuori. */
+const EXCLUDABLE = ['allegato', 'transitorie'] as const;
+/** Documenti elencati in «trovato anche in». */
+const ALSO_IN = 5;
+
+/** Perimetro della ricerca: richiesto, o corpo più quanto nominato nella domanda; mai `abrogato`. */
+export function searchScopes(q: string, requested?: ChunkScope[]): ChunkScope[] {
+  const out = new Set<ChunkScope>(requested?.length ? requested : ['corpo']);
+  if (/\ballegat[oi]\b/i.test(q)) out.add('allegato');
+  if (/transitori|abrogazion/i.test(q)) out.add('transitorie');
+  out.delete('abrogato');
+  return [...out];
+}
 /** app_settings: versione del chunker con cui sono stati fatti i passaggi. */
 const CHUNKER_KEY = 'norme.chunker';
 /** Testi per chiamata di embedding (anche LlmService.embed lavora a lotti di 32). */
@@ -193,21 +207,37 @@ export class NormeService implements OnApplicationShutdown {
 
   /**
    * Ricerca ibrida nei testi vigenti alla data: full-text italiano e coseno sugli embedding del
-   * modello attuale (ricerca esatta: corpus piccolo), fusi con RRF. Senza modello o con
-   * l'endpoint giù: solo full-text.
+   * modello attuale (ricerca esatta), fusi con RRF. Senza modello o con l'endpoint giù: solo
+   * full-text. Perimetro: solo il corpo, salvo `scopes` o domanda che nomina allegati o norme
+   * transitorie; i passaggi abrogati mai. Poi massimo `perDocument` passaggi per documento e
+   * `meaningOnly` passaggi trovati solo per significato.
    */
-  async search(q: string, opts: { date?: string; kind?: DocumentKind; limit?: number }): Promise<NormaSearchHit[]> {
+  async search(
+    q: string,
+    opts: {
+      date?: string;
+      kind?: DocumentKind;
+      limit?: number;
+      scopes?: ChunkScope[];
+      documents?: string[];
+      perDocument?: number;
+      meaningOnly?: number;
+    },
+  ): Promise<NormaSearchResult> {
     const date = opts.date ?? todayRome();
     const kind = opts.kind ?? null;
     const limit = opts.limit ?? 8;
-    const scope = `WITH vig AS (${VIGENTI})
-      SELECT c.id FROM document_chunks c
+    const scopes = searchScopes(q, opts.scopes);
+    const documents = opts.documents?.length ? opts.documents : null;
+    const scope = (n: number) => `WITH vig AS (${VIGENTI})
+      SELECT c.id, c.scope FROM document_chunks c
       JOIN vig ON vig.id = c.version_id JOIN documents d ON d.id = vig.document_id
-      WHERE ($2::varchar IS NULL OR d.kind = $2)`;
+      WHERE ($2::varchar IS NULL OR d.kind = $2) AND c.scope = ANY($${n}::varchar[])
+        AND ($${n + 1}::uuid[] IS NULL OR d.id = ANY($${n + 1}::uuid[]))`;
     const fts = (await this.ds.query(
-      `${scope} AND ${FTS_EXPR} @@ websearch_to_tsquery('italian', $3)
+      `${scope(4)} AND ${FTS_EXPR} @@ websearch_to_tsquery('italian', $3)
        ORDER BY ts_rank(${FTS_EXPR}, websearch_to_tsquery('italian', $3)) DESC, c.id LIMIT ${CANDIDATES}`,
-      [date, kind, q],
+      [date, kind, q, scopes, documents],
     )) as { id: string }[];
     let semantic: { id: string }[] = [];
     if (this.llm.embedModel) {
@@ -215,20 +245,29 @@ export class NormeService implements OnApplicationShutdown {
         // Timeout breve: un endpoint lento o occupato dalla coda non blocca la ricerca.
         const [vector] = await this.llm.embed([q], this.queryEmbedTimeoutMs);
         semantic = (await this.ds.query(
-          `${scope} AND c.embedding IS NOT NULL AND c.embedding_model = $4
+          `${scope(5)} AND c.embedding IS NOT NULL AND c.embedding_model = $4
            ORDER BY c.embedding <=> $3::vector, c.id LIMIT ${CANDIDATES}`,
-          [date, kind, `[${vector!.join(',')}]`, this.llm.embedModel],
+          [date, kind, `[${vector!.join(',')}]`, this.llm.embedModel, scopes, documents],
         )) as { id: string }[];
       } catch (e) {
         this.log.warn(`Ricerca solo full-text: embedding della domanda non riuscito (${e instanceof Error ? e.message : String(e)})`);
       }
     }
+    const left = EXCLUDABLE.filter((s) => !scopes.includes(s));
+    const excluded = { allegato: 0, transitorie: 0 };
+    if (left.length) {
+      const counts = (await this.ds.query(
+        `SELECT s.scope, count(*)::int AS n FROM (${scope(4)} AND ${FTS_EXPR} @@ websearch_to_tsquery('italian', $3)) s GROUP BY s.scope`,
+        [date, kind, q, left, documents],
+      )) as { scope: 'allegato' | 'transitorie'; n: number }[];
+      for (const c of counts) excluded[c.scope] = c.n;
+    }
     const byText = new Set(fts.map((r) => r.id));
     const byMeaning = new Set(semantic.map((r) => r.id));
-    const ranked = rrf([fts.map((r) => r.id), semantic.map((r) => r.id)]).slice(0, limit);
-    if (ranked.length === 0) return [];
+    const ranked = rrf([fts.map((r) => r.id), semantic.map((r) => r.id)]);
+    if (ranked.length === 0) return { hits: [], excluded, alsoIn: [] };
     const rows = (await this.ds.query(
-      `SELECT c.id, c.heading, c.article, c.text, c.version_id, v.valid_from::text AS valid_from,
+      `SELECT c.id, c.heading, c.article, c.text, c.scope, c.annex, c.version_id, v.valid_from::text AS valid_from,
          d.id AS document_id, d.title, d.reference, d.kind, d.source
        FROM document_chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id
        WHERE c.id = ANY($1::uuid[])`,
@@ -238,6 +277,8 @@ export class NormeService implements OnApplicationShutdown {
       heading: string;
       article: string | null;
       text: string;
+      scope: ChunkScope;
+      annex: string | null;
       version_id: string;
       valid_from: string;
       document_id: string;
@@ -247,25 +288,47 @@ export class NormeService implements OnApplicationShutdown {
       source: 'normattiva' | 'upload';
     }[];
     const byId = new Map(rows.map((r) => [r.id, r]));
-    return ranked.flatMap(({ id, score }) => {
+    const perDocument = opts.perDocument ?? Infinity;
+    const meaningOnly = opts.meaningOnly ?? Infinity;
+    const shown = new Map<string, number>();
+    const overflow = new Map<string, number>();
+    let meaningShown = 0;
+    const hits: NormaSearchHit[] = [];
+    for (const { id, score } of ranked) {
       const r = byId.get(id);
-      return r
-        ? [{
-            documentId: r.document_id,
-            title: r.title,
-            reference: r.reference,
-            kind: r.kind,
-            source: r.source,
-            versionId: r.version_id,
-            validFrom: r.valid_from,
-            heading: r.heading,
-            article: r.article,
-            text: r.text,
-            score,
-            matchedBy: [...(byText.has(id) ? ['parole' as const] : []), ...(byMeaning.has(id) ? ['significato' as const] : [])],
-          }]
-        : [];
-    });
+      if (!r) continue;
+      const words = byText.has(id);
+      if (!words && meaningShown >= meaningOnly) continue;
+      if (hits.length >= limit || (shown.get(r.document_id) ?? 0) >= perDocument) {
+        // Solo i passaggi con le parole cercate contano come «trovato anche in».
+        if (words) overflow.set(r.document_id, (overflow.get(r.document_id) ?? 0) + 1);
+        continue;
+      }
+      shown.set(r.document_id, (shown.get(r.document_id) ?? 0) + 1);
+      if (!words) meaningShown++;
+      hits.push({
+        documentId: r.document_id,
+        title: r.title,
+        reference: r.reference,
+        kind: r.kind,
+        source: r.source,
+        versionId: r.version_id,
+        validFrom: r.valid_from,
+        heading: r.heading,
+        article: r.article,
+        text: r.text,
+        score,
+        matchedBy: [...(words ? ['parole' as const] : []), ...(byMeaning.has(id) ? ['significato' as const] : [])],
+        scope: r.scope,
+        annex: r.annex,
+      });
+    }
+    const docs = new Map(rows.map((r) => [r.document_id, r]));
+    const alsoIn = [...overflow.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, ALSO_IN)
+      .map(([documentId, count]) => ({ documentId, title: docs.get(documentId)!.title, reference: docs.get(documentId)!.reference, count }));
+    return { hits, excluded, alsoIn };
   }
 
   /**

@@ -1,3 +1,5 @@
+import type { NormaScope } from '@attipa/shared-types';
+
 /**
  * Passaggi di una norma per la ricerca: uno per articolo, articoli lunghi spezzati per comma.
  * Titoli come li scrivono docgen e normattiva-gateway: `#` documento, `##` Parte/Libro/Titolo/Capo,
@@ -16,7 +18,7 @@ export interface Chunk {
   annex: string | null;
 }
 
-export type ChunkScope = 'corpo' | 'allegato' | 'transitorie' | 'abrogato';
+export type ChunkScope = NormaScope;
 export const CHUNK_SCOPES: readonly ChunkScope[] = ['corpo', 'allegato', 'transitorie', 'abrogato'];
 
 /** Da aumentare quando cambiano le regole: all'avvio i passaggi esistenti vengono rifatti. */

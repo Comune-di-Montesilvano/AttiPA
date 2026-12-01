@@ -194,6 +194,21 @@ export interface NormaSearchHit {
   score: number;
   /** Come è stato trovato: parole della domanda nel testo, vicinanza di significato, o entrambe. */
   matchedBy: ('parole' | 'significato')[];
+  /** Parte del documento: corpo, allegato, norme transitorie (gli abrogati non escono mai). */
+  scope: NormaScope;
+  /** Etichetta dell'allegato («II.14»); null fuori dagli allegati. */
+  annex: string | null;
+}
+
+export type NormaScope = 'corpo' | 'allegato' | 'transitorie' | 'abrogato';
+
+/** Risultato della ricerca nelle norme: passaggi scelti e quello che è rimasto fuori. */
+export interface NormaSearchResult {
+  hits: NormaSearchHit[];
+  /** Passaggi pertinenti (per parole) negli allegati e nelle norme transitorie non incluse. */
+  excluded: { allegato: number; transitorie: number };
+  /** Documenti con altri passaggi pertinenti oltre il limite per documento o il numero di risultati. */
+  alsoIn: { documentId: string; title: string; reference: string; count: number }[];
 }
 
 /** Testo completo di un articolo vigente (strumento norme_articolo). */
