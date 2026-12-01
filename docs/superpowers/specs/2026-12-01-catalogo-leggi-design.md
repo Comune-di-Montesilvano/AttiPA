@@ -16,7 +16,8 @@ ordinario). Il modello può essere locale e piccolo: il contesto è la risorsa s
 1. **Catalogo delle leggi** nel software: atti statali **vigenti** utili agli enti locali, per tutti i tipi di ente,
    con le aree di materia. Scaricati automaticamente quelli del tipo dell'ente.
 2. **Contesto su richiesta**: la ricerca restituisce estratti brevi del corpo delle leggi; testo intero, allegati, norme
-   transitorie e parti rare solo quando il modello li chiede.
+   transitorie e parti rare solo quando il modello li chiede. Quanto testo arriva al modello è configurabile
+   dall'admin (assistente interno) e dall'utente per il proprio token MCP.
 3. **Strumenti** con cui il modello sceglie il perimetro (elenco, indice di una legge, ricerca limitata a certe leggi) e
    si procura una legge vigente che manca.
 4. **Aggiornamento giornaliero** solo delle leggi modificate su Normattiva; legge abrogata esclusa.
@@ -54,9 +55,24 @@ La ricerca di Normattiva via API ordina per data, non per pertinenza: lo strumen
 
 ## Design
 
-### 1. Cosa arriva al modello
+### 1. Cosa arriva al modello (configurabile)
 
-- Un solo budget, `NORME_CONTEXT_CHARS` (default 6.000 **[scelta di Claude]**), rispettato da tutti gli strumenti norme.
+Dipende dal modello in uso (finestra di contesto), quindi è **configurabile** (decisione dell'utente):
+
+- **Profilo di contesto**: `caratteri massimi per risposta` di uno strumento norme, `risultati` di `norme_cerca`,
+  `lunghezza dell'estratto`, `massimo per legge`, `massimo «solo significato»`. Tre preimpostazioni più «personalizzato»
+  **[scelta di Claude]**: *piccolo* (modelli locali ~8k token: 4.000 caratteri, 4 risultati da 500), *medio* (~32k:
+  6.000, 5 da 700 — predefinito), *grande* (≥ 128k: 15.000, 8 da 1.500, il comportamento di oggi). Valori validati
+  entro limiti (es. risultati 1–10, estratto 200–1.500, risposta 2.000–15.000).
+- **Assistente interno**: profilo scelto dall'admin in una sezione «Assistente» delle impostazioni (`app_settings`,
+  chiave `norme.contesto`), accanto al modello configurato.
+- **MCP esterno**: ogni token MCP ha un profilo proprio, scelto dall'utente quando crea il token e modificabile dopo
+  (pagina Token MCP); senza scelta vale quello dell'admin. Il client esterno usa un suo modello con una sua finestra.
+- Tutti gli strumenti norme leggono il profilo della chiamata (assistente o token); nessun valore fisso nel codice
+  oltre ai limiti di validazione.
+
+Con il profilo *medio*:
+
 - `norme_cerca`: **5 risultati** di ~600–700 caratteri: estratto attorno alle parole cercate (`ts_headline`) con legge,
   articolo e comma; mai il testo intero. Riga finale «trovato anche in: Codice civile (4), D.Lgs. 152/2006 (2)» e
   «N passaggi pertinenti in allegati/transitorie: usa `includi`».
@@ -136,7 +152,8 @@ ogni rilascio, non in CI. La CI controlla solo la forma.
 
 ## Lasciato al builder
 
-Nomi di tabelle e campi, pesi e soglie esatte, forma della pagina admin, testo delle righe di suggerimento al modello.
+Nomi di tabelle e campi, pesi e soglie esatte, valori precisi delle preimpostazioni, forma delle pagine admin e
+token, testo delle righe di suggerimento al modello.
 
 ## Progetto successivo: intervista iniziale dell'assistente (decisione dell'utente: misto)
 
