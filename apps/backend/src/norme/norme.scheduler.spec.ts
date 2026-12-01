@@ -20,6 +20,18 @@ describe('NormeScheduler', () => {
     s.onModuleDestroy();
   });
 
+  it('controllo settimanale delle abrogazioni la domenica alla stessa ora', () => {
+    const registry = new SchedulerRegistry();
+    const reclassify = vi.fn().mockResolvedValue({ versions: 0, replaced: 0 });
+    const s = new NormeScheduler(config(7), registry, { syncNormattiva: vi.fn(), reclassify, enqueueCatalog: vi.fn().mockResolvedValue(0) } as unknown as NormeService);
+    s.onModuleInit();
+    const job = registry.getCronJob('norme-abrogazioni');
+    expect(job.cronTime.source).toBe('0 30 7 * * 0');
+    expect(job.cronTime.timeZone).toBe('Europe/Rome');
+    s.onModuleDestroy();
+    expect(registry.doesExist('cron', 'norme-abrogazioni')).toBe(false);
+  });
+
   it('riclassificazione all\'avvio non riuscita: loggata, l\'avvio continua', async () => {
     const registry = new SchedulerRegistry();
     const reclassify = vi.fn().mockRejectedValue(new Error('db giù'));

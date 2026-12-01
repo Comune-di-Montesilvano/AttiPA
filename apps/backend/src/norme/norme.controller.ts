@@ -76,7 +76,8 @@ export class NormeController {
   @Post('normattiva/aggiorna')
   @Roles('admin')
   sync(): Promise<NormaSyncResult> {
-    return this.norme.syncNormattiva();
+    // Controllo completo a richiesta; il giro giornaliero scarica solo le leggi modificate.
+    return this.norme.syncNormattiva({ tutte: true });
   }
 
   @Post('upload')

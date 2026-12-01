@@ -6,6 +6,7 @@ import type { AppConfiguration } from '../config/configuration.js';
 import { NormeService } from './norme.service.js';
 
 const JOB = 'norme-normattiva';
+const REPEALS = 'norme-abrogazioni';
 
 /** Controllo giornaliero delle leggi su Normattiva all'ora NORME_SYNC_HOUR (Europe/Rome). */
 @Injectable()
@@ -24,6 +25,10 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
     const job = CronJob.from({ cronTime: `0 0 ${hour} * * *`, timeZone: 'Europe/Rome', onTick: () => void this.run() });
     this.registry.addCronJob(JOB, job);
     job.start();
+    // Abrogazioni: una volta a settimana, mezz'ora dopo il controllo giornaliero della domenica.
+    const repeals = CronJob.from({ cronTime: `0 30 ${hour} * * 0`, timeZone: 'Europe/Rome', onTick: () => void this.repeals() });
+    this.registry.addCronJob(REPEALS, repeals);
+    repeals.start();
     // Passaggi fatti con regole vecchie: riclassificati in background, la ricerca resta disponibile.
     void this.norme
       .reclassify()
@@ -36,6 +41,7 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.registry.doesExist('cron', JOB)) this.registry.deleteCronJob(JOB);
+    if (this.registry.doesExist('cron', REPEALS)) this.registry.deleteCronJob(REPEALS);
   }
 
   /** Un controllo alla volta; gli errori restano nel log. */
@@ -48,5 +54,15 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
         this.running = null;
       });
     return this.running;
+  }
+
+  /** Controllo delle abrogazioni; gli errori restano nel log. */
+  async repeals(): Promise<void> {
+    try {
+      const r = await this.norme.checkRepeals();
+      this.log.log(`Normattiva: ${r.controllate} leggi controllate, ${r.abrogate} abrogate`);
+    } catch (e) {
+      this.log.error(`Controllo delle abrogazioni non riuscito: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 }

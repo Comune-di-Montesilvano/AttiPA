@@ -36,7 +36,7 @@ import { DocumentVersion } from '../entities/document-version.entity.js';
 import { LlmService } from '../llm/llm.service.js';
 import { CHUNKER_VERSION, chunkMarkdown, type ChunkScope } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
-import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
+import { NormattivaClient, type NormattivaText, type NormattivaUpdated } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
 import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, reweigh, rrf } from './search.js';
@@ -58,6 +58,16 @@ const INSERT_BATCH = 500;
 const EXCLUDABLE = ['allegato', 'transitorie'] as const;
 /** Documenti elencati in «trovato anche in». */
 const ALSO_IN = 5;
+/** Cursore dell'aggiornamento giornaliero in app_settings: `{ ultimoControllo: 'AAAA-MM-GG' }`. */
+export const UPDATE_CURSOR_KEY = 'norme.aggiornamento';
+/** Oltre (≈ 12 mesi, limite dell'elenco degli aggiornati) si riscaricano tutte le leggi. */
+const AGGIORNAMENTO_MAX_GIORNI = 360;
+const AGGIORNAMENTO_SOVRAPPOSIZIONE = 2;
+/** Attesa di un lavoro dell'aggiornamento: la coda può avere davanti un catalogo intero. */
+const SYNC_WAIT_MS = 6 * 3600 * 1000;
+const DAY_MS = 86_400_000;
+const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY_MS);
 /** Attesa massima dell'admin che aggiunge una legge: il download in corso (≤ 150 s) più il suo. */
 const ADMIN_WAIT_MS = 170_000;
 const PERMALINK_RE = /^https:\/\/(?:www\.)?normattiva\.it\/uri-res\/N2Ls\?/i;
@@ -162,6 +172,11 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   }
 
   onModuleInit(): void {
+    this.lawQueue.register('aggiornati', async (job) => {
+      const r = job.richiesta ?? {};
+      return { atti: (await this.normattiva.updated(String(r['dal']), String(r['al']))).atti };
+    });
+    this.lawQueue.register('stato', (job) => this.checkRepeal(String(job.richiesta?.['urn'] ?? job.chiave)));
     this.lawQueue.register('scarica', async (job) => {
       const r = job.richiesta ?? {};
       const reference = typeof r['reference'] === 'string' ? r['reference'] : undefined;
@@ -645,25 +660,102 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * Controlla ogni legge su Normattiva. Testo cambiato (sha256) → versione nuova dalla data di
-   * vigenza restituita (inizio della versione vigente); data uguale o anteriore all'ultima versione →
-   * quella versione si aggiorna (le leggi importate dal vecchio link `caricaAKN` hanno come data il
-   * giorno del download: una versione nuova più vecchia resterebbe coperta).
+   * Aggiornamento giornaliero (spec §6): elenco degli atti modificati su Normattiva dall'ultimo controllo
+   * riuscito (2 giorni di sovrapposizione) e download, tramite la coda, delle sole leggi presenti nell'elenco.
+   * Senza cursore si parte da oggi; cursore fermo da più di AGGIORNAMENTO_MAX_GIORNI → tutte le leggi.
+   * Il cursore avanza solo se l'elenco e tutti i download sono riusciti. `tutte` (pulsante dell'admin):
+   * tutte le leggi, senza elenco.
    */
-  async syncNormattiva(): Promise<NormaSyncResult> {
-    const laws = await this.ds.getRepository(Document).find({ where: { source: 'normattiva', archivedAt: IsNull() }, order: { title: 'ASC' } });
+  async syncNormattiva(opts: { tutte?: boolean } = {}): Promise<NormaSyncResult> {
+    const today = todayRome();
     const result: NormaSyncResult = { checked: 0, updated: 0, errors: [] };
-    for (const doc of laws.filter((d) => d.normattivaUrn)) {
+    const [row] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [UPDATE_CURSOR_KEY])) as {
+      value: { ultimoControllo?: string } | null;
+    }[];
+    const last = row?.value?.ultimoControllo;
+    if (!last && !opts.tutte) {
+      await this.saveCursor(today);
+      return result;
+    }
+    const laws = (await this.ds.query(
+      `SELECT d.id, d.title, d.normattiva_urn AS urn,
+         (SELECT v.source_meta->>'codiceRedaz' FROM document_versions v WHERE v.document_id = d.id AND v.status = 'published'
+          ORDER BY v.valid_from DESC NULLS LAST LIMIT 1) AS codice
+       FROM documents d
+       WHERE d.source = 'normattiva' AND d.normattiva_urn IS NOT NULL AND d.archived_at IS NULL AND d.abrogata_dal IS NULL
+       ORDER BY d.title`,
+    )) as { id: string; title: string; urn: string; codice: string | null }[];
+    let targets = laws;
+    if (!opts.tutte && last && daysBetween(last, today) <= AGGIORNAMENTO_MAX_GIORNI) {
+      const dal = addDays(last, -AGGIORNAMENTO_SOVRAPPOSIZIONE);
+      const id = await this.lawQueue.enqueue({ azione: 'aggiornati', chiave: `${dal}..${today}`, richiesta: { dal, al: today }, origine: 'aggiornamento' });
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato !== 'fatto') {
+        result.errors.push({ title: 'Elenco degli atti aggiornati', error: s.errore ?? 'Normattiva non ha risposto in tempo' });
+        return result;
+      }
+      const atti = (s.esito?.['atti'] ?? []) as NormattivaUpdated[];
+      const urns = new Set(atti.map((a) => a.urn).filter(Boolean));
+      const codes = new Set(atti.map((a) => a.codiceRedaz).filter(Boolean));
+      targets = laws.filter((l) => urns.has(l.urn) || (l.codice !== null && codes.has(l.codice)));
+    }
+    const jobs = await Promise.all(
+      targets.map(async (l) => ({
+        law: l,
+        id: await this.lawQueue.enqueue({ azione: 'scarica', chiave: l.urn, richiesta: { ref: l.urn }, origine: 'aggiornamento', richiestoDa: 'normattiva' }),
+      })),
+    );
+    for (const { law, id } of jobs) {
       result.checked++;
-      try {
-        if (await this.syncLaw(doc)) result.updated++;
-      } catch (e) {
-        const error = e instanceof Error ? e.message : String(e);
-        this.log.warn(`Aggiornamento di «${doc.title}» non riuscito: ${error}`);
-        result.errors.push({ title: doc.title, error });
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato === 'fatto') {
+        if (s.esito?.['aggiornato']) result.updated++;
+      } else {
+        const error = s.errore ?? 'download non concluso';
+        this.log.warn(`Aggiornamento di «${law.title}» non riuscito: ${error}`);
+        result.errors.push({ title: law.title, error });
       }
     }
+    if (!result.errors.length) await this.saveCursor(today);
     return result;
+  }
+
+  /** Controllo settimanale delle abrogazioni: un lavoro `stato` per legge Normattiva presente. */
+  async checkRepeals(): Promise<{ controllate: number; abrogate: number }> {
+    const laws = (await this.ds.query(
+      `SELECT id, normattiva_urn AS urn FROM documents WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL`,
+    )) as { id: string; urn: string }[];
+    const ids = await Promise.all(
+      laws.map((l) => this.lawQueue.enqueue({ azione: 'stato', chiave: l.urn, richiesta: { urn: l.urn }, origine: 'aggiornamento', richiestoDa: 'normattiva' })),
+    );
+    let abrogate = 0;
+    for (const id of ids) {
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato === 'fatto' && s.esito?.['vigente'] === false) abrogate++;
+    }
+    return { controllate: laws.length, abrogate };
+  }
+
+  /** Gestore dei lavori `stato`: abrogata su Normattiva → `abrogata_dal`; di nuovo vigente → visibile. */
+  private async checkRepeal(urn: string): Promise<{ vigente: boolean }> {
+    const { candidati } = await this.normattiva.resolve({ urn });
+    const same = candidati.find((c) => c.urn === urn);
+    if (!same) throw new NotFoundException('atto non trovato su Normattiva: stato invariato');
+    await this.ds.query(
+      same.vigente
+        ? `UPDATE documents SET abrogata_dal = NULL WHERE normattiva_urn = $1 AND abrogata_dal IS NOT NULL`
+        : `UPDATE documents SET abrogata_dal = $2 WHERE normattiva_urn = $1 AND abrogata_dal IS NULL`,
+      same.vigente ? [urn] : [urn, todayRome()],
+    );
+    return { vigente: same.vigente };
+  }
+
+  private async saveCursor(day: string): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO app_settings (key, value, updated_by) VALUES ($1, $2, 'normattiva')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [UPDATE_CURSOR_KEY, JSON.stringify({ ultimoControllo: day })],
+    );
   }
 
   private async syncLaw(doc: Document, fetched?: NormattivaText): Promise<boolean> {
