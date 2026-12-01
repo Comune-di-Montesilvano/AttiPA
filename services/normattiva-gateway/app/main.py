@@ -37,7 +37,8 @@ def fetch(req: FetchRequest):
         raise HTTPException(status_code=503, detail='un altro download da Normattiva è in corso: riprovare') from e
     except source.FetchError as e:
         log.warning('fetch %s non riuscito: %s', req.ref, e)
-        raise HTTPException(status_code=502, detail='Normattiva non raggiungibile o atto non trovato') from e
+        # Il passo non riuscito (es. «dettaglio atto: HTTP 500»): messaggi scritti dal gateway, senza testo di Normattiva.
+        raise HTTPException(status_code=502, detail=f'download da Normattiva non riuscito: {e}') from e
 
 
 class ResolveRequest(BaseModel):
@@ -64,7 +65,7 @@ def _guard(call, what):
         raise HTTPException(status_code=503, detail='un altro download da Normattiva è in corso: riprovare') from e
     except source.FetchError as e:
         log.warning('%s non riuscito: %s', what, e)
-        raise HTTPException(status_code=502, detail='Normattiva non raggiungibile') from e
+        raise HTTPException(status_code=502, detail=f'ricerca su Normattiva non riuscita: {e}') from e
 
 
 @app.post('/resolve')
