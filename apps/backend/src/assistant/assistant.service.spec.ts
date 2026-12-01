@@ -6,6 +6,7 @@ import type { TinnService } from '../tinn/tinn.service.js';
 import { TinnToolsService } from '../tools/tinn-tools.service.js';
 import { ToolsService } from '../tools/tools.service.js';
 import { NormeToolsService } from '../norme/norme-tools.service.js';
+import type { LawQueueService } from '../norme/law-queue.service.js';
 import type { NormeService } from '../norme/norme.service.js';
 import { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { FontiService } from '../fonti/fonti.service.js';
@@ -18,7 +19,7 @@ class AssistantService extends Svc {
   constructor(llm: LlmService, tinn: TinnService, norme: Partial<NormeService> = {}) {
     super(
       llm,
-      new ToolsService(new TinnToolsService(tinn), new NormeToolsService(norme as NormeService), new FontiToolsService({} as FontiService)),
+      new ToolsService(new TinnToolsService(tinn), new NormeToolsService(norme as NormeService, {} as LawQueueService), new FontiToolsService({} as FontiService)),
       { profile: () => Promise.resolve(DEFAULT_CONTEXT_PROFILE) } as unknown as ContextSettingsService,
     );
   }

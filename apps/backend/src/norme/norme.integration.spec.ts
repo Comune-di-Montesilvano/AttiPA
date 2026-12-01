@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';

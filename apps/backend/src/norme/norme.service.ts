@@ -49,6 +49,7 @@ import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
 import type { LawJobOrigin } from '../entities/law-import.entity.js';
 import { ENTE_KEY } from '../fonti/fonti.service.js';
 import { outline, type OutlineNode } from './outline.js';
+import { stripVig } from './estremi.js';
 
 /** File caricato (multer, in memoria). */
 export interface UploadedDoc {
@@ -79,7 +80,7 @@ const LAW_URN_RE = /^urn:nir:[a-z.]+:[a-z.]+:\d{4}-\d{2}-\d{2};\d+[a-z]*$/;
 
 /** URN normalizzato di un riferimento (URN o permalink, senza `!vig=`); null se non è un URN semplice. */
 export function lawKey(ref: string): string | null {
-  const urn = ref.trim().replace(PERMALINK_RE, '').replace(/!vig=.*$/i, '').toLowerCase();
+  const urn = stripVig(ref.trim().replace(PERMALINK_RE, '')).toLowerCase();
   return LAW_URN_RE.test(urn) ? urn : null;
 }
 

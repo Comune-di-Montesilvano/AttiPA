@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estremiKey, parseEstremi, titleWords } from './estremi.js';
+import { lawKey } from './norme.service.js';
 
 describe('parseEstremi', () => {
   it('tipo, numero e anno nelle forme comuni', () => {
@@ -58,5 +59,15 @@ describe('estremiKey', () => {
     expect(estremiKey({ tipo: null, anno: 2006, numero: '152' })).toBe('*:2006:152');
     expect(estremiKey({ urn: 'urn:nir:stato:legge:1990-08-07;241' })).toBe('urn:nir:stato:legge:1990-08-07;241');
     expect(estremiKey({ titolo: 'enti locali' })).toBe('titolo:enti locali');
+  });
+});
+
+describe('input ostile', () => {
+  it('molti «!vig=» non rallentano lawKey né parseEstremi', () => {
+    const evil = 'urn:nir:stato:legge:1990-08-07;241' + '!vig='.repeat(20000) + String.fromCharCode(10) + 'x';
+    const t0 = Date.now();
+    expect(lawKey(evil)).toBe('urn:nir:stato:legge:1990-08-07;241');
+    expect(() => parseEstremi(evil)).not.toThrow();
+    expect(Date.now() - t0).toBeLessThan(200);
   });
 });

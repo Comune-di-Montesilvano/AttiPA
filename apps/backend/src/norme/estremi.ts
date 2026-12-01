@@ -33,10 +33,16 @@ const URN_RE = /^urn:nir:stato:[a-z.]+:\d{4}-\d{2}-\d{2};\d+[a-z]*$/;
 export const MAX_TITLE_WORDS = 6;
 export const MAX_TITLE_CHARS = 80;
 
+/** Toglie `!vig=…` da un permalink (indexOf: una regex `!vig=.*$` è quadratica su input ostile). */
+export function stripVig(s: string): string {
+  const i = s.toLowerCase().indexOf('!vig=');
+  return i < 0 ? s : s.slice(0, i);
+}
+
 /** Estremi riconosciuti; null se il testo non è un URN né tipo/numero/anno (allora si cerca per titolo). */
 export function parseEstremi(input: string): Estremi | null {
   const s = input.trim().toLowerCase().replace(/\s+/g, ' ');
-  const urn = s.replace(PERMALINK_RE, '').replace(/!vig=.*$/, '');
+  const urn = stripVig(s.replace(PERMALINK_RE, ''));
   if (URN_RE.test(urn)) return { urn };
   if (NOT_RESOLVABLE.test(s)) throw new Error('i DPCM non si scaricano per estremi: chiedere all\'amministratore di aggiungerlo con l\'URN');
   if (MINISTERIAL.test(s)) throw new Error('i decreti ministeriali non si scaricano per estremi: chiedere all\'amministratore di aggiungerlo con l\'URN');
