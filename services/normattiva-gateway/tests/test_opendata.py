@@ -105,7 +105,7 @@ def zip_of(files):
 class FakeSession:
     """Risponde come l'API reale; `status` = sequenza di risposte di check-status."""
 
-    def __init__(self, detail=None, status=None, archive=None, nuova=None, pause=0.0):
+    def __init__(self, detail=None, status=None, archive=None, nuova=None, pause=0.0, search=None):
         self.detail = detail or Resp(200, {'code': None, 'message': None, 'data': {'atto': None, 'lista': [ATTO, ATTO]}})
         self.status = status or [
             Resp(200, {'stato': 2, 'percentuale': 0.0}),
@@ -115,6 +115,7 @@ class FakeSession:
         self.archive = archive if archive is not None else zip_of({MULTI[2]: b'<akomaNtoso/>'})
         self.nuova = nuova or Resp(202, TOKEN)
         self.pause = pause
+        self.search = search or []
         self.calls = []
         self.timeouts = []
 
@@ -126,6 +127,8 @@ class FakeSession:
             return self.detail
         if url.endswith('/ricerca-asincrona/nuova-ricerca'):
             return self.nuova
+        if url.endswith('/ricerca/avanzata'):
+            return Resp(200, {'listaAtti': self.search})
         raise AssertionError(url)
 
     def put(self, url, json=None, timeout=None):
@@ -252,3 +255,40 @@ def test_zip_letto_senza_copie(fake):
     s = fake(FakeSession())
     buf = source._read_zip(s, BASE + '/collections/download/collection-asincrona/' + TOKEN, time.monotonic() + 5)
     assert isinstance(buf, io.BytesIO) and buf.tell() == 0
+
+
+# Risultato di `ricerca/avanzata`: senza codice del tipo, con la denominazione e le date come stringhe.
+FOUND = {'denominazioneAtto': 'DECRETO LEGISLATIVO', 'annoProvvedimento': '2023', 'meseProvvedimento': '3',
+         'giornoProvvedimento': '31', 'numeroProvvedimento': '36', 'codiceRedazionale': '23G00044'}
+OTHER = dict(FOUND, denominazioneAtto='LEGGE', meseProvvedimento='6', giornoProvvedimento='5')
+
+
+def test_export_dettaglio_in_errore_ripiega_sulla_ricerca(fake):
+    # L. 296/2006: dettaglio-atto-urn risponde 500, export e ricerca funzionano (verificato 2026-12-01).
+    s = fake(FakeSession(detail=Resp(500, {'message': 'Errore generico della chiamata', 'code': '1000'}),
+                         search=[OTHER, FOUND]))
+    xml, name = source._export(URN, '2026-11-30')
+    assert xml == b'<akomaNtoso/>' and name == MULTI[2]
+    assert [c[1] for c in s.calls[:3]] == ['/atto/dettaglio-atto-urn', '/ricerca/avanzata', '/ricerca-asincrona/nuova-ricerca']
+    assert s.calls[1][2]['annoProvvedimento'] == 2023 and s.calls[1][2]['numeroProvvedimento'] == '36'
+    body = s.calls[2][2]['parametriRicerca']
+    assert body['filtriMap'] == {'codice_tipo_provvedimento': 'PLL'}
+    assert (body['annoProvvedimento'], body['meseProvvedimento'], body['giornoProvvedimento']) == (2023, 3, 31)
+
+
+def test_export_dettaglio_in_errore_senza_atto_uguale(fake):
+    s = fake(FakeSession(detail=Resp(500, {}), search=[OTHER]))
+    with pytest.raises(source.FetchError, match='dettaglio atto: HTTP 500'):
+        source._export(URN, None)
+    assert [c[1] for c in s.calls] == ['/atto/dettaglio-atto-urn', '/ricerca/avanzata']
+
+
+def test_export_dettaglio_404_non_ripiega(fake):
+    s = fake(FakeSession(detail=Resp(404, {'message': 'non trovato'}), search=[FOUND]))
+    with pytest.raises(source.NotFound):
+        source._export(URN, None)
+    assert [c[1] for c in s.calls] == ['/atto/dettaglio-atto-urn']
+
+
+def test_codici_tipo_per_tutte_le_denominazioni():
+    assert set(source.CODE_BY_DENOMINAZIONE) == set(source.TYPE_BY_DENOMINAZIONE)
