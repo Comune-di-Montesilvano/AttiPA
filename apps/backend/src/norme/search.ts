@@ -15,3 +15,14 @@ export function rrf(lists: string[][], k = 60): { id: string; score: number }[] 
   }
   return [...scores.entries()].map(([id, score]) => ({ id, score })).sort((a, b) => b.score - a.score);
 }
+
+/** Peso per origine della legge (spec §3): le leggi scaricate dall'assistente dopo quelle del catalogo. */
+export const ORIGIN_WEIGHT = { assistente: 0.8 } as const;
+
+/** Punteggi moltiplicati per il peso del documento, poi riordinati (stabile a pari punteggio). */
+export function reweigh(ranked: { id: string; score: number }[], weightOf: (id: string) => number): { id: string; score: number }[] {
+  return ranked
+    .map((r, i) => ({ id: r.id, score: r.score * weightOf(r.id), i }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map(({ id, score }) => ({ id, score }));
+}

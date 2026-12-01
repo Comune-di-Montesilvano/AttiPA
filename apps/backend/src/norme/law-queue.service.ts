@@ -223,9 +223,12 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 1000);
       // 4xx del gateway (atto inesistente, input non valido) e azioni sconosciute: inutile riprovare.
       const final = !handler || (e instanceof HttpException && e.getStatus() < 500) || job.tentativi >= MAX_ATTEMPTS;
+      // Codice HTTP nell'esito: chi aspetta il lavoro ripropone lo stesso errore (409, 404…).
+      const status = e instanceof HttpException ? { status: e.getStatus() } : null;
       await this.ds.query(
-        `UPDATE law_imports SET stato = $2::varchar, ultimo_errore = $3, finito = CASE WHEN $2::varchar = 'errore' THEN now() END WHERE id = $1`,
-        [job.id, final ? 'errore' : 'in_coda', msg],
+        `UPDATE law_imports SET stato = $2::varchar, ultimo_errore = $3, esito = $4,
+           finito = CASE WHEN $2::varchar = 'errore' THEN now() END WHERE id = $1`,
+        [job.id, final ? 'errore' : 'in_coda', msg, status],
       );
       if (final) this.log.warn(`Normattiva ${job.azione} ${job.chiave}: ${msg}`);
     }

@@ -25,7 +25,13 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
     this.registry.addCronJob(JOB, job);
     job.start();
     // Passaggi fatti con regole vecchie: riclassificati in background, la ricerca resta disponibile.
-    void this.norme.reclassify().catch((e: unknown) => this.log.error(`Riclassificazione dei passaggi non riuscita: ${e instanceof Error ? e.message : String(e)}`));
+    void this.norme
+      .reclassify()
+      .catch((e: unknown) => this.log.error(`Riclassificazione dei passaggi non riuscita: ${e instanceof Error ? e.message : String(e)}`))
+      // Leggi del catalogo per il tipo dell'ente non ancora scaricate: in coda (anche dopo un aggiornamento del software).
+      .then(() => this.norme.enqueueCatalog())
+      .then((n) => n && this.log.log(`Catalogo leggi: ${n} leggi in coda`))
+      .catch((e: unknown) => this.log.error(`Catalogo leggi non accodato: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   onModuleDestroy(): void {

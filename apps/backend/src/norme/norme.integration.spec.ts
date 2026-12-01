@@ -7,7 +7,10 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
+import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';
+import { catalogFor } from './law-catalog.js';
+import { LawQueueService } from './law-queue.service.js';
 
 /** Legge finta servita dal gateway finto. Testi fittizi. */
 interface FakeLaw {
@@ -667,6 +670,68 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     )) as [{ n: number }];
     expect(n).toBe(2);
     await idle();
+  });
+
+  it('addNormattiva passa dalla coda: lavoro scarica/admin fatto, origine admin', async () => {
+    const urn = 'urn:nir:stato:legge:2001-01-01;11';
+    fake.laws.set(urn, law(urn, 'Q', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    const ds = app.get(DataSource);
+    const jobs = (await ds.query(`SELECT azione, origine, stato FROM law_imports WHERE chiave = $1`, [urn])) as unknown[];
+    expect(jobs).toEqual([{ azione: 'scarica', origine: 'admin', stato: 'fatto' }]);
+    const [doc] = (await ds.query(`SELECT origine FROM documents WHERE normattiva_urn = $1`, [urn])) as { origine: string }[];
+    expect(doc!.origine).toBe('admin');
+    // Doppione: ancora 409, senza chiamare Normattiva di nuovo.
+    expect((await post('/norme/normattiva', admin, { ref: urn })).status).toBe(409);
+  });
+
+  it("catalogo all'avvio: solo le voci mancanti del tipo di ente; due avvii → nessun duplicato", async () => {
+    const ds = app.get(DataSource);
+    const queue = app.get(LawQueueService);
+    queue.stop();
+    const voci = catalogFor('provincia');
+    const [present, archived] = voci;
+    const insertDoc = (urn: string, archivedAt: string | null) =>
+      ds.query(
+        `INSERT INTO documents (id, kind, title, reference, source, normattiva_urn, created_by, archived_at, origine)
+         VALUES (gen_random_uuid(), 'legge', 'Voce di prova', '', 'normattiva', $1, 'test', $2, 'catalogo')`,
+        [urn, archivedAt],
+      );
+    try {
+      await insertDoc(present!.urn, null);
+      await insertDoc(archived!.urn, new Date().toISOString());
+      await ds.query(
+        `INSERT INTO app_settings (key, value) VALUES ('ente', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [JSON.stringify({ tipo: 'provincia', nome: 'Provincia di prova', atUrl: null, fineMandato: null })],
+      );
+      const [a, b] = await Promise.all([svc.enqueueCatalog(), svc.enqueueCatalog()]);
+      const rows = (await ds.query(`SELECT chiave FROM law_imports WHERE origine = 'catalogo' AND azione = 'scarica'`)) as { chiave: string }[];
+      expect(rows.length).toBe(voci.length - 2);
+      expect(new Set(rows.map((r) => r.chiave)).size).toBe(rows.length);
+      expect(rows.map((r) => r.chiave)).not.toContain(present!.urn);
+      expect(rows.map((r) => r.chiave)).not.toContain(archived!.urn);
+      expect(Math.max(a, b)).toBe(voci.length - 2);
+    } finally {
+      await ds.query(`DELETE FROM law_imports WHERE origine = 'catalogo'`);
+      await ds.query(`DELETE FROM documents WHERE created_by = 'test'`);
+      await ds.query(`DELETE FROM app_settings WHERE key = 'ente'`);
+      queue.start();
+    }
+  });
+
+  it('legge con abrogata_dal esclusa da ricerca, articolo ed elenco', async () => {
+    const urn = 'urn:nir:stato:legge:2001-02-02;12';
+    fake.laws.set(urn, law(urn, 'ZZ9', '20260101', 'Disposizione zanzibarica unica.'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    await idle();
+    const found = async () => (await api<NormaSearchResult>(`/norme/cerca?q=zanzibarica`, operator)).body.hits.filter((h) => h.documentId === r.body.id).length;
+    expect(await found()).toBe(1);
+    await app.get(DataSource).query(`UPDATE documents SET abrogata_dal = current_date WHERE id = $1`, [r.body.id]);
+    expect(await found()).toBe(0);
+    await expect(svc.article(r.body.id, '1')).rejects.toThrow();
+    expect((await svc.listDocuments({ testo: 'Legge di prova ZZ9', pagina: 1 })).total).toBe(0);
   });
 
   it('archiviazione', async () => {

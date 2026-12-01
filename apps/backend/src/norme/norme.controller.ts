@@ -11,15 +11,18 @@ import {
   Put,
   Query,
   Request,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import type {
   JwtOperatorPayload,
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
+  NormaQueued,
   NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
@@ -63,8 +66,11 @@ export class NormeController {
 
   @Post('normattiva')
   @Roles('admin')
-  addNormattiva(@Body() dto: NormattivaDto, @Request() req: Req): Promise<NormaDetail> {
-    return this.norme.addNormattiva(req.user, dto.ref, dto.reference);
+  async addNormattiva(@Body() dto: NormattivaDto, @Request() req: Req, @Res({ passthrough: true }) res: Response): Promise<NormaDetail | NormaQueued> {
+    const out = await this.norme.addNormattiva(req.user, dto.ref, dto.reference);
+    // Ancora in coda: 202, il download prosegue e la legge comparirà nell'elenco.
+    if ('stato' in out) res.status(HttpStatus.ACCEPTED);
+    return out;
   }
 
   @Post('normattiva/aggiorna')

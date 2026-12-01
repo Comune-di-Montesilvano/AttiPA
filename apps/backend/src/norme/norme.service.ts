@@ -2,10 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
   type OnApplicationShutdown,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -22,6 +26,8 @@ import type {
   NormaSummary,
   NormaSyncResult,
   NormaVersionInfo,
+  NormaQueued,
+  EnteTipo,
 } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
@@ -33,7 +39,11 @@ import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
-import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
+import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, reweigh, rrf } from './search.js';
+import { catalogByUrn, catalogFor } from './law-catalog.js';
+import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
+import type { LawJobOrigin } from '../entities/law-import.entity.js';
+import { ENTE_KEY } from '../fonti/fonti.service.js';
 import { outline, type OutlineNode } from './outline.js';
 
 /** File caricato (multer, in memoria). */
@@ -48,6 +58,33 @@ const INSERT_BATCH = 500;
 const EXCLUDABLE = ['allegato', 'transitorie'] as const;
 /** Documenti elencati in «trovato anche in». */
 const ALSO_IN = 5;
+/** Attesa massima dell'admin che aggiunge una legge: il download in corso (≤ 150 s) più il suo. */
+const ADMIN_WAIT_MS = 170_000;
+const PERMALINK_RE = /^https:\/\/(?:www\.)?normattiva\.it\/uri-res\/N2Ls\?/i;
+const LAW_URN_RE = /^urn:nir:[a-z.]+:[a-z.]+:\d{4}-\d{2}-\d{2};\d+[a-z]*$/;
+
+/** URN normalizzato di un riferimento (URN o permalink, senza `!vig=`); null se non è un URN semplice. */
+export function lawKey(ref: string): string | null {
+  const urn = ref.trim().replace(PERMALINK_RE, '').replace(/!vig=.*$/i, '').toLowerCase();
+  return LAW_URN_RE.test(urn) ? urn : null;
+}
+
+/** Errore di un lavoro della coda con il codice HTTP originale (409, 404…). */
+function jobError(s: LawJobStatus): HttpException {
+  const msg = s.errore ?? 'Download non riuscito';
+  switch (s.esito?.['status']) {
+    case 400:
+      return new BadRequestException(msg);
+    case 404:
+      return new NotFoundException(msg);
+    case 409:
+      return new ConflictException(msg);
+    case 422:
+      return new UnprocessableEntityException(msg);
+    default:
+      return new ServiceUnavailableException(msg);
+  }
+}
 /** Righe per pagina dell'elenco dei documenti per il modello. */
 export const LIST_PAGE = 25;
 
@@ -81,7 +118,7 @@ const titleOf = (md: string): string | undefined => /^#\s+(.+?)\s*$/m.exec(md)?.
 const VIGENTI = `
   SELECT DISTINCT ON (v.document_id) v.id, v.document_id, v.valid_from::text AS valid_from
   FROM document_versions v JOIN documents d ON d.id = v.document_id
-  WHERE v.status = 'published' AND v.valid_from <= $1::date AND d.archived_at IS NULL
+  WHERE v.status = 'published' AND v.valid_from <= $1::date AND d.archived_at IS NULL AND d.abrogata_dal IS NULL
   ORDER BY v.document_id, v.valid_from DESC`;
 
 interface SummaryRow {
@@ -106,7 +143,7 @@ const toSummary = (r: SummaryRow): NormaSummary => ({
 });
 
 @Injectable()
-export class NormeService implements OnApplicationShutdown {
+export class NormeService implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('NormeService');
   /** Embedding in coda, uno alla volta: una pubblicazione non aspetta il modello. */
   private queue: Promise<void> = Promise.resolve();
@@ -119,8 +156,17 @@ export class NormeService implements OnApplicationShutdown {
     private readonly normattiva: NormattivaClient,
     private readonly llm: LlmService,
     config: ConfigService<AppConfiguration, true>,
+    private readonly lawQueue: LawQueueService,
   ) {
     this.queryEmbedTimeoutMs = config.get('norme', { infer: true }).queryEmbedTimeoutMs;
+  }
+
+  onModuleInit(): void {
+    this.lawQueue.register('scarica', async (job) => {
+      const r = job.richiesta ?? {};
+      const reference = typeof r['reference'] === 'string' ? r['reference'] : undefined;
+      return { ...(await this.importLaw(String(r['ref'] ?? job.chiave), job.origine, job.richiestoDa ?? 'normattiva', reference)) };
+    });
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -277,7 +323,7 @@ export class NormeService implements OnApplicationShutdown {
     if (ranked.length === 0) return { hits: [], excluded, alsoIn: [] };
     const rows = (await this.ds.query(
       `SELECT c.id, c.heading, c.article, c.text, c.scope, c.annex, c.version_id, v.valid_from::text AS valid_from,
-         d.id AS document_id, d.title, d.reference, d.kind, d.source
+         d.id AS document_id, d.title, d.reference, d.kind, d.source, d.origine
        FROM document_chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id
        WHERE c.id = ANY($1::uuid[])`,
       [ranked.map((r) => r.id)],
@@ -295,15 +341,17 @@ export class NormeService implements OnApplicationShutdown {
       reference: string;
       kind: DocumentKind;
       source: 'normattiva' | 'upload';
+      origine: string | null;
     }[];
     const byId = new Map(rows.map((r) => [r.id, r]));
+    const ordered = reweigh(ranked, (id) => (byId.get(id)?.origine === 'assistente' ? ORIGIN_WEIGHT.assistente : 1));
     const perDocument = opts.perDocument ?? Infinity;
     const meaningOnly = opts.meaningOnly ?? Infinity;
     const shown = new Map<string, number>();
     const overflow = new Map<string, number>();
     let meaningShown = 0;
     const hits: NormaSearchHit[] = [];
-    for (const { id, score } of ranked) {
+    for (const { id, score } of ordered) {
       const r = byId.get(id);
       if (!r) continue;
       const words = byText.has(id);
@@ -471,19 +519,62 @@ export class NormeService implements OnApplicationShutdown {
 
   // ---------------------------------------------------------------- Normattiva
 
-  /** Legge dal suo URN: testo vigente oggi, pubblicato subito. */
-  async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail> {
-    const text = await this.normattiva.fetch(ref);
-    const docs = this.ds.getRepository(Document);
-    const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
+  /**
+   * Legge dal suo URN, scaricata tramite la coda: testo vigente oggi, pubblicato subito. Ancora in coda
+   * dopo ADMIN_WAIT_MS → stato e posizione (il download prosegue).
+   */
+  async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail | NormaQueued> {
+    const key = lawKey(ref);
+    const existing = key ? await this.ds.getRepository(Document).findOne({ where: { normattivaUrn: key } }) : null;
     if (existing && !existing.archivedAt) throw new ConflictException('Legge già presente');
-    if (existing) {
-      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato). Un permalink con
-      // `!vig=` restituisce un testo passato: si scarica di nuovo il vigente, altrimenti sostituirebbe quello di oggi.
-      await docs.update(existing.id, { archivedAt: null });
-      await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
-      return this.detail(user, existing.id);
+    const id = await this.lawQueue.enqueue({
+      azione: 'scarica',
+      chiave: key ?? ref.trim(),
+      richiesta: { ref, ...(reference ? { reference } : {}) },
+      origine: 'admin',
+      richiestoDa: user.username,
+    });
+    const s = await this.lawQueue.wait(id, ADMIN_WAIT_MS);
+    if (s.stato === 'fatto') return this.detail(user, String(s.esito?.['documentId']));
+    if (s.stato === 'errore') throw jobError(s);
+    return { stato: s.stato, posizione: s.posizione };
+  }
+
+  /**
+   * Gestore dei lavori `scarica`: crea la legge o la aggiorna. Una legge archiviata torna visibile solo se la
+   * chiede qualcuno (admin, assistente), mai dal catalogo o dall'aggiornamento; l'aggiornamento non crea leggi.
+   */
+  async importLaw(
+    ref: string,
+    origine: LawJobOrigin,
+    by: string,
+    reference?: string,
+  ): Promise<{ documentId: string | null; nuovo: boolean; aggiornato: boolean }> {
+    const docs = this.ds.getRepository(Document);
+    const passive = origine === 'catalogo' || origine === 'aggiornamento';
+    const none = { documentId: null, nuovo: false, aggiornato: false };
+    const key = lawKey(ref);
+    if (key) {
+      // Prima del download: niente chiamate inutili a Normattiva.
+      const pre = await docs.findOne({ where: { normattivaUrn: key } });
+      if (pre?.archivedAt && passive) return { documentId: pre.id, nuovo: false, aggiornato: false };
+      if (pre && !pre.archivedAt && origine === 'admin') throw new ConflictException('Legge già presente');
+      if (!pre && origine === 'aggiornamento') return none;
     }
+    const text = await this.normattiva.fetch(ref);
+    const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
+    if (existing) {
+      if (existing.archivedAt) {
+        if (passive) return { documentId: existing.id, nuovo: false, aggiornato: false };
+        await docs.update(existing.id, { archivedAt: null });
+      } else if (origine === 'admin') {
+        throw new ConflictException('Legge già presente');
+      }
+      // Un permalink con `!vig=` restituisce un testo passato: si riscarica il vigente.
+      const aggiornato = await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
+      return { documentId: existing.id, nuovo: false, aggiornato };
+    }
+    if (origine === 'aggiornamento') return none;
     const id = randomUUID();
     let versionId = '';
     try {
@@ -496,17 +587,36 @@ export class NormeService implements OnApplicationShutdown {
           source: 'normattiva',
           normattivaUrn: text.urn,
           owner: null,
-          createdBy: user.username,
+          createdBy: by,
           archivedAt: null,
+          origine: catalogByUrn(text.urn) ? 'catalogo' : origine,
+          abrogataDal: null,
         });
-        versionId = await this.insertNormattivaVersion(em, id, text, user.username);
+        versionId = await this.insertNormattivaVersion(em, id, text, by);
       });
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException('Legge già presente');
       throw e;
     }
     this.enqueue([versionId]);
-    return this.detail(user, id);
+    return { documentId: id, nuovo: true, aggiornato: false };
+  }
+
+  /** Voci del catalogo per il tipo dell'ente senza documento (archiviate comprese) messe in coda. */
+  async enqueueCatalog(): Promise<number> {
+    const [row] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [ENTE_KEY])) as { value: { tipo?: EnteTipo } | null }[];
+    const tipo = row?.value?.tipo;
+    if (!tipo) return 0;
+    const have = new Set(
+      ((await this.ds.query(`SELECT normattiva_urn FROM documents WHERE normattiva_urn IS NOT NULL`)) as { normattiva_urn: string }[]).map(
+        (r) => r.normattiva_urn,
+      ),
+    );
+    const missing = catalogFor(tipo).filter((e) => !have.has(e.urn));
+    for (const e of missing) {
+      await this.lawQueue.enqueue({ azione: 'scarica', chiave: e.urn, richiesta: { ref: e.urn }, origine: 'catalogo', richiestoDa: 'catalogo' });
+    }
+    return missing.length;
   }
 
   private async insertNormattivaVersion(em: EntityManager, documentId: string, t: NormattivaText, by: string): Promise<string> {
