@@ -220,6 +220,8 @@ export interface NormaArticle {
   source: DocumentSource;
   validFrom: string;
   article: string;
+  /** Etichetta dell'allegato dell'articolo; null = corpo del documento. */
+  annex: string | null;
   /** Percorso dei titoli: «Capo II › Art. 12 – Incentivi». */
   heading: string;
   text: string;

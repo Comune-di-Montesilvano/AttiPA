@@ -539,6 +539,48 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     });
   });
 
+  describe('articoli degli allegati, indice, elenco', () => {
+    const URN_U = 'urn:nir:stato:legge:2000-06-06;6';
+    let idU = '';
+
+    beforeAll(async () => {
+      fake.laws.set(URN_U, {
+        ...law(URN_U, 'U', '20260101'),
+        markdown:
+          '# Legge di prova U\n\n## Parte I – Principi\n\n#### Art. 1 – Oggetto\n\nCorpo uno.\n\n' +
+          '## Allegato II.14 – Esecuzione\n\n#### Art. 1\n\nAllegato uno.\n\n#### Art. 7\n\nAllegato sette.\n',
+      });
+      idU = (await post<NormaDetail>('/norme/normattiva', admin, { ref: URN_U })).body.id;
+      await idle();
+    });
+
+    it('articolo del corpo o dell\'allegato indicato', async () => {
+      expect((await svc.article(idU, '1')).text).toBe('Corpo uno.');
+      expect(await svc.article(idU, '1', undefined, 'II.14')).toMatchObject({ text: 'Allegato uno.', annex: 'II.14' });
+      expect((await svc.article(idU, '1')).annex).toBeNull();
+    });
+
+    it('articolo solo in un allegato chiesto senza allegato: errore che indica l\'allegato', async () => {
+      await expect(svc.article(idU, '7')).rejects.toThrow(/II\.14/);
+      await expect(svc.article(idU, '9', undefined, 'II.14')).rejects.toThrow(/allegato II\.14/);
+    });
+
+    it('indice dal Markdown della versione vigente', async () => {
+      const { doc, nodes } = await svc.outlineOf(idU);
+      expect(doc.id).toBe(idU);
+      expect(nodes.map((n) => n.title)).toEqual(['Parte I – Principi', 'Allegato II.14 – Esecuzione']);
+    });
+
+    it('elenco dei documenti vigenti a pagine, filtro per testo', async () => {
+      const all = await svc.listDocuments({ pagina: 1 });
+      expect(all.rows.length).toBe(Math.min(25, all.total));
+      expect(all.total).toBeGreaterThan(0);
+      const u = await svc.listDocuments({ testo: 'prova U', pagina: 1 });
+      expect(u).toEqual({ rows: [{ id: idU, reference: expect.any(String), title: 'Legge di prova U', kind: 'legge' }], total: 1 });
+      expect((await svc.listDocuments({ testo: 'prova U', pagina: 2 })).rows).toEqual([]);
+    });
+  });
+
   it('riclassificazione all\'avvio: scope e allegati sui passaggi esistenti, embedding conservati', async () => {
     const { DataSource } = await import('typeorm');
     const urn = 'urn:nir:stato:legge:2000-03-03;3';

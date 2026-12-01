@@ -34,6 +34,7 @@ import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
 import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
+import { outline, type OutlineNode } from './outline.js';
 
 /** File caricato (multer, in memoria). */
 export interface UploadedDoc {
@@ -47,6 +48,8 @@ const INSERT_BATCH = 500;
 const EXCLUDABLE = ['allegato', 'transitorie'] as const;
 /** Documenti elencati in «trovato anche in». */
 const ALSO_IN = 5;
+/** Righe per pagina dell'elenco dei documenti per il modello. */
+export const LIST_PAGE = 25;
 
 /** Perimetro della ricerca: richiesto, o corpo più quanto nominato nella domanda; mai `abrogato`. */
 export function searchScopes(q: string, requested?: ChunkScope[]): ChunkScope[] {
@@ -332,47 +335,68 @@ export class NormeService implements OnApplicationShutdown {
   }
 
   /**
-   * Testo completo di un articolo vigente alla data. `documento`: id, estremi o parole del titolo
-   * («d.lgs. 36/2023», «regolamento incentivi»); più documenti a pari merito → errore con l'elenco.
+   * Documento vigente alla data da id, estremi o parole del titolo («d.lgs. 36/2023», «regolamento
+   * incentivi»); più documenti a pari merito → errore con l'elenco.
    */
-  async article(documento: string, articolo: string, date?: string): Promise<NormaArticle> {
-    const art = normalizeArticle(articolo);
-    if (!art) throw new BadRequestException(`Articolo non valido: «${articolo}» (es. «12», «12-bis»)`);
-    const day = date ?? todayRome();
+  async resolveDocument(documento: string, day: string): Promise<SummaryRow & { version_id: string; valid_from: string }> {
     const docs = (await this.ds.query(
       `WITH vig AS (${VIGENTI})
        SELECT d.id, d.title, d.reference, d.kind, d.source, vig.id AS version_id, vig.valid_from
        FROM documents d JOIN vig ON vig.document_id = d.id`,
       [day],
-    )) as SummaryRow[];
+    )) as (SummaryRow & { version_id: string; valid_from: string })[];
     const q = documento.trim();
     // Nome con id: il modello può risolvere un'ambiguità passando l'id.
     const label = (d: SummaryRow) => `${d.title}${d.reference ? ` (${d.reference})` : ''} (id ${d.id})`;
-    let doc = docs.find((d) => d.id === q);
-    if (!doc) {
-      const matches = matchDocuments(q, docs);
-      // Il documento che corrisponde meglio non è vigente alla data: dirlo, non ripiegare su un altro.
-      await this.notInForceAt(q, day, matches[0]?.score ?? 0);
-      if (matches.length === 0) {
-        const all = [...docs].sort((a, b) => a.title.localeCompare(b.title, 'it'));
-        const list = all.slice(0, 20).map(label).join('; ') + (all.length > 20 ? `; e altri ${all.length - 20}` : '');
-        throw new NotFoundException(`Nessun documento vigente al ${day} corrisponde a «${q}». Documenti vigenti: ${list || 'nessuno'}.`);
-      }
-      const top = matches.filter((m) => m.score === matches[0]!.score);
-      if (top.length > 1) {
-        const names = top.slice(0, 5).map((m) => label(docs.find((x) => x.id === m.id)!));
-        const more = top.length > 5 ? `; e altri ${top.length - 5}` : '';
-        throw new NotFoundException(`«${q}» corrisponde a più documenti: ${names.join('; ')}${more}. Indicare gli estremi o l'id.`);
-      }
-      doc = docs.find((d) => d.id === top[0]!.id)!;
+    const byId = docs.find((d) => d.id === q);
+    if (byId) return byId;
+    const matches = matchDocuments(q, docs);
+    // Il documento che corrisponde meglio non è vigente alla data: dirlo, non ripiegare su un altro.
+    await this.notInForceAt(q, day, matches[0]?.score ?? 0);
+    if (matches.length === 0) {
+      const all = [...docs].sort((a, b) => a.title.localeCompare(b.title, 'it'));
+      const list = all.slice(0, 20).map(label).join('; ') + (all.length > 20 ? `; e altri ${all.length - 20}` : '');
+      throw new NotFoundException(`Nessun documento vigente al ${day} corrisponde a «${q}». Documenti vigenti: ${list || 'nessuno'}.`);
     }
+    const top = matches.filter((m) => m.score === matches[0]!.score);
+    if (top.length > 1) {
+      const names = top.slice(0, 5).map((m) => label(docs.find((x) => x.id === m.id)!));
+      const more = top.length > 5 ? `; e altri ${top.length - 5}` : '';
+      throw new NotFoundException(`«${q}» corrisponde a più documenti: ${names.join('; ')}${more}. Indicare gli estremi o l'id.`);
+    }
+    return docs.find((d) => d.id === top[0]!.id)!;
+  }
+
+  /**
+   * Testo completo di un articolo vigente alla data, del corpo o dell'allegato indicato (`annex`).
+   * Articolo assente nel corpo ma presente in allegati → errore che li elenca.
+   */
+  async article(documento: string, articolo: string, date?: string, annex?: string | null): Promise<NormaArticle> {
+    const art = normalizeArticle(articolo);
+    if (!art) throw new BadRequestException(`Articolo non valido: «${articolo}» (es. «12», «12-bis»)`);
+    const day = date ?? todayRome();
+    const doc = await this.resolveDocument(documento, day);
+    const label = annex?.trim() || null;
     const rows = (await this.ds.query(
-      `SELECT ordinal, heading, text FROM document_chunks WHERE version_id = $1 AND article = $2 ORDER BY ordinal`,
-      [doc.version_id, art],
+      `SELECT ordinal, heading, text FROM document_chunks
+       WHERE version_id = $1 AND article = $2 AND annex IS NOT DISTINCT FROM $3 ORDER BY ordinal`,
+      [doc.version_id, art, label],
     )) as { ordinal: number; heading: string; text: string }[];
-    if (rows.length === 0) throw new NotFoundException(`Art. ${art} non presente in «${doc.title}» (versione vigente dal ${doc.valid_from})`);
+    if (rows.length === 0) {
+      if (label) throw new NotFoundException(`Art. ${art} non presente nell'allegato ${label} di «${doc.title}» (versione vigente dal ${doc.valid_from})`);
+      const annexes = (await this.ds.query(
+        `SELECT DISTINCT annex FROM document_chunks WHERE version_id = $1 AND article = $2 AND annex IS NOT NULL ORDER BY annex`,
+        [doc.version_id, art],
+      )) as { annex: string }[];
+      if (annexes.length) {
+        throw new NotFoundException(
+          `Art. ${art} non presente nel corpo di «${doc.title}»: c'è negli allegati ${annexes.map((a) => a.annex || '(senza numero)').join(', ')}. Indicare l'allegato.`,
+        );
+      }
+      throw new NotFoundException(`Art. ${art} non presente in «${doc.title}» (versione vigente dal ${doc.valid_from})`);
+    }
     // Passaggi consecutivi = stesso articolo spezzato; un salto = altro articolo con lo stesso numero
-    // (numerazione che riparte in una parte o in un allegato): si restituisce il primo.
+    // (numerazione che riparte in una parte): si restituisce il primo.
     const runs: (typeof rows)[] = [];
     for (const r of rows) {
       const last = runs.at(-1);
@@ -387,12 +411,38 @@ export class NormeService implements OnApplicationShutdown {
       reference: doc.reference,
       kind: doc.kind,
       source: doc.source,
-      validFrom: doc.valid_from!,
+      validFrom: doc.valid_from,
       article: art,
+      annex: label,
       heading: chunks[0]!.heading,
       text: chunks.map((c) => c.text).join('\n\n'),
       ...(others.length ? { note: `Nel documento ci sono altri articoli ${art}: ${others.join('; ')}. Mostrato il primo.` } : {}),
     };
+  }
+
+  /** Struttura (parti, sezioni, articoli, allegati) della versione vigente di un documento. */
+  async outlineOf(documento: string, date?: string): Promise<{ doc: SummaryRow; nodes: OutlineNode[] }> {
+    const doc = await this.resolveDocument(documento, date ?? todayRome());
+    const [v] = (await this.ds.query(`SELECT markdown FROM document_versions WHERE id = $1`, [doc.version_id])) as { markdown: string }[];
+    return { doc, nodes: outline(v!.markdown) };
+  }
+
+  /** Documenti vigenti oggi, LIST_PAGE per pagina, per tipo e titolo; `testo` su titolo ed estremi. */
+  async listDocuments(opts: { testo?: string; tipo?: DocumentKind; pagina: number }): Promise<{
+    rows: { id: string; reference: string; title: string; kind: DocumentKind }[];
+    total: number;
+  }> {
+    const like = opts.testo?.trim() ? `%${opts.testo.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+    const where = `FROM documents d JOIN vig ON vig.document_id = d.id
+       WHERE ($2::varchar IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.title ILIKE $3 OR d.reference ILIKE $3)`;
+    const params = [todayRome(), opts.tipo ?? null, like];
+    const [{ n }] = (await this.ds.query(`WITH vig AS (${VIGENTI}) SELECT count(*)::int AS n ${where}`, params)) as { n: number }[];
+    const rows = (await this.ds.query(
+      `WITH vig AS (${VIGENTI}) SELECT d.id, d.reference, d.title, d.kind ${where}
+       ORDER BY d.kind, d.title, d.id LIMIT ${LIST_PAGE} OFFSET $4`,
+      [...params, (Math.max(1, opts.pagina) - 1) * LIST_PAGE],
+    )) as { id: string; reference: string; title: string; kind: DocumentKind }[];
+    return { rows, total: n };
   }
 
   /**
