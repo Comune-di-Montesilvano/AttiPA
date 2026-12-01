@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';
@@ -730,6 +730,62 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
       expect(rows.map((r) => r.chiave)).not.toContain(present!.urn);
       expect(rows.map((r) => r.chiave)).not.toContain(archived!.urn);
       expect(Math.max(a, b)).toBe(voci.length - 2);
+    } finally {
+      await ds.query(`DELETE FROM law_imports WHERE origine = 'catalogo'`);
+      await ds.query(`DELETE FROM documents WHERE created_by = 'test'`);
+      await ds.query(`DELETE FROM app_settings WHERE key = 'ente'`);
+      queue.start();
+    }
+  });
+
+  it('catalogo: stato per voce, scaricate dall\'assistente; riprova errori solo admin', async () => {
+    const ds = app.get(DataSource);
+    const queue = app.get(LawQueueService);
+    queue.stop();
+    const voci = catalogFor('provincia');
+    const [present, repealed, failed, queued] = voci;
+    try {
+      await ds.query(
+        `INSERT INTO app_settings (key, value) VALUES ('ente', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [JSON.stringify({ tipo: 'provincia', nome: 'Provincia di prova', atUrl: null, fineMandato: null })],
+      );
+      const insertDoc = (urn: string | null, abrogata: string | null, origine: string, title = 'Voce di prova') =>
+        ds.query(
+          `INSERT INTO documents (id, kind, title, reference, source, normattiva_urn, created_by, abrogata_dal, origine)
+           VALUES (gen_random_uuid(), 'legge', $4, 'L. 1/2000', 'normattiva', $1, 'test', $2, $3)`,
+          [urn, abrogata, origine, title],
+        );
+      // Altri test lasciano lavori in errore: conteggi relativi.
+      const before = await queue.summary();
+      await insertDoc(present!.urn, null, 'catalogo');
+      await insertDoc(repealed!.urn, '2026-01-01', 'catalogo');
+      await insertDoc('urn:nir:stato:legge:1999-09-09;999', null, 'assistente', 'Legge chiesta dall\'assistente');
+      await ds.query(
+        `INSERT INTO law_imports (id, azione, chiave, richiesta, origine, priorita, stato, tentativi, ultimo_errore)
+         VALUES (gen_random_uuid(), 'scarica', $1, $2, 'catalogo', 3, 'errore', 3, 'atto non trovato')`,
+        [failed!.urn, JSON.stringify({ ref: failed!.urn })],
+      );
+      await queue.enqueue({ azione: 'scarica', chiave: queued!.urn, richiesta: { ref: queued!.urn }, origine: 'catalogo' });
+
+      const r = await api<CatalogResponse>('/norme/catalogo', operator);
+      expect(r.status).toBe(200);
+      expect(r.body.enteTipo).toBe('provincia');
+      expect(r.body.voci).toHaveLength(voci.length);
+      const by = new Map(r.body.voci.map((v) => [v.key, v]));
+      expect(by.get(present!.key)).toMatchObject({ stato: 'presente', documentId: expect.any(String) });
+      expect(by.get(repealed!.key)!.stato).toBe('abrogata');
+      expect(by.get(failed!.key)).toMatchObject({ stato: 'errore', errore: 'atto non trovato' });
+      expect(by.get(queued!.key)!.stato).toBe('in_coda');
+      expect(by.get(voci[4]!.key)!.stato).toBe('mancante');
+      expect(r.body.scaricateDallAssistente.map((d) => d.titolo)).toEqual(["Legge chiesta dall'assistente"]);
+      expect(r.body.coda).toMatchObject({ in_coda: before.in_coda + 1, errore: before.errore + 1 });
+
+      expect((await post('/norme/catalogo/riprova', operator)).status).toBe(403);
+      const retry = await post<{ rimessi: number }>('/norme/catalogo/riprova', admin);
+      expect(retry.status).toBe(200);
+      expect(retry.body.rimessi).toBeGreaterThanOrEqual(1);
+      const after = await api<CatalogResponse>('/norme/catalogo', operator);
+      expect(after.body.voci.find((v) => v.key === failed!.key)!.stato).toBe('in_coda');
     } finally {
       await ds.query(`DELETE FROM law_imports WHERE origine = 'catalogo'`);
       await ds.query(`DELETE FROM documents WHERE created_by = 'test'`);

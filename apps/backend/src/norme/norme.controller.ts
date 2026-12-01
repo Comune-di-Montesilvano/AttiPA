@@ -26,6 +26,7 @@ import type {
   NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
+  CatalogResponse,
 } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import type { ChunkScope } from './chunks.js';
@@ -57,6 +58,19 @@ export class NormeController {
   @Roles('admin')
   version(@Param('id', new ParseUUIDPipe()) id: string): Promise<NormaDraft> {
     return this.norme.version(id);
+  }
+
+  /** Catalogo leggi per il tipo di ente: stato dei download (lettura per tutti). */
+  @Get('catalogo')
+  catalog(): Promise<CatalogResponse> {
+    return this.norme.catalogStatus();
+  }
+
+  @Post('catalogo/riprova')
+  @Roles('admin')
+  @HttpCode(HttpStatus.OK)
+  retryCatalog(): Promise<{ rimessi: number }> {
+    return this.norme.retryCatalog();
   }
 
   @Get(':id')

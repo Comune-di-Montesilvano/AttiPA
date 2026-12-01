@@ -29,6 +29,8 @@ import type {
   NormaQueued,
   EnteTipo,
   LawCatalogEntry,
+  CatalogLaw,
+  CatalogResponse,
 } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
@@ -637,6 +639,53 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** Voci del catalogo per il tipo dell'ente senza documento (archiviate comprese) messe in coda. */
+  /** Pagina «Catalogo leggi»: stato di ogni voce per il tipo di ente, leggi chieste dall'assistente, coda. */
+  async catalogStatus(): Promise<CatalogResponse> {
+    const tipo = (await this.enteTipo()) ?? null;
+    const voci = tipo ? catalogFor(tipo) : [...LAW_CATALOG];
+    const urns = voci.map((v) => v.urn.toLowerCase());
+    const docs = (await this.ds.query(
+      `SELECT id, lower(normattiva_urn) AS urn, archived_at IS NOT NULL AS archived, abrogata_dal IS NOT NULL AS abrogata
+       FROM documents WHERE lower(normattiva_urn) = ANY($1)`,
+      [urns],
+    )) as { id: string; urn: string; archived: boolean; abrogata: boolean }[];
+    const jobs = (await this.ds.query(
+      `SELECT DISTINCT ON (lower(chiave)) lower(chiave) AS urn, stato, ultimo_errore
+       FROM law_imports WHERE azione = 'scarica' AND lower(chiave) = ANY($1) ORDER BY lower(chiave), creato DESC`,
+      [urns],
+    )) as { urn: string; stato: string; ultimo_errore: string | null }[];
+    const docBy = new Map(docs.map((d) => [d.urn, d]));
+    const jobBy = new Map(jobs.map((j) => [j.urn, j]));
+    const status = (urn: string): Pick<CatalogLaw, 'stato' | 'errore' | 'documentId'> => {
+      const d = docBy.get(urn);
+      const j = jobBy.get(urn);
+      if (d && !d.archived) return { stato: d.abrogata ? 'abrogata' : 'presente', errore: null, documentId: d.id };
+      if (j && (j.stato === 'in_coda' || j.stato === 'in_corso')) return { stato: j.stato, errore: null, documentId: d?.id ?? null };
+      if (d) return { stato: 'archiviata', errore: null, documentId: d.id };
+      if (j?.stato === 'errore') return { stato: 'errore', errore: j.ultimo_errore, documentId: null };
+      return { stato: 'mancante', errore: null, documentId: null };
+    };
+    const assistant = (await this.ds.query(
+      `SELECT id, reference, title, created_at FROM documents WHERE origine = 'assistente' AND archived_at IS NULL ORDER BY created_at DESC`,
+    )) as { id: string; reference: string; title: string; created_at: Date }[];
+    return {
+      enteTipo: tipo,
+      voci: voci.map((v) => ({ key: v.key, estremi: v.estremi, titolo: v.titolo, aree: v.aree, urn: v.urn, ...status(v.urn.toLowerCase()) })),
+      scaricateDallAssistente: assistant.map((d) => ({
+        documentId: d.id,
+        estremi: d.reference,
+        titolo: d.title,
+        creato: new Date(d.created_at).toISOString(),
+      })),
+      coda: await this.lawQueue.summary(),
+    };
+  }
+
+  /** «Riprova errori» della pagina catalogo: rimette in coda i download non riusciti. */
+  async retryCatalog(): Promise<{ rimessi: number }> {
+    return { rimessi: await this.lawQueue.retryErrors() };
+  }
+
   /** Catalogo per il tipo di ente configurato; tutto il catalogo se il tipo non è impostato. */
   async catalogForEnte(): Promise<LawCatalogEntry[]> {
     const tipo = await this.enteTipo();

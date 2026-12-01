@@ -9,6 +9,7 @@ import { DateField, ErrorAlert } from '../components';
 import { itDate, todayIso } from '../fonti-format';
 import { latestOnly } from '../latest';
 import { KIND_LABELS } from '../norme-format';
+import { queuedText } from '../catalog-format';
 
 const KIND_FILTER: DocumentKind[] = ['legge', 'regolamento', 'piano'];
 
@@ -221,6 +222,7 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [ref, setRef] = useState('');
   const [reference, setReference] = useState('');
+  const [queued, setQueued] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -229,7 +231,8 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       const n = await addNormattiva(ref.trim(), reference.trim() || undefined);
-      navigate(`/norme/${n.id}`);
+      if ('stato' in n) setQueued(queuedText(n));
+      else navigate(`/norme/${n.id}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -249,6 +252,7 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
         />
         <TextInput label="Estremi" description="vuoto = ricavati dall'URN" value={reference} onChange={(e) => setReference(e.currentTarget.value)} />
         <ErrorAlert error={error} />
+        {queued && <Alert color="blue">{queued}</Alert>}
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             Annulla

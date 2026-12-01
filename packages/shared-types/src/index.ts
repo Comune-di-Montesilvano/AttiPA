@@ -305,6 +305,31 @@ export interface LawCatalogEntry {
   enti: EnteTipo[];
 }
 
+/** Stato di una voce del catalogo leggi nella pagina admin. */
+export type CatalogLawStatus = 'presente' | 'in_coda' | 'in_corso' | 'errore' | 'mancante' | 'abrogata' | 'archiviata';
+
+export interface CatalogLaw {
+  key: string;
+  estremi: string;
+  titolo: string;
+  aree: LawArea[];
+  urn: string;
+  stato: CatalogLawStatus;
+  /** Ultimo errore del download (stato «errore»). */
+  errore: string | null;
+  documentId: string | null;
+}
+
+/** GET /norme/catalogo. */
+export interface CatalogResponse {
+  /** null = tipo di ente non impostato: tutto il catalogo. */
+  enteTipo: EnteTipo | null;
+  voci: CatalogLaw[];
+  /** Leggi fuori catalogo scaricate dall'assistente (non archiviate). */
+  scaricateDallAssistente: { documentId: string; estremi: string; titolo: string; creato: string }[];
+  coda: Record<'in_coda' | 'in_corso' | 'errore', number>;
+}
+
 /** Come cambia nel tempo una fonte: per periodo, a vigenza continua, un atto per esercizio, atti liberi, incarichi. */
 export type FonteValidita = 'periodo' | 'continua' | 'atto_annuale' | 'atto' | 'incarico';
 export type FonteArea = 'statuto_regolamenti' | 'organizzazione' | 'bilancio' | 'performance' | 'incarichi';

@@ -11,6 +11,7 @@ import { Ente } from './pages/Ente';
 import { Fonti } from './pages/Fonti';
 import { FonteDettaglio } from './pages/FonteDettaglio';
 import { Norme } from './pages/Norme';
+import { CatalogoLeggi } from './pages/CatalogoLeggi';
 import { NormaDettaglio } from './pages/NormaDettaglio';
 import { Bozza } from './pages/Bozza';
 import { Incarichi } from './pages/Incarichi';
@@ -59,6 +60,7 @@ export function App() {
           <Route path="norme" element={<Norme />} />
           <Route path="norme/bozze/:id" element={<Bozza />} />
           <Route path="norme/:id" element={<NormaDettaglio />} />
+          <Route path="catalogo-leggi" element={<CatalogoLeggi />} />
           <Route path="incarichi" element={<Incarichi />} />
           <Route path="ente" element={<Ente />} />
           <Route path="token" element={<McpTokens />} />
