@@ -566,8 +566,7 @@ export class NormeService implements OnApplicationShutdown {
     await this.ds.transaction(async (em) => {
       if (latest?.validFrom && validFrom <= latest.validFrom) {
         await em.update(DocumentVersion, latest.id, { markdown: text.markdown, sourceHash: text.sha256, sourceMeta: this.normattivaMeta(text) });
-        await em.delete(DocumentChunk, { versionId: latest.id });
-        await this.insertChunks(em, latest.id, text.markdown);
+        await this.replaceChunks(em, latest.id, text.markdown);
         versionId = latest.id;
       } else {
         versionId = await this.insertNormattivaVersion(em, doc.id, text, 'normattiva');
@@ -721,7 +720,39 @@ export class NormeService implements OnApplicationShutdown {
 
   // ---------------------------------------------------------------- chunk ed embedding
 
+  /**
+   * Passaggi di una versione rifatti dal Markdown, con la riga della versione bloccata (sync e riclassificazione
+   * in parallelo, più repliche). Gli embedding dei passaggi con stesso titolo e testo restano: in coda solo i nuovi.
+   */
+  private async replaceChunks(em: EntityManager, versionId: string, markdown: string): Promise<number> {
+    await em.query(`SELECT id FROM document_versions WHERE id = $1 FOR UPDATE`, [versionId]);
+    const old = (await em.query(
+      `SELECT heading, text, embedding::text AS e, embedding_model AS m FROM document_chunks WHERE version_id = $1 AND embedding IS NOT NULL`,
+      [versionId],
+    )) as { heading: string; text: string; e: string; m: string | null }[];
+    await em.delete(DocumentChunk, { versionId });
+    const rows = await this.insertChunkRows(em, versionId, markdown);
+    const key = (heading: string, text: string) => `${heading}\u0000${text}`;
+    const kept = new Map(old.map((o) => [key(o.heading, o.text), o]));
+    const reuse = rows.flatMap((r) => {
+      const o = kept.get(key(r.heading, r.text));
+      return o ? [{ id: r.id, e: o.e, m: o.m }] : [];
+    });
+    if (reuse.length) {
+      await em.query(
+        `UPDATE document_chunks c SET embedding = u.e::vector, embedding_model = u.m
+         FROM unnest($1::uuid[], $2::text[], $3::varchar[]) AS u(id, e, m) WHERE c.id = u.id`,
+        [reuse.map((r) => r.id), reuse.map((r) => r.e), reuse.map((r) => r.m)],
+      );
+    }
+    return rows.length;
+  }
+
   private async insertChunks(em: EntityManager, versionId: string, markdown: string): Promise<number> {
+    return (await this.insertChunkRows(em, versionId, markdown)).length;
+  }
+
+  private async insertChunkRows(em: EntityManager, versionId: string, markdown: string): Promise<{ id: string; heading: string; text: string }[]> {
     const rows = chunkMarkdown(markdown).map((c) => ({
       id: randomUUID(),
       versionId,
@@ -735,7 +766,7 @@ export class NormeService implements OnApplicationShutdown {
       embeddingModel: null,
     }));
     for (let i = 0; i < rows.length; i += INSERT_BATCH) await em.insert(DocumentChunk, rows.slice(i, i + INSERT_BATCH));
-    return rows.length;
+    return rows;
   }
 
   /**
@@ -746,15 +777,15 @@ export class NormeService implements OnApplicationShutdown {
   async reclassify(): Promise<{ versions: number; replaced: number }> {
     const [setting] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [CHUNKER_KEY])) as { value: unknown }[];
     if (typeof setting?.value === 'number' && setting.value >= CHUNKER_VERSION) return { versions: 0, replaced: 0 };
-    const versions = (await this.ds.query(`SELECT id, markdown FROM document_versions WHERE status = 'published' ORDER BY id`)) as {
-      id: string;
-      markdown: string;
-    }[];
+    const versions = (await this.ds.query(`SELECT id FROM document_versions WHERE status = 'published' ORDER BY id`)) as { id: string }[];
     const replaced: string[] = [];
     for (const v of versions) {
       await this.ds.transaction(async (em) => {
+        // Markdown riletto con la riga bloccata: un aggiornamento in corso finisce prima, mai testo vecchio rimesso.
+        const [row] = (await em.query(`SELECT markdown FROM document_versions WHERE id = $1 FOR UPDATE`, [v.id])) as { markdown: string }[];
+        if (!row) return;
         const old = (await em.query(`SELECT id, text FROM document_chunks WHERE version_id = $1 ORDER BY ordinal`, [v.id])) as { id: string; text: string }[];
-        const fresh = chunkMarkdown(v.markdown);
+        const fresh = chunkMarkdown(row.markdown);
         if (old.length === fresh.length && old.every((o, i) => o.text === fresh[i]!.text)) {
           await em.query(
             `UPDATE document_chunks c SET heading = u.heading, article = u.article, scope = u.scope, annex = u.annex
@@ -769,8 +800,7 @@ export class NormeService implements OnApplicationShutdown {
             ],
           );
         } else {
-          await em.delete(DocumentChunk, { versionId: v.id });
-          await this.insertChunks(em, v.id, v.markdown);
+          await this.replaceChunks(em, v.id, row.markdown);
           replaced.push(v.id);
         }
       });

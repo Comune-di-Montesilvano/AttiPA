@@ -621,6 +621,54 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect((await svc.reclassify()).versions).toBe(0);
   });
 
+  it('aggiornamento nello stesso giorno: embedding dei passaggi invariati conservati, nuovi solo per i testi cambiati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-08-08;8';
+    fake.laws.set(urn, law(urn, 'E', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    await idle();
+    const ds = app.get(DataSource);
+    // Vettore riconoscibile: se resta, il passaggio non è stato ricalcolato.
+    await ds.query(
+      `UPDATE document_chunks c SET embedding = '[9,9,9,9]'::vector FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    fake.laws.set(urn, law(urn, 'E', '20260101', 'Testo cambiato in un solo articolo.'));
+    expect((await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin)).body.updated).toBeGreaterThan(0);
+    await idle();
+    const rows = (await ds.query(
+      `SELECT c.article, c.embedding::text AS e FROM document_chunks c JOIN document_versions v ON v.id = c.version_id
+       WHERE v.document_id = $1 ORDER BY c.ordinal`,
+      [r.body.id],
+    )) as { article: string; e: string | null }[];
+    expect(rows.map((x) => x.article)).toEqual(['1', '2']);
+    expect(rows[0]!.e).not.toBeNull();
+    expect(rows[0]!.e).not.toBe('[9,9,9,9]');
+    expect(rows[1]!.e).toBe('[9,9,9,9]');
+  });
+
+  it('riclassificazioni contemporanee (avvio di due repliche): passaggi mai duplicati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-09-09;9';
+    fake.laws.set(urn, law(urn, 'F', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    await idle();
+    const ds = app.get(DataSource);
+    // Testi diversi dal Markdown: la riclassificazione deve rifare i passaggi.
+    await ds.query(
+      `UPDATE document_chunks c SET text = 'vecchio ' || c.text FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    await ds.query(`DELETE FROM app_settings WHERE key = 'norme.chunker'`);
+    await Promise.all([svc.reclassify(), svc.reclassify()]);
+    const [{ n }] = (await ds.query(
+      `SELECT count(*)::int AS n FROM document_chunks c JOIN document_versions v ON v.id = c.version_id WHERE v.document_id = $1`,
+      [r.body.id],
+    )) as [{ n: number }];
+    expect(n).toBe(2);
+    await idle();
+  });
+
   it('archiviazione', async () => {
     const v = await upload(admin);
     await publish(v.body.id, '2025-01-01');
