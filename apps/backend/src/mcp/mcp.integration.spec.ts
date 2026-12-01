@@ -150,8 +150,18 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
 
     const list = await rpcResult(await mcp(token, 'tools/list'));
     const tools = (list.result?.['tools'] ?? []) as { name: string; annotations?: { readOnlyHint?: boolean } }[];
-    expect(tools.map((t) => t.name).sort()).toEqual(['fonti_vigenti', 'norme_articolo', 'norme_cerca', 'norme_elenco', 'norme_indice', 'tinn_info', 'tinn_storia_capitolo']);
-    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'fonti_vigenti',
+      'normattiva_scarica',
+      'norme_articolo',
+      'norme_cerca',
+      'norme_elenco',
+      'norme_indice',
+      'tinn_info',
+      'tinn_storia_capitolo',
+    ]);
+    // Solo normattiva_scarica scrive (aggiunge una legge da Normattiva).
+    expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['normattiva_scarica']);
 
     const call = await rpcResult(await mcp(token, 'tools/call', { name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 10565 } }));
     const content = call.result?.['content'] as { type: string; text: string }[];

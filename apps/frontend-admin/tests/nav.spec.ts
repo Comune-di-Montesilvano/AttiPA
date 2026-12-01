@@ -3,7 +3,7 @@ import { navItems } from '../src/nav';
 
 describe('navItems', () => {
   it('stesse pagine per operatori e admin; impostazioni dell\'assistente solo per admin', () => {
-    const paths = ['/', '/assistente', '/fonti', '/norme', '/incarichi', '/ente', '/token'];
+    const paths = ['/', '/assistente', '/fonti', '/norme', '/catalogo-leggi', '/incarichi', '/ente', '/token'];
     expect(navItems('user').map((i) => i.path)).toEqual(paths);
     expect(navItems('admin').map((i) => i.path)).toEqual([...paths, '/impostazioni-assistente']);
   });
@@ -14,6 +14,7 @@ describe('navItems', () => {
       'Assistente',
       "Fonti dell'ente",
       'Norme',
+      'Catalogo leggi',
       'Incarichi e strutture',
       'Ente',
       'Token MCP',

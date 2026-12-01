@@ -5,9 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
+import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
+import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';
+import { catalogFor } from './law-catalog.js';
+import { todayRome } from './references.js';
+import { LawQueueService } from './law-queue.service.js';
 
 /** Legge finta servita dal gateway finto. Testi fittizi. */
 interface FakeLaw {
@@ -16,6 +20,7 @@ interface FakeLaw {
   markdown: string;
   dataVigenza: string;
   sha256: string;
+  codiceRedaz?: string;
 }
 
 const URN_A = 'urn:nir:stato:legge:2000-01-01;1';
@@ -38,6 +43,13 @@ const fake = {
   /** Testi che il modello rifiuta (500) sempre. */
   rejectText: '',
   embedCalls: 0,
+  /** `/updated`: atti restituiti e intervalli chiesti. */
+  updated: [] as { urn: string | null; codiceRedaz: string; dataUltimaModifica: string }[],
+  updatedCalls: [] as { dal: string; al: string }[],
+  /** `/resolve` per URN: candidati (assente = nessuno). */
+  resolve: new Map<string, { urn: string; estremi: string; titolo: string; codiceRedaz: string; dataGU: string; vigente: boolean }[]>(),
+  /** Riferimenti chiesti a `/fetch`. */
+  fetched: [] as string[],
   docgenMarkdown: '# Regolamento incentivi\n\n#### Art. 1 – Oggetto\n\nIl fondo incentivi è ripartito.\n\n#### Art. 2\n\nAltro.\n',
 };
 
@@ -62,10 +74,19 @@ function fakeServices(): Server {
       if (req.url === '/markdown') return send(200, { markdown: fake.docgenMarkdown, warnings: ['1 pagine senza testo'] });
       if (req.url === '/fetch') {
         const { ref } = JSON.parse(raw.toString()) as { ref: string };
+        fake.fetched.push(ref);
         if (fake.gatewayDown.has(ref)) return send(503, { detail: 'occupato' });
         const l = fake.laws.get(ref);
         if (!l) return send(404, { detail: 'atto non trovato su Normattiva' });
-        return send(200, { ...l, url: `https://www.normattiva.it/uri-res/N2Ls?${l.urn}!vig=`, dataGU: '20000101', codiceRedaz: '000G0001' });
+        return send(200, { ...l, url: `https://www.normattiva.it/uri-res/N2Ls?${l.urn}!vig=`, dataGU: '20000101', codiceRedaz: l.codiceRedaz ?? '000G0001' });
+      }
+      if (req.url === '/updated') {
+        fake.updatedCalls.push(JSON.parse(raw.toString()) as { dal: string; al: string });
+        return send(200, { atti: fake.updated });
+      }
+      if (req.url === '/resolve') {
+        const { urn } = JSON.parse(raw.toString()) as { urn?: string };
+        return send(200, { candidati: (urn && fake.resolve.get(urn)) || [] });
       }
       if (req.url === '/v1/embeddings') {
         fake.embedCalls++;
@@ -145,6 +166,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     const norme = app.get(NormeService);
     idle = () => norme.idle();
     svc = norme;
+    // Errori 503 del gateway finto: nuovi tentativi subito.
+    app.get(LawQueueService).retryDelaysS = [0, 0];
     const login = async (u: string) =>
       (
         (await (
@@ -263,14 +286,14 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     // Stesso testo, data diversa: niente di nuovo.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301'));
     fake.laws.set(URN_B, law(URN_B, 'B', '20260301'));
-    let s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body).toEqual({ checked: 2, updated: 0, errors: [] });
+    let s = await svc.syncNormattiva({ tutte: true });
+    expect(s).toEqual({ checked: 2, updated: 0, errors: [] });
 
     // A cambia testo; B non raggiungibile.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301', 'Testo modificato dalla legge di bilancio.'));
     fake.gatewayDown.add(URN_B);
-    s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body).toMatchObject({ checked: 2, updated: 1, errors: [{ title: 'Legge di prova B' }] });
+    s = await svc.syncNormattiva({ tutte: true });
+    expect(s).toMatchObject({ checked: 2, updated: 1, errors: [{ title: 'Legge di prova B' }] });
     let d = await api<NormaDetail>(`/norme/${a.id}`, operator);
     expect(d.body.validFrom).toBe('2026-03-01');
     expect(d.body.versions).toHaveLength(2);
@@ -278,8 +301,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
     // Correzione nello stesso giorno: la versione del 01/03 si aggiorna, nessuna versione nuova.
     fake.laws.set(URN_A, law(URN_A, 'A', '20260301', 'Testo corretto nello stesso giorno.'));
-    s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body.updated).toBe(1);
+    s = await svc.syncNormattiva({ tutte: true });
+    expect(s.updated).toBe(1);
     d = await api<NormaDetail>(`/norme/${a.id}`, operator);
     expect(d.body.versions).toHaveLength(2);
     expect(d.body.markdown).toContain('Testo corretto');
@@ -295,8 +318,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(c.validFrom).toBe('2026-11-28');
 
     fake.laws.set(urn, law(urn, 'Vigenza', '20261007', 'Testo con la data di vigenza vera.'));
-    const s = await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
-    expect(s.body.errors).toEqual([]);
+    const s = await svc.syncNormattiva({ tutte: true });
+    expect(s.errors).toEqual([]);
     const d = (await api<NormaDetail>(`/norme/${c.id}`, operator)).body;
     expect(d.versions).toHaveLength(1);
     expect(d.validFrom).toBe('2026-11-28');
@@ -304,7 +327,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
     // Versione successiva vera: nuova versione dalla sua data.
     fake.laws.set(urn, law(urn, 'Vigenza', '20261215', 'Testo modificato a dicembre.'));
-    await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin);
+    await svc.syncNormattiva({ tutte: true });
     const e = (await api<NormaDetail>(`/norme/${c.id}?data=2026-12-31`, operator)).body;
     expect(e.versions).toHaveLength(2);
     expect(e.markdown).toContain('modificato a dicembre');
@@ -634,7 +657,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
       [r.body.id],
     );
     fake.laws.set(urn, law(urn, 'E', '20260101', 'Testo cambiato in un solo articolo.'));
-    expect((await post<NormaSyncResult>('/norme/normattiva/aggiorna', admin)).body.updated).toBeGreaterThan(0);
+    expect((await svc.syncNormattiva({ tutte: true })).updated).toBeGreaterThan(0);
     await idle();
     const rows = (await ds.query(
       `SELECT c.article, c.embedding::text AS e FROM document_chunks c JOIN document_versions v ON v.id = c.version_id
@@ -667,6 +690,259 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     )) as [{ n: number }];
     expect(n).toBe(2);
     await idle();
+  });
+
+  it('addNormattiva passa dalla coda: lavoro scarica/admin fatto, origine admin', async () => {
+    const urn = 'urn:nir:stato:legge:2001-01-01;11';
+    fake.laws.set(urn, law(urn, 'Q', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    const ds = app.get(DataSource);
+    const jobs = (await ds.query(`SELECT azione, origine, stato FROM law_imports WHERE chiave = $1`, [urn])) as unknown[];
+    expect(jobs).toEqual([{ azione: 'scarica', origine: 'admin', stato: 'fatto' }]);
+    const [doc] = (await ds.query(`SELECT origine FROM documents WHERE normattiva_urn = $1`, [urn])) as { origine: string }[];
+    expect(doc!.origine).toBe('admin');
+    // Doppione: ancora 409, senza chiamare Normattiva di nuovo.
+    expect((await post('/norme/normattiva', admin, { ref: urn })).status).toBe(409);
+  });
+
+  it("catalogo all'avvio: solo le voci mancanti del tipo di ente; due avvii → nessun duplicato", async () => {
+    const ds = app.get(DataSource);
+    const queue = app.get(LawQueueService);
+    queue.stop();
+    const voci = catalogFor('provincia');
+    const [present, archived] = voci;
+    const insertDoc = (urn: string, archivedAt: string | null) =>
+      ds.query(
+        `INSERT INTO documents (id, kind, title, reference, source, normattiva_urn, created_by, archived_at, origine)
+         VALUES (gen_random_uuid(), 'legge', 'Voce di prova', '', 'normattiva', $1, 'test', $2, 'catalogo')`,
+        [urn, archivedAt],
+      );
+    try {
+      await insertDoc(present!.urn, null);
+      await insertDoc(archived!.urn, new Date().toISOString());
+      await ds.query(
+        `INSERT INTO app_settings (key, value) VALUES ('ente', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [JSON.stringify({ tipo: 'provincia', nome: 'Provincia di prova', atUrl: null, fineMandato: null })],
+      );
+      const [a, b] = await Promise.all([svc.enqueueCatalog(), svc.enqueueCatalog()]);
+      const rows = (await ds.query(`SELECT chiave FROM law_imports WHERE origine = 'catalogo' AND azione = 'scarica'`)) as { chiave: string }[];
+      expect(rows.length).toBe(voci.length - 2);
+      expect(new Set(rows.map((r) => r.chiave)).size).toBe(rows.length);
+      expect(rows.map((r) => r.chiave)).not.toContain(present!.urn);
+      expect(rows.map((r) => r.chiave)).not.toContain(archived!.urn);
+      expect(Math.max(a, b)).toBe(voci.length - 2);
+    } finally {
+      await ds.query(`DELETE FROM law_imports WHERE origine = 'catalogo'`);
+      await ds.query(`DELETE FROM documents WHERE created_by = 'test'`);
+      await ds.query(`DELETE FROM app_settings WHERE key = 'ente'`);
+      queue.start();
+    }
+  });
+
+  it('catalogo: stato per voce, scaricate dall\'assistente; riprova errori solo admin', async () => {
+    const ds = app.get(DataSource);
+    const queue = app.get(LawQueueService);
+    queue.stop();
+    const voci = catalogFor('provincia');
+    const [present, repealed, failed, queued] = voci;
+    try {
+      await ds.query(
+        `INSERT INTO app_settings (key, value) VALUES ('ente', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [JSON.stringify({ tipo: 'provincia', nome: 'Provincia di prova', atUrl: null, fineMandato: null })],
+      );
+      const insertDoc = (urn: string | null, abrogata: string | null, origine: string, title = 'Voce di prova') =>
+        ds.query(
+          `INSERT INTO documents (id, kind, title, reference, source, normattiva_urn, created_by, abrogata_dal, origine)
+           VALUES (gen_random_uuid(), 'legge', $4, 'L. 1/2000', 'normattiva', $1, 'test', $2, $3)`,
+          [urn, abrogata, origine, title],
+        );
+      // Altri test lasciano lavori in errore: conteggi relativi.
+      const before = await queue.summary();
+      await insertDoc(present!.urn, null, 'catalogo');
+      await insertDoc(repealed!.urn, '2026-01-01', 'catalogo');
+      await insertDoc('urn:nir:stato:legge:1999-09-09;999', null, 'assistente', 'Legge chiesta dall\'assistente');
+      await ds.query(
+        `INSERT INTO law_imports (id, azione, chiave, richiesta, origine, priorita, stato, tentativi, ultimo_errore)
+         VALUES (gen_random_uuid(), 'scarica', $1, $2, 'catalogo', 3, 'errore', 3, 'atto non trovato')`,
+        [failed!.urn, JSON.stringify({ ref: failed!.urn })],
+      );
+      await queue.enqueue({ azione: 'scarica', chiave: queued!.urn, richiesta: { ref: queued!.urn }, origine: 'catalogo' });
+
+      const r = await api<CatalogResponse>('/norme/catalogo', operator);
+      expect(r.status).toBe(200);
+      expect(r.body.enteTipo).toBe('provincia');
+      expect(r.body.voci).toHaveLength(voci.length);
+      const by = new Map(r.body.voci.map((v) => [v.key, v]));
+      expect(by.get(present!.key)).toMatchObject({ stato: 'presente', documentId: expect.any(String) });
+      expect(by.get(repealed!.key)!.stato).toBe('abrogata');
+      expect(by.get(failed!.key)).toMatchObject({ stato: 'errore', errore: 'atto non trovato' });
+      expect(by.get(queued!.key)!.stato).toBe('in_coda');
+      expect(by.get(voci[4]!.key)!.stato).toBe('mancante');
+      expect(r.body.scaricateDallAssistente.map((d) => d.titolo)).toEqual(["Legge chiesta dall'assistente"]);
+      expect(r.body.coda).toMatchObject({ in_coda: before.in_coda + 1, errore: before.errore + 1 });
+
+      expect((await post('/norme/catalogo/riprova', operator)).status).toBe(403);
+      const retry = await post<{ rimessi: number }>('/norme/catalogo/riprova', admin);
+      expect(retry.status).toBe(200);
+      expect(retry.body.rimessi).toBeGreaterThanOrEqual(1);
+      const after = await api<CatalogResponse>('/norme/catalogo', operator);
+      expect(after.body.voci.find((v) => v.key === failed!.key)!.stato).toBe('in_coda');
+    } finally {
+      await ds.query(`DELETE FROM law_imports WHERE origine = 'catalogo'`);
+      await ds.query(`DELETE FROM documents WHERE created_by = 'test'`);
+      await ds.query(`DELETE FROM app_settings WHERE key = 'ente'`);
+      queue.start();
+    }
+  });
+
+  it('legge con abrogata_dal esclusa da ricerca, articolo ed elenco', async () => {
+    const urn = 'urn:nir:stato:legge:2001-02-02;12';
+    fake.laws.set(urn, law(urn, 'ZZ9', '20260101', 'Disposizione zanzibarica unica.'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    await idle();
+    const found = async () => (await api<NormaSearchResult>(`/norme/cerca?q=zanzibarica`, operator)).body.hits.filter((h) => h.documentId === r.body.id).length;
+    expect(await found()).toBe(1);
+    await app.get(DataSource).query(`UPDATE documents SET abrogata_dal = current_date WHERE id = $1`, [r.body.id]);
+    expect(await found()).toBe(0);
+    await expect(svc.article(r.body.id, '1')).rejects.toThrow();
+    expect((await svc.listDocuments({ testo: 'Legge di prova ZZ9', pagina: 1 })).total).toBe(0);
+  });
+
+  describe('aggiornamento giornaliero e abrogazioni', () => {
+    const CURSOR = 'norme.aggiornamento';
+    const ds = () => app.get(DataSource);
+    const setCursor = (day: string | null) =>
+      day === null
+        ? ds().query(`DELETE FROM app_settings WHERE key = $1`, [CURSOR])
+        : ds().query(`INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [
+            CURSOR,
+            JSON.stringify({ ultimoControllo: day }),
+          ]);
+    const cursor = async () =>
+      ((await ds().query(`SELECT value FROM app_settings WHERE key = $1`, [CURSOR])) as { value: { ultimoControllo: string } }[])[0]?.value
+        .ultimoControllo ?? null;
+    const shift = (day: string, days: number) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+    const today = () => todayRome();
+    const addLaw = async (urn: string, n: string, codiceRedaz: string) => {
+      fake.laws.set(urn, { ...law(urn, n, '20260101'), codiceRedaz });
+      expect((await post<NormaDetail>('/norme/normattiva', admin, { ref: urn })).status).toBe(201);
+    };
+
+    beforeEach(() => {
+      fake.updated = [];
+      fake.updatedCalls = [];
+      fake.resolve.clear();
+      fake.fetched = [];
+    });
+
+    it('primo giro senza cursore: cursore a oggi, nessuna chiamata', async () => {
+      await setCursor(null);
+      const r = await svc.syncNormattiva();
+      expect(r).toEqual({ checked: 0, updated: 0, errors: [] });
+      expect(fake.updatedCalls).toEqual([]);
+      expect(fake.fetched).toEqual([]);
+      expect(await cursor()).toBe(today());
+    });
+
+    it("solo le leggi nell'elenco degli aggiornati si riscaricano; sovrapposizione di 2 giorni", async () => {
+      const X = 'urn:nir:stato:legge:2002-03-03;21';
+      const Y = 'urn:nir:stato:legge:2002-03-04;22';
+      await addLaw(X, 'UX', 'UPDX0001');
+      await addLaw(Y, 'UY', 'UPDY0001');
+      fake.laws.set(X, { ...law(X, 'UX', '20260101', 'Testo cambiato.'), codiceRedaz: 'UPDX0001' });
+      fake.fetched = [];
+      const start = shift(today(), -5);
+      await setCursor(start);
+      fake.updated = [{ urn: null, codiceRedaz: 'UPDX0001', dataUltimaModifica: today() }];
+      const r = await svc.syncNormattiva();
+      expect(fake.updatedCalls).toEqual([{ dal: shift(start, -2), al: today() }]);
+      expect(fake.fetched).toEqual([X]);
+      expect(r).toMatchObject({ checked: 1, updated: 1, errors: [] });
+      expect(await cursor()).toBe(today());
+    });
+
+    it('errore di un lavoro → cursore fermo', async () => {
+      const X = 'urn:nir:stato:legge:2002-03-05;23';
+      await addLaw(X, 'UZ', 'UPDZ0001');
+      const start = shift(today(), -3);
+      await setCursor(start);
+      fake.updated = [{ urn: X, codiceRedaz: 'ALTRO', dataUltimaModifica: today() }];
+      fake.gatewayDown.add(X);
+      const r = await svc.syncNormattiva();
+      expect(r.errors).toHaveLength(1);
+      expect(await cursor()).toBe(start);
+    });
+
+    it('solo errori permanenti (atto sparito, 404): cursore avanzato, errore segnalato', async () => {
+      const X = 'urn:nir:stato:legge:2002-03-08;26';
+      await addLaw(X, 'UP', 'UPDP0001');
+      fake.laws.delete(X);
+      await setCursor(shift(today(), -3));
+      fake.updated = [{ urn: X, codiceRedaz: 'UPDP0001', dataUltimaModifica: today() }];
+      const r = await svc.syncNormattiva();
+      expect(r.errors).toHaveLength(1);
+      expect(await cursor()).toBe(today());
+    });
+
+    it("«Aggiorna ora» dell'admin: 202 subito, controllo di tutte le leggi in coda", async () => {
+      const n = (await ds().query(
+        `SELECT count(*)::int AS n FROM documents WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL AND abrogata_dal IS NULL`,
+      )) as { n: number }[];
+      expect((await post('/norme/normattiva/aggiorna', operator)).status).toBe(403);
+      const r = await post<NormaSyncStarted>('/norme/normattiva/aggiorna', admin);
+      expect(r.status).toBe(202);
+      expect(r.body).toEqual({ leggi: n[0]!.n });
+      await svc.lastFullSync;
+    });
+
+    it('elenco degli aggiornati non riuscito → cursore fermo, nessun download', async () => {
+      const start = shift(today(), -3);
+      await setCursor(start);
+      // Gateway giù solo per l'elenco degli aggiornati.
+      const svcAny = svc as unknown as { normattiva: { updated: () => Promise<never> } };
+      const orig = svcAny.normattiva.updated;
+      svcAny.normattiva.updated = () => Promise.reject(new Error('normattiva-gateway non raggiungibile'));
+      try {
+        const r = await svc.syncNormattiva();
+        expect(r.errors).toHaveLength(1);
+        expect(fake.fetched).toEqual([]);
+        expect(await cursor()).toBe(start);
+      } finally {
+        svcAny.normattiva.updated = orig;
+      }
+    });
+
+    it('gap > 12 mesi → riscarico completo senza elenco', async () => {
+      await setCursor(shift(today(), -400));
+      const laws = (await ds().query(
+        `SELECT normattiva_urn FROM documents WHERE source = 'normattiva' AND archived_at IS NULL AND abrogata_dal IS NULL`,
+      )) as { normattiva_urn: string }[];
+      await svc.syncNormattiva();
+      expect(fake.updatedCalls).toEqual([]);
+      expect(new Set(fake.fetched)).toEqual(new Set(laws.map((l) => l.normattiva_urn)));
+    });
+
+    it('abrogazione: abrogata_dal impostata, legge fuori dalla ricerca; nessun candidato → invariata', async () => {
+      const Z = 'urn:nir:stato:legge:2002-03-06;24';
+      const W = 'urn:nir:stato:legge:2002-03-07;25';
+      await addLaw(Z, 'AZ', 'ABRZ0001');
+      await addLaw(W, 'AW', 'ABRW0001');
+      fake.resolve.set(Z, [{ urn: Z, estremi: 'LEGGE 6 marzo 2002, n. 24', titolo: 'Prova', codiceRedaz: 'ABRZ0001', dataGU: '2002-03-07', vigente: false }]);
+      const r = await svc.checkRepeals();
+      expect(r.abrogate).toBe(1);
+      const rows = (await ds().query(`SELECT normattiva_urn, abrogata_dal::text AS a FROM documents WHERE normattiva_urn = ANY($1)`, [[Z, W]])) as {
+        normattiva_urn: string;
+        a: string | null;
+      }[];
+      expect(Object.fromEntries(rows.map((x) => [x.normattiva_urn, x.a]))).toEqual({ [Z]: today(), [W]: null });
+      expect((await svc.listDocuments({ testo: 'Legge di prova AZ', pagina: 1 })).total).toBe(0);
+      // Torna vigente (correzione su Normattiva): di nuovo visibile.
+      fake.resolve.set(Z, [{ ...fake.resolve.get(Z)![0]!, vigente: true }]);
+      await svc.checkRepeals();
+      expect((await svc.listDocuments({ testo: 'Legge di prova AZ', pagina: 1 })).total).toBe(1);
+    });
   });
 
   it('archiviazione', async () => {

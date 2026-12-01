@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Alert, Anchor, Badge, Button, Checkbox, FileInput, Group, Loader, Modal, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
-import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchResult, type NormaSummary, type NormaSyncResult } from '@attipa/shared-types';
+import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchResult, type NormaSummary, type NormaSyncStarted } from '@attipa/shared-types';
 import { addNormattiva, errorText, listNorme, searchNorme, syncNormattiva, uploadNorma } from '../api';
 import { excludedLine, scopeLabel } from '../context-format';
 import { useIsAdmin } from '../admin';
@@ -9,6 +9,7 @@ import { DateField, ErrorAlert } from '../components';
 import { itDate, todayIso } from '../fonti-format';
 import { latestOnly } from '../latest';
 import { KIND_LABELS } from '../norme-format';
+import { queuedText } from '../catalog-format';
 
 const KIND_FILTER: DocumentKind[] = ['legge', 'regolamento', 'piano'];
 
@@ -19,7 +20,7 @@ export function Norme() {
   const [rows, setRows] = useState<NormaSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [modal, setModal] = useState<'normattiva' | 'upload' | null>(null);
-  const [sync, setSync] = useState<NormaSyncResult | null>(null);
+  const [sync, setSync] = useState<NormaSyncStarted | null>(null);
   const [syncing, setSyncing] = useState(false);
   const take = useMemo(() => latestOnly(), []);
 
@@ -83,13 +84,12 @@ export function Norme() {
         )}
       </Group>
       {sync && (
-        <Alert color={sync.errors.length ? 'yellow' : 'green'} withCloseButton onClose={() => setSync(null)}>
-          Leggi controllate: {sync.checked}, aggiornate: {sync.updated}.
-          {sync.errors.map((e) => (
-            <Text key={e.title} size="sm">
-              {e.title}: {e.error}
-            </Text>
-          ))}
+        <Alert color="blue" withCloseButton onClose={() => setSync(null)}>
+          Aggiornamento avviato: {sync.leggi} leggi in coda. L'avanzamento e gli eventuali errori sono nella pagina{' '}
+          <Anchor component={Link} to="/catalogo-leggi">
+            Catalogo leggi
+          </Anchor>
+          .
         </Alert>
       )}
       <ErrorAlert error={error} />
@@ -221,6 +221,7 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [ref, setRef] = useState('');
   const [reference, setReference] = useState('');
+  const [queued, setQueued] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -229,7 +230,8 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       const n = await addNormattiva(ref.trim(), reference.trim() || undefined);
-      navigate(`/norme/${n.id}`);
+      if ('stato' in n) setQueued(queuedText(n));
+      else navigate(`/norme/${n.id}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -249,6 +251,7 @@ function NormattivaModal({ onClose }: { onClose: () => void }) {
         />
         <TextInput label="Estremi" description="vuoto = ricavati dall'URN" value={reference} onChange={(e) => setReference(e.currentTarget.value)} />
         <ErrorAlert error={error} />
+        {queued && <Alert color="blue">{queued}</Alert>}
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             Annulla

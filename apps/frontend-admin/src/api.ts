@@ -24,9 +24,11 @@ import type {
   NormaPublishResult,
   NormaSearchResult,
   NormaSummary,
-  NormaSyncResult,
   TinnInfo,
   VersionInfo,
+  CatalogResponse,
+  NormaQueued,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import type { AppointmentDtoBody, VersionDto } from './fonti-format';
 import type { DraftPatch } from './norme-format';
@@ -136,8 +138,12 @@ export const searchNorme = (q: { q: string; kind?: DocumentKind; data?: string; 
   request<NormaSearchResult>(`/norme/cerca${qs(q)}`);
 export const getNorma = (id: string, data?: string) => request<NormaDetail>(`/norme/${encodeURIComponent(id)}${qs({ data })}`);
 export const getDraft = (id: string) => request<NormaDraft>(`/norme/versioni/${encodeURIComponent(id)}`);
-export const addNormattiva = (ref: string, reference?: string) => request<NormaDetail>('/norme/normattiva', json('POST', { ref, ...(reference ? { reference } : {}) }));
-export const syncNormattiva = () => request<NormaSyncResult>('/norme/normattiva/aggiorna', { method: 'POST' });
+/** 201 con la legge scaricata, oppure 202 con la posizione in coda (download ancora in corso). */
+export const addNormattiva = (ref: string, reference?: string) =>
+  request<NormaDetail | NormaQueued>('/norme/normattiva', json('POST', { ref, ...(reference ? { reference } : {}) }));
+export const getCatalogoLeggi = () => request<CatalogResponse>('/norme/catalogo');
+export const retryCatalogoLeggi = () => request<{ rimessi: number }>('/norme/catalogo/riprova', { method: 'POST' });
+export const syncNormattiva = () => request<NormaSyncStarted>('/norme/normattiva/aggiorna', { method: 'POST' });
 export function uploadNorma(file: File, opts: { documentId?: string; kind?: 'regolamento' | 'piano' } = {}): Promise<NormaDraft> {
   const form = new FormData();
   form.append('file', file);

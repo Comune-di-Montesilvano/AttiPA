@@ -174,6 +174,18 @@ export interface NormaPublishResult {
   chunks: number;
 }
 
+/** POST /norme/normattiva (202): legge ancora in coda verso Normattiva, il download prosegue. */
+/** POST /norme/normattiva/aggiorna (202): leggi messe in coda per il controllo completo. */
+export interface NormaSyncStarted {
+  leggi: number;
+}
+
+export interface NormaQueued {
+  stato: 'in_coda' | 'in_corso';
+  /** Posizione in coda (1 = la prossima); null se il download è in corso. */
+  posizione: number | null;
+}
+
 /** POST /norme/normattiva/aggiorna e controllo giornaliero. */
 export interface NormaSyncResult {
   checked: number;
@@ -235,6 +247,93 @@ export interface NormaArticle {
 
 export type EnteTipo = 'comune' | 'provincia' | 'citta_metropolitana' | 'unione_comuni';
 export const ENTE_TIPI: EnteTipo[] = ['comune', 'provincia', 'citta_metropolitana', 'unione_comuni'];
+
+// ---------------------------------------------------------------- Catalogo delle leggi
+
+/** Aree di materia del catalogo delle leggi. */
+export type LawArea =
+  | 'ordinamento'
+  | 'contabilita'
+  | 'personale'
+  | 'contratti'
+  | 'trasparenza'
+  | 'digitale'
+  | 'procedimento'
+  | 'tributi'
+  | 'urbanistica'
+  | 'ambiente'
+  | 'polizia'
+  | 'sociale'
+  | 'istruzione'
+  | 'cultura'
+  | 'commercio'
+  | 'protezione_civile'
+  | 'mobilita'
+  | 'patrimonio'
+  | 'partecipate'
+  | 'elezioni';
+
+export const LAW_AREAS: { value: LawArea; label: string }[] = [
+  { value: 'ordinamento', label: 'Ordinamento' },
+  { value: 'contabilita', label: 'Contabilità e bilancio' },
+  { value: 'personale', label: 'Personale' },
+  { value: 'contratti', label: 'Contratti pubblici' },
+  { value: 'trasparenza', label: 'Trasparenza e anticorruzione' },
+  { value: 'digitale', label: 'Digitale e privacy' },
+  { value: 'procedimento', label: 'Procedimento' },
+  { value: 'tributi', label: 'Tributi ed entrate' },
+  { value: 'urbanistica', label: 'Urbanistica ed edilizia' },
+  { value: 'ambiente', label: 'Ambiente' },
+  { value: 'polizia', label: 'Polizia locale e sicurezza' },
+  { value: 'sociale', label: 'Servizi sociali' },
+  { value: 'istruzione', label: 'Istruzione' },
+  { value: 'cultura', label: 'Cultura e turismo' },
+  { value: 'commercio', label: 'Commercio e attività produttive' },
+  { value: 'protezione_civile', label: 'Protezione civile' },
+  { value: 'mobilita', label: 'Mobilità e trasporti' },
+  { value: 'patrimonio', label: 'Patrimonio' },
+  { value: 'partecipate', label: 'Società partecipate' },
+  { value: 'elezioni', label: 'Elezioni e anagrafe' },
+];
+
+/** Voce del catalogo: legge statale vigente utile agli enti locali. */
+export interface LawCatalogEntry {
+  /** Chiave stabile: tipo-numero-anno (`dlgs-36-2023`), alias solo per TUEL e codice civile. */
+  key: string;
+  urn: string;
+  /** «D.Lgs. 36/2023». */
+  estremi: string;
+  /** Titolo breve, ≤ 80 caratteri. */
+  titolo: string;
+  aree: LawArea[];
+  /** Tipi di ente per cui la legge è di base (scaricata in automatico). */
+  enti: EnteTipo[];
+}
+
+/** Stato di una voce del catalogo leggi nella pagina admin. */
+export type CatalogLawStatus = 'presente' | 'in_coda' | 'in_corso' | 'errore' | 'mancante' | 'abrogata' | 'archiviata';
+
+export interface CatalogLaw {
+  key: string;
+  estremi: string;
+  titolo: string;
+  aree: LawArea[];
+  urn: string;
+  stato: CatalogLawStatus;
+  /** Ultimo errore del download (stato «errore»). */
+  errore: string | null;
+  documentId: string | null;
+}
+
+/** GET /norme/catalogo. */
+export interface CatalogResponse {
+  /** null = tipo di ente non impostato: tutto il catalogo. */
+  enteTipo: EnteTipo | null;
+  voci: CatalogLaw[];
+  /** Leggi fuori catalogo scaricate dall'assistente (non archiviate). */
+  scaricateDallAssistente: { documentId: string; estremi: string; titolo: string; creato: string }[];
+  coda: Record<'in_coda' | 'in_corso' | 'errore', number>;
+}
 
 /** Come cambia nel tempo una fonte: per periodo, a vigenza continua, un atto per esercizio, atti liberi, incarichi. */
 export type FonteValidita = 'periodo' | 'continua' | 'atto_annuale' | 'atto' | 'incarico';

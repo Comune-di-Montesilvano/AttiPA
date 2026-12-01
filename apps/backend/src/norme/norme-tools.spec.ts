@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { NotFoundException } from '@nestjs/common';
 import { CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, type NormaArticle, type NormaSearchHit, type NormaSearchResult } from '@attipa/shared-types';
 import type { NormeService } from './norme.service.js';
+import type { LawJobStatus, LawQueueService } from './law-queue.service.js';
+import { LAW_CATALOG } from './law-catalog.js';
 import { NORME_TOOLS } from './norme-tools.js';
 import { NormeToolsService } from './norme-tools.service.js';
 
@@ -45,24 +47,56 @@ const result = (hits: NormaSearchHit[], over: Partial<NormaSearchResult> = {}): 
 
 type Fn = ReturnType<typeof vi.fn>;
 
-function tools(over: Partial<Record<'search' | 'article' | 'resolveDocument' | 'outlineOf' | 'listDocuments', unknown>> = {}) {
+type Methods = 'search' | 'article' | 'resolveDocument' | 'outlineOf' | 'listDocuments' | 'lawByUrn' | 'vigentiOverview' | 'catalogForEnte';
+
+/** Coda finta: `wait` restituisce lo stato scritto per l'azione del lavoro. */
+function fakeQueue(states: Partial<Record<'risolvi' | 'scarica', LawJobStatus>> = {}) {
+  const jobs: { id: string; azione: string; chiave: string; richiesta?: unknown; origine: string }[] = [];
+  const queue = {
+    enqueue: vi.fn(async (job: { azione: string; chiave: string; richiesta?: unknown; origine: string }) => {
+      jobs.push({ id: `j${jobs.length}`, ...job });
+      return `j${jobs.length - 1}`;
+    }),
+    wait: vi.fn(async (id: string) => {
+      const job = jobs.find((j) => j.id === id)!;
+      return states[job.azione as 'risolvi' | 'scarica'] ?? { stato: 'errore', esito: null, errore: 'non previsto', posizione: null };
+    }),
+  };
+  return { queue: queue as unknown as LawQueueService, jobs };
+}
+
+function tools(over: Partial<Record<Methods, unknown>> = {}, queue = fakeQueue().queue) {
   const norme = {
     search: vi.fn().mockResolvedValue(result([hit()])),
     article: vi.fn().mockResolvedValue(article),
     resolveDocument: vi.fn(async (q: string) => ({ id: `id-${q}`, title: q })),
     outlineOf: vi.fn(),
     listDocuments: vi.fn(),
+    lawByUrn: vi.fn().mockResolvedValue(null),
+    vigentiOverview: vi.fn().mockResolvedValue([]),
+    catalogForEnte: vi.fn().mockResolvedValue([...LAW_CATALOG]),
     ...over,
-  } as unknown as NormeService & Record<'search' | 'article' | 'resolveDocument' | 'outlineOf' | 'listDocuments', Fn>;
-  return { svc: new NormeToolsService(norme), norme };
+  } as unknown as NormeService & Record<Methods, Fn>;
+  return { svc: new NormeToolsService(norme, queue), norme };
 }
+
+const done = (esito: Record<string, unknown>): LawJobStatus => ({ stato: 'fatto', esito, errore: null, posizione: null });
+const cand = (over: Record<string, unknown> = {}) => ({
+  urn: 'urn:nir:stato:decreto.legislativo:2006-04-03;152',
+  estremi: 'DECRETO LEGISLATIVO 3 aprile 2006, n. 152',
+  titolo: 'Norme in materia ambientale.',
+  codiceRedaz: '006G0171',
+  dataGU: '2006-04-14',
+  vigente: true,
+  ...over,
+});
 
 const medio = DEFAULT_CONTEXT_PROFILE;
 const commi = (n: number, size: number) => Array.from({ length: n }, (_, i) => `${i + 1}. ${'testo del comma '.repeat(size / 16)}fine ${i + 1}.`).join('\n\n');
 
 describe('strumenti norme', () => {
   it('definizioni: cerca, articolo, indice, elenco con i parametri obbligatori', () => {
-    expect(NORME_TOOLS.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco']);
+    expect(NORME_TOOLS.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica']);
     expect(NORME_TOOLS[0]!.parameters.required).toEqual(['domanda']);
     expect(NORME_TOOLS[1]!.parameters.required).toEqual(['documento', 'articolo']);
     expect(NORME_TOOLS[2]!.parameters.required).toEqual(['documento']);
@@ -312,5 +346,147 @@ describe('strumenti norme', () => {
     expect(body.documenti[0]).toMatch(/^id0 \| L\. 0\/2020 \| Titolo x+…$/);
     expect(body.documenti[0].length).toBeLessThan(120);
     expect(body).toMatchObject({ pagina: 1, totale: 40, nota: expect.stringContaining('15 altri') });
+  });
+
+  describe('normattiva_scarica', () => {
+    const run = (svc: NormeToolsService, estremi: string) => svc.run('normattiva_scarica', { estremi }, medio).then((o) => ({ ...o, body: JSON.parse(o.text) }));
+
+    it('un candidato vigente → scaricata', async () => {
+      const { queue, jobs } = fakeQueue({ risolvi: done({ candidati: [cand()] }), scarica: done({ documentId: 'd9', nuovo: true }) });
+      const { svc } = tools({}, queue);
+      const { body } = await run(svc, 'd.lgs. 152/2006');
+      expect(jobs.map((j) => [j.azione, j.chiave, j.origine])).toEqual([
+        ['risolvi', 'decreto.legislativo:2006:152', 'assistente'],
+        ['scarica', 'urn:nir:stato:decreto.legislativo:2006-04-03;152', 'assistente'],
+      ]);
+      expect(jobs[0]!.richiesta).toEqual({ tipo: 'decreto.legislativo', anno: 2006, numero: '152' });
+      expect(body.esito).toMatch(/^Scaricata: DECRETO LEGISLATIVO 3 aprile 2006, n\. 152/);
+      expect(body.nota).toMatch(/per significato quando/);
+    });
+
+    it('già presente: nessun download', async () => {
+      const { queue, jobs } = fakeQueue({ risolvi: done({ candidati: [cand()] }) });
+      const { svc } = tools({ lawByUrn: vi.fn().mockResolvedValue({ id: 'd1', reference: 'D.Lgs. 152/2006', title: 'Norme in materia ambientale', archived: false }) }, queue);
+      const { body } = await run(svc, 'd.lgs. 152/2006');
+      expect(body.esito).toMatch(/^Già presente/);
+      expect(jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
+    it('solo abrogato → nessun download', async () => {
+      const { queue, jobs } = fakeQueue({ risolvi: done({ candidati: [cand({ urn: 'urn:nir:stato:decreto.legislativo:2016-04-18;50', estremi: 'DECRETO LEGISLATIVO 18 aprile 2016, n. 50', vigente: false })] }) });
+      const { svc } = tools({}, queue);
+      const { body } = await run(svc, 'd.lgs. 50/2016');
+      expect(body.esito).toBe('Abrogato: non scaricabile.');
+      expect(jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
+    it('più candidati → elenco, nessun download', async () => {
+      const { queue, jobs } = fakeQueue({
+        risolvi: done({ candidati: [cand({ urn: 'urn:nir:stato:legge:2020-01-05;1', estremi: 'LEGGE 5 gennaio 2020, n. 1' }), cand({ urn: 'urn:nir:stato:decreto.legge:2020-01-09;1', estremi: 'DECRETO-LEGGE 9 gennaio 2020, n. 1' })] }),
+      });
+      const { svc } = tools({}, queue);
+      const { body } = await run(svc, '1/2020');
+      expect(body.esito).toMatch(/^Più atti/);
+      expect(body.candidati).toEqual([
+        'urn:nir:stato:legge:2020-01-05;1 | LEGGE 5 gennaio 2020, n. 1 | Norme in materia ambientale.',
+        'urn:nir:stato:decreto.legge:2020-01-09;1 | DECRETO-LEGGE 9 gennaio 2020, n. 1 | Norme in materia ambientale.',
+      ]);
+      expect(jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
+    it('oltre 5 candidati: si decide su tutti i vigenti, non sui primi 5', async () => {
+      const abrogati = Array.from({ length: 5 }, (_, i) => cand({ urn: `urn:nir:stato:legge:2020-01-0${i + 1};1`, estremi: `LEGGE ${i + 1} gennaio 2020, n. 1`, vigente: false }));
+      const sesto = cand({ urn: 'urn:nir:stato:decreto.legge:2020-01-09;1', estremi: 'DECRETO-LEGGE 9 gennaio 2020, n. 1' });
+      const one = fakeQueue({ risolvi: done({ candidati: [...abrogati, sesto] }), scarica: done({ documentId: 'd6', nuovo: true }) });
+      const { body } = await run(tools({}, one.queue).svc, '1/2020');
+      expect(body.esito).toMatch(/^Scaricata: DECRETO-LEGGE 9 gennaio 2020/);
+      expect(one.jobs.map((j) => j.chiave)).toContain(sesto.urn);
+
+      const two = fakeQueue({ risolvi: done({ candidati: [cand({ urn: 'urn:a' }), ...abrogati, sesto] }) });
+      const b2 = (await run(tools({}, two.queue).svc, '1/2020')).body;
+      expect(b2.esito).toMatch(/^Più atti/);
+      expect(b2.candidati).toHaveLength(2);
+      expect(two.jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
+    it('per titolo: candidati, mai download automatico', async () => {
+      const { queue, jobs } = fakeQueue({ risolvi: done({ candidati: [cand(), cand({ urn: 'urn:nir:stato:legge:2000-01-01;1' })] }) });
+      const { svc } = tools({}, queue);
+      const { body } = await run(svc, 'norme in materia ambientale');
+      expect(jobs[0]!.richiesta).toEqual({ titolo: 'norme in materia ambientale' });
+      expect(body.candidati).toHaveLength(2);
+      expect(body.nota).toMatch(/URN/);
+      expect(jobs.map((j) => j.azione)).toEqual(['risolvi']);
+    });
+
+    it('testo libero di oltre 6 parole o con cifre → errore senza chiamate', async () => {
+      const { queue, jobs } = fakeQueue();
+      const { svc } = tools({}, queue);
+      expect((await run(svc, 'la legge che parla dei rifiuti urbani e speciali')).body.error).toMatch(/6 parole/);
+      expect((await run(svc, 'incarico Rossi 12.000 euro')).body.error).toMatch(/cifre/);
+      expect(jobs).toEqual([]);
+    });
+
+    it('gateway giù → messaggio, nessuna attesa oltre il limite', async () => {
+      const { queue } = fakeQueue({ risolvi: { stato: 'errore', esito: { status: 503 }, errore: 'normattiva-gateway non raggiungibile', posizione: null } });
+      const { svc } = tools({}, queue);
+      const t0 = Date.now();
+      const { body } = await run(svc, 'd.lgs. 152/2006');
+      expect(body.error).toBe('Normattiva non raggiungibile: riprova più tardi.');
+      expect(Date.now() - t0).toBeLessThan(1000);
+    });
+
+    it('oltre il tempo di attesa → in coda con posizione', async () => {
+      const { queue } = fakeQueue({ risolvi: done({ candidati: [cand()] }), scarica: { stato: 'in_coda', esito: null, errore: null, posizione: 3 } });
+      const { svc } = tools({}, queue);
+      const { body } = await run(svc, 'd.lgs. 152/2006');
+      expect(body.esito).toBe('In coda, posizione 3: riprova tra qualche minuto.');
+    });
+
+    it('nessun atto con quegli estremi', async () => {
+      const { queue } = fakeQueue({ risolvi: done({ candidati: [] }) });
+      const { svc } = tools({}, queue);
+      expect((await run(svc, 'legge 99999/2020')).body.esito).toMatch(/^Nessun atto/);
+    });
+  });
+
+  describe('norme_elenco con le aree del catalogo', () => {
+    const tuel = LAW_CATALOG.find((e) => e.key === 'tuel')!;
+    const cad = LAW_CATALOG.find((e) => e.key === 'dlgs-82-2005')!;
+
+    it('senza filtri: conteggi per area sotto 1.500 caratteri', async () => {
+      const { svc } = tools({
+        vigentiOverview: vi.fn().mockResolvedValue([
+          { kind: 'legge', urn: tuel.urn },
+          { kind: 'legge', urn: cad.urn },
+          { kind: 'legge', urn: 'urn:nir:stato:legge:2000-01-01;1' },
+          { kind: 'regolamento', urn: null },
+        ]),
+      });
+      const out = await svc.run('norme_elenco', { anche_da_scaricare: true }, medio);
+      expect(out.text.length).toBeLessThan(1500);
+      const body = JSON.parse(out.text);
+      expect(body.aree.find((a: string) => a.startsWith('Ordinamento: 1'))).toBeDefined();
+      expect(body.aree.find((a: string) => a.startsWith('Digitale e privacy'))).toMatch(/^Digitale e privacy: 1 \(\d+ da scaricare\)$/);
+      expect(body).toMatchObject({ altre_leggi: 1, regolamenti: 1, piani: 0 });
+    });
+
+    it('con area: documenti di quell\'area; anche_da_scaricare: voci mancanti marcate', async () => {
+      const listDocuments = vi.fn().mockResolvedValue({ rows: [{ id: 'd1', reference: 'D.Lgs. 82/2005', title: 'CAD', kind: 'legge' }], total: 1 });
+      const { svc } = tools({ listDocuments, vigentiOverview: vi.fn().mockResolvedValue([{ kind: 'legge', urn: cad.urn }]) });
+      const body = JSON.parse((await svc.run('norme_elenco', { area: 'digitale', anche_da_scaricare: true }, medio)).text);
+      const urns = listDocuments.mock.calls[0]![0].urns as string[];
+      expect(urns).toContain(cad.urn);
+      expect(urns.every((u) => LAW_CATALOG.find((e) => e.urn === u)!.aree.includes('digitale'))).toBe(true);
+      expect(body.documenti).toEqual(['d1 | D.Lgs. 82/2005 | CAD']);
+      expect(body.da_scaricare.length).toBeGreaterThan(0);
+      expect(body.da_scaricare.every((r: string) => /^da scaricare \| \S/.test(r))).toBe(true);
+      expect(body.da_scaricare.join('\n')).not.toContain('82/2005');
+    });
+
+    it('area sconosciuta → errore con le aree ammesse', async () => {
+      const { svc } = tools();
+      expect(JSON.parse((await svc.run('norme_elenco', { area: 'pippo' }, medio)).text).error).toMatch(/contabilita/);
+    });
   });
 });

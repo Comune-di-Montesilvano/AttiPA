@@ -22,6 +22,7 @@ export function systemPrompt(today: string, tinnAvailable: boolean): string {
     '  la struttura e gli allegati con norme_indice. Allegati e norme transitorie nella ricerca solo con «includi», se servono.',
     '  Cita sempre estremi e articolo',
     '  (es. «art. 50 del D.Lgs. 31/03/2023, n. 36»). Usa la versione vigente alla data dell\'atto (parametro data).',
+    '  Se una legge statale manca (norme_elenco non la trova), normattiva_scarica con i soli estremi, poi cercala.',
     '  Non citare norme che gli strumenti non hanno restituito. Le leggi vengono da Normattiva (CC BY 4.0):',
     '  indica la fonte; testo non ufficiale, fa fede la Gazzetta Ufficiale.',
     '- Premesse degli atti: estremi di approvazione (atto, numero, data) di bilancio, DUP, PEG, PIAO, statuto, regolamenti',

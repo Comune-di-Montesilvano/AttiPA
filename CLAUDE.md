@@ -186,6 +186,16 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   della conversione (`strip_attachments`) e reso a parte (`render_attachments`): `## Allegato X – titolo`, ogni
   `<doc name="Allegato I.1-art. 3">` un `#### Art. N`, tabelle `### Tabella …`. D.Lgs. 36/2023: 41 allegati, 298
   articoli. TUEL, L. 241/1990, DPR 380/2001 non hanno `<attachments>`.
+- `POST /resolve {urn} | {tipo?, anno, numero} | {titolo}` → `{candidati: [{urn, estremi, titolo, codiceRedaz, dataGU,
+  vigente}]}` via `ricerca/avanzata` (sincrona: `denominazioneAtto`, `annoProvvedimento`, `numeroProvvedimento`,
+  `titoloRicerca`, `classeProvvedimento` 1 senza aggiornamenti / 2 aggiornato / 3 abrogato). Gli abrogati compaiono solo
+  con classe 3 (D.Lgs. 50/2016), `dettaglio-atto-urn` non dice nulla dell'abrogazione: per numero una seconda ricerca
+  con classe 3 imposta `vigente`. Per titolo (≤ 6 parole, ≤ 80 caratteri, classe 2 poi 1, max 5): l'API ordina per
+  data, rilevanza scarsa. Tipi in `TYPE_BY_DENOMINAZIONE` (legge, D.Lgs., D.L., DPR, R.D., costituzionali,
+  luogotenenziali); DM e DPCM non risolvibili per estremi.
+- `POST /updated {dal, al}` (≤ 366 giorni) → `{atti: [{urn, codiceRedaz, dataUltimaModifica}]}` da `ricerca/aggiornati`
+  (verificato 2026-12-01: 49 atti a novembre 2026). Le richieste di `/resolve` e `/updated` passano dallo stesso lock
+  e intervallo di `/fetch` (`_throttled_call`).
 - Una richiesta alla volta, 2 s tra due richieste, timeout di 30 s per chiamata HTTP (mai oltre il tempo rimasto), ZIP max
   100 MB in un solo buffer. Unico servizio
   che esce verso Normattiva; nessuno stato.
@@ -206,10 +216,31 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `CHUNKER_VERSION` (testo uguale: solo UPDATE, embedding conservati). Full-text: indice GIN a espressione
   `to_tsvector('italian', coalesce(heading,'') || ' ' || text)` (`FTS_EXPR` in `norme/search.ts`, stessa espressione).
 - Vigente alla data D: versione `published` con `valid_from <= D` più recente, documento non archiviato.
-- Leggi: `POST /norme/normattiva {ref}` → pubblicata subito, `valid_from` = `dataVigenza` del gateway (inizio della
-  versione vigente; le leggi importate prima del 2026-11-30 hanno il giorno del download). Controllo giornaliero
-  (`NORME_SYNC_HOUR`, default 5, Europe/Rome) e `POST /norme/normattiva/aggiorna`: **confronto per sha256**; testo
-  cambiato con data uguale o anteriore all'ultima versione → quella versione aggiornata, successiva → versione nuova.
+- **Coda Normattiva** (`law_imports`, `law-queue.service.ts`): ogni chiamata al gateway passa da qui, un lavoro alla
+  volta. Azioni `scarica`, `risolvi`, `aggiornati`, `stato`; priorità assistente 0, admin 1, aggiornamento 2,
+  catalogo 3; indice unico parziale `(azione, chiave)` sui lavori attivi (richieste uguali condividono il lavoro, la
+  priorità sale), claim `FOR UPDATE SKIP LOCKED`, 3 tentativi a 1 e 5 minuti di distanza (`retryDelaysS`; errori
+  < 500 subito in `errore`, esito `{status}`), `in_corso` da più di 10 min torna in coda, lavori `fatto` cancellati
+  dopo 30 giorni. Dopo un lavoro dell'assistente il consumatore aspetta 1,5 s il seguito (risolvi → scarica) prima di
+  un lavoro meno urgente.
+- Leggi: `POST /norme/normattiva {ref}` (admin) → lavoro `scarica` e attesa fino a 170 s: 201 con la legge, 202
+  `{stato, posizione}` se ancora in coda. `valid_from` = `dataVigenza` del gateway (inizio della versione vigente).
+  `documents.origine` `catalogo`|`admin`|`assistente`|`aggiornamento`: assistente e admin ripristinano una legge
+  archiviata, catalogo e aggiornamento no; l'aggiornamento non crea leggi.
+- **Catalogo** (`law-catalog.ts`, 106 leggi statali con aree `LAW_AREAS` e tipi di ente): all'avvio le voci mancanti
+  del tipo dell'ente (`app_settings['ente'].tipo`) vanno in coda (origine catalogo). URN verificati con
+  `docker compose cp apps/backend/scripts backend:/app/apps/backend/ && docker compose exec backend node
+  scripts/verify-law-catalog.ts > docs/catalogo-leggi-verifica.md`. Pagina «Catalogo leggi»: `GET /norme/catalogo`
+  (stato per voce, scaricate dall'assistente, contatori), `POST /norme/catalogo/riprova` (admin).
+- **Aggiornamento giornaliero** (`NORME_SYNC_HOUR`, default 5, Europe/Rome): lavoro `aggiornati` dal cursore
+  `app_settings['norme.aggiornamento'].ultimoControllo` − 2 giorni a oggi, poi `scarica` solo delle leggi nell'elenco
+  (per URN o `source_meta.codiceRedaz`); cursore avanzato se non restano errori temporanei (un 4xx, atto sparito,
+  non lo blocca); senza cursore → oggi, nessuna chiamata; fermo da oltre 360 giorni → tutte le leggi.
+  `POST /norme/normattiva/aggiorna` (admin) → 202 `{leggi}` e controllo di tutte le leggi in background. Confronto per sha256: testo cambiato con data uguale o anteriore all'ultima versione → quella versione
+  aggiornata, successiva → versione nuova.
+- **Abrogazioni**: domenica alle `NORME_SYNC_HOUR`:30 un lavoro `stato` per legge (`/resolve` per URN): abrogata →
+  `documents.abrogata_dal` (fuori da ricerca, articoli ed elenco, `VIGENTI`), di nuovo vigente → NULL, nessun
+  candidato → invariata.
 - Regolamenti: `POST /norme/upload` (docgen → bozza), `PUT /norme/versioni/:id`, `POST …/pubblica` (serve `validFrom`;
   una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori.
 - Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint) **in coda nel processo** dopo la pubblicazione,
@@ -229,7 +260,14 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   le parole non ci sono, JSON mai oltre `maxChars` (risultati tolti dal fondo); `norme_articolo {documento,
   articolo, allegato?, comma?, parte?, data?}` → articolo intero se entra, altrimenti elenco dei commi, un comma o
   pezzi (`parte`); `norme_indice {documento, sezione?}` → struttura con numero di articoli (< 2.000 caratteri
-  senza sezione); `norme_elenco {testo?, tipo?, pagina?}` → `id | estremi | titolo`, 25 per pagina.
+  senza sezione); `norme_elenco {testo?, tipo?, area?, anche_da_scaricare?, pagina?}` → senza filtri conteggi per
+  area del catalogo (< 1.500 caratteri), altrimenti `id | estremi | titolo`, 25 per pagina, più le voci del catalogo
+  «da scaricare»; `normattiva_scarica {estremi}` (unico strumento che scrive, MCP `readOnlyHint: false`): estremi
+  (`estremi.ts`: «d.lgs. 152/2006», «legge 7 agosto 1990, n. 241», URN; DM/DPCM → errore) o ≤ 6 parole del titolo
+  senza cifre → `risolvi` → un solo candidato vigente → `scarica`, risposta entro 60 s (scaricata, già presente, più
+  atti, abrogato, candidati per titolo senza download, in coda con posizione, Normattiva non raggiungibile). Verso
+  Normattiva solo estremi o parole del titolo, mai testo della pratica. Nella ricerca le leggi con origine
+  `assistente` pesano 0,8 (`ORIGIN_WEIGHT`, `reweigh` dopo RRF).
 - Profilo di contesto (`ContextProfile` in shared-types: preset `piccolo`/`medio`/`grande`/`personalizzato`,
   `maxChars`, `results`, `excerptChars`, `perDocument`, `meaningOnly`, limiti `CONTEXT_LIMITS`): admin in
   `app_settings['assistente.contesto']` (`GET/PUT /assistant/impostazioni`, pagina «Impostazioni assistente»),

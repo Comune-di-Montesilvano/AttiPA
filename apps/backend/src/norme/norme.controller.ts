@@ -11,18 +11,22 @@ import {
   Put,
   Query,
   Request,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import type {
   JwtOperatorPayload,
   NormaDetail,
   NormaDraft,
   NormaPublishResult,
+  NormaQueued,
   NormaSearchResult,
   NormaSummary,
-  NormaSyncResult,
+  CatalogResponse,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import type { ChunkScope } from './chunks.js';
@@ -56,6 +60,19 @@ export class NormeController {
     return this.norme.version(id);
   }
 
+  /** Catalogo leggi per il tipo di ente: stato dei download (lettura per tutti). */
+  @Get('catalogo')
+  catalog(): Promise<CatalogResponse> {
+    return this.norme.catalogStatus();
+  }
+
+  @Post('catalogo/riprova')
+  @Roles('admin')
+  @HttpCode(HttpStatus.OK)
+  retryCatalog(): Promise<{ rimessi: number }> {
+    return this.norme.retryCatalog();
+  }
+
   @Get(':id')
   detail(@Param('id', new ParseUUIDPipe()) id: string, @Query() q: DateQuery, @Request() req: Req): Promise<NormaDetail> {
     return this.norme.detail(req.user, id, q.data);
@@ -63,15 +80,21 @@ export class NormeController {
 
   @Post('normattiva')
   @Roles('admin')
-  addNormattiva(@Body() dto: NormattivaDto, @Request() req: Req): Promise<NormaDetail> {
-    return this.norme.addNormattiva(req.user, dto.ref, dto.reference);
+  async addNormattiva(@Body() dto: NormattivaDto, @Request() req: Req, @Res({ passthrough: true }) res: Response): Promise<NormaDetail | NormaQueued> {
+    const out = await this.norme.addNormattiva(req.user, dto.ref, dto.reference);
+    // Ancora in coda: 202, il download prosegue e la legge comparirà nell'elenco.
+    if ('stato' in out) res.status(HttpStatus.ACCEPTED);
+    return out;
   }
 
   @Post('normattiva/aggiorna')
   @Roles('admin')
-  sync(): Promise<NormaSyncResult> {
-    return this.norme.syncNormattiva();
+  @HttpCode(HttpStatus.ACCEPTED)
+  syncNormattiva(): Promise<NormaSyncStarted> {
+    // Controllo completo in background: con il catalogo dura ore, la pagina Catalogo leggi ne mostra l'avanzamento.
+    return this.norme.startFullSync();
   }
+
 
   @Post('upload')
   @Roles('admin')

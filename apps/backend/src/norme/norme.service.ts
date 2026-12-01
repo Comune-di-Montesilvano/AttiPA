@@ -2,10 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
   type OnApplicationShutdown,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -22,6 +26,12 @@ import type {
   NormaSummary,
   NormaSyncResult,
   NormaVersionInfo,
+  NormaQueued,
+  EnteTipo,
+  LawCatalogEntry,
+  CatalogLaw,
+  CatalogResponse,
+  NormaSyncStarted,
 } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
 import { Document } from '../entities/document.entity.js';
@@ -30,11 +40,16 @@ import { DocumentVersion } from '../entities/document-version.entity.js';
 import { LlmService } from '../llm/llm.service.js';
 import { CHUNKER_VERSION, chunkMarkdown, type ChunkScope } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
-import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
+import { NormattivaClient, type NormattivaText, type NormattivaUpdated } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
-import { CANDIDATES, FTS_EXPR, rrf } from './search.js';
+import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, reweigh, rrf } from './search.js';
+import { LAW_CATALOG, catalogByUrn, catalogFor } from './law-catalog.js';
+import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
+import type { LawJobOrigin } from '../entities/law-import.entity.js';
+import { ENTE_KEY } from '../fonti/fonti.service.js';
 import { outline, type OutlineNode } from './outline.js';
+import { stripVig } from './estremi.js';
 
 /** File caricato (multer, in memoria). */
 export interface UploadedDoc {
@@ -48,6 +63,43 @@ const INSERT_BATCH = 500;
 const EXCLUDABLE = ['allegato', 'transitorie'] as const;
 /** Documenti elencati in «trovato anche in». */
 const ALSO_IN = 5;
+/** Cursore dell'aggiornamento giornaliero in app_settings: `{ ultimoControllo: 'AAAA-MM-GG' }`. */
+export const UPDATE_CURSOR_KEY = 'norme.aggiornamento';
+/** Oltre (≈ 12 mesi, limite dell'elenco degli aggiornati) si riscaricano tutte le leggi. */
+const AGGIORNAMENTO_MAX_GIORNI = 360;
+const AGGIORNAMENTO_SOVRAPPOSIZIONE = 2;
+/** Attesa di un lavoro dell'aggiornamento: la coda può avere davanti un catalogo intero. */
+const SYNC_WAIT_MS = 6 * 3600 * 1000;
+const DAY_MS = 86_400_000;
+const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY_MS);
+/** Attesa massima dell'admin che aggiunge una legge: il download in corso (≤ 150 s) più il suo. */
+const ADMIN_WAIT_MS = 170_000;
+const PERMALINK_RE = /^https:\/\/(?:www\.)?normattiva\.it\/uri-res\/N2Ls\?/i;
+const LAW_URN_RE = /^urn:nir:[a-z.]+:[a-z.]+:\d{4}-\d{2}-\d{2};\d+[a-z]*$/;
+
+/** URN normalizzato di un riferimento (URN o permalink, senza `!vig=`); null se non è un URN semplice. */
+export function lawKey(ref: string): string | null {
+  const urn = stripVig(ref.trim().replace(PERMALINK_RE, '')).toLowerCase();
+  return LAW_URN_RE.test(urn) ? urn : null;
+}
+
+/** Errore di un lavoro della coda con il codice HTTP originale (409, 404…). */
+function jobError(s: LawJobStatus): HttpException {
+  const msg = s.errore ?? 'Download non riuscito';
+  switch (s.esito?.['status']) {
+    case 400:
+      return new BadRequestException(msg);
+    case 404:
+      return new NotFoundException(msg);
+    case 409:
+      return new ConflictException(msg);
+    case 422:
+      return new UnprocessableEntityException(msg);
+    default:
+      return new ServiceUnavailableException(msg);
+  }
+}
 /** Righe per pagina dell'elenco dei documenti per il modello. */
 export const LIST_PAGE = 25;
 
@@ -81,7 +133,7 @@ const titleOf = (md: string): string | undefined => /^#\s+(.+?)\s*$/m.exec(md)?.
 const VIGENTI = `
   SELECT DISTINCT ON (v.document_id) v.id, v.document_id, v.valid_from::text AS valid_from
   FROM document_versions v JOIN documents d ON d.id = v.document_id
-  WHERE v.status = 'published' AND v.valid_from <= $1::date AND d.archived_at IS NULL
+  WHERE v.status = 'published' AND v.valid_from <= $1::date AND d.archived_at IS NULL AND d.abrogata_dal IS NULL
   ORDER BY v.document_id, v.valid_from DESC`;
 
 interface SummaryRow {
@@ -106,7 +158,7 @@ const toSummary = (r: SummaryRow): NormaSummary => ({
 });
 
 @Injectable()
-export class NormeService implements OnApplicationShutdown {
+export class NormeService implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('NormeService');
   /** Embedding in coda, uno alla volta: una pubblicazione non aspetta il modello. */
   private queue: Promise<void> = Promise.resolve();
@@ -119,8 +171,23 @@ export class NormeService implements OnApplicationShutdown {
     private readonly normattiva: NormattivaClient,
     private readonly llm: LlmService,
     config: ConfigService<AppConfiguration, true>,
+    private readonly lawQueue: LawQueueService,
   ) {
     this.queryEmbedTimeoutMs = config.get('norme', { infer: true }).queryEmbedTimeoutMs;
+  }
+
+  onModuleInit(): void {
+    this.lawQueue.register('aggiornati', async (job) => {
+      const r = job.richiesta ?? {};
+      return { atti: (await this.normattiva.updated(String(r['dal']), String(r['al']))).atti };
+    });
+    this.lawQueue.register('risolvi', async (job) => ({ candidati: (await this.normattiva.resolve(job.richiesta ?? {})).candidati }));
+    this.lawQueue.register('stato', (job) => this.checkRepeal(String(job.richiesta?.['urn'] ?? job.chiave)));
+    this.lawQueue.register('scarica', async (job) => {
+      const r = job.richiesta ?? {};
+      const reference = typeof r['reference'] === 'string' ? r['reference'] : undefined;
+      return { ...(await this.importLaw(String(r['ref'] ?? job.chiave), job.origine, job.richiestoDa ?? 'normattiva', reference)) };
+    });
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -277,7 +344,7 @@ export class NormeService implements OnApplicationShutdown {
     if (ranked.length === 0) return { hits: [], excluded, alsoIn: [] };
     const rows = (await this.ds.query(
       `SELECT c.id, c.heading, c.article, c.text, c.scope, c.annex, c.version_id, v.valid_from::text AS valid_from,
-         d.id AS document_id, d.title, d.reference, d.kind, d.source
+         d.id AS document_id, d.title, d.reference, d.kind, d.source, d.origine
        FROM document_chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id
        WHERE c.id = ANY($1::uuid[])`,
       [ranked.map((r) => r.id)],
@@ -295,15 +362,17 @@ export class NormeService implements OnApplicationShutdown {
       reference: string;
       kind: DocumentKind;
       source: 'normattiva' | 'upload';
+      origine: string | null;
     }[];
     const byId = new Map(rows.map((r) => [r.id, r]));
+    const ordered = reweigh(ranked, (id) => (byId.get(id)?.origine === 'assistente' ? ORIGIN_WEIGHT.assistente : 1));
     const perDocument = opts.perDocument ?? Infinity;
     const meaningOnly = opts.meaningOnly ?? Infinity;
     const shown = new Map<string, number>();
     const overflow = new Map<string, number>();
     let meaningShown = 0;
     const hits: NormaSearchHit[] = [];
-    for (const { id, score } of ranked) {
+    for (const { id, score } of ordered) {
       const r = byId.get(id);
       if (!r) continue;
       const words = byText.has(id);
@@ -434,21 +503,38 @@ export class NormeService implements OnApplicationShutdown {
   }
 
   /** Documenti vigenti oggi, LIST_PAGE per pagina, per tipo e titolo; `testo` su titolo ed estremi. */
-  async listDocuments(opts: { testo?: string; tipo?: DocumentKind; pagina: number }): Promise<{
+  async listDocuments(opts: { testo?: string; tipo?: DocumentKind; pagina: number; urns?: string[] }): Promise<{
     rows: { id: string; reference: string; title: string; kind: DocumentKind }[];
     total: number;
   }> {
     const like = opts.testo?.trim() ? `%${opts.testo.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
     const where = `FROM documents d JOIN vig ON vig.document_id = d.id
-       WHERE ($2::varchar IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.title ILIKE $3 OR d.reference ILIKE $3)`;
-    const params = [todayRome(), opts.tipo ?? null, like];
+       WHERE ($2::varchar IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.title ILIKE $3 OR d.reference ILIKE $3)
+         AND ($4::text[] IS NULL OR lower(d.normattiva_urn) = ANY($4))`;
+    const params = [todayRome(), opts.tipo ?? null, like, opts.urns ? opts.urns.map((u) => u.toLowerCase()) : null];
     const [{ n }] = (await this.ds.query(`WITH vig AS (${VIGENTI}) SELECT count(*)::int AS n ${where}`, params)) as { n: number }[];
     const rows = (await this.ds.query(
       `WITH vig AS (${VIGENTI}) SELECT d.id, d.reference, d.title, d.kind ${where}
-       ORDER BY d.kind, d.title, d.id LIMIT ${LIST_PAGE} OFFSET $4`,
+       ORDER BY d.kind, d.title, d.id LIMIT ${LIST_PAGE} OFFSET $5`,
       [...params, (Math.max(1, opts.pagina) - 1) * LIST_PAGE],
     )) as { id: string; reference: string; title: string; kind: DocumentKind }[];
     return { rows, total: n };
+  }
+
+  /** Documento Normattiva con questo URN (anche archiviato), null se assente. */
+  async lawByUrn(urn: string): Promise<{ id: string; reference: string; title: string; archived: boolean } | null> {
+    const [row] = (await this.ds.query(
+      `SELECT id, reference, title, archived_at IS NOT NULL AS archived FROM documents WHERE lower(normattiva_urn) = lower($1) LIMIT 1`,
+      [urn],
+    )) as { id: string; reference: string; title: string; archived: boolean }[];
+    return row ?? null;
+  }
+
+  /** Documenti vigenti oggi: tipo e URN (per i conteggi del catalogo in norme_elenco). */
+  async vigentiOverview(): Promise<{ kind: DocumentKind; urn: string | null }[]> {
+    return (await this.ds.query(`WITH vig AS (${VIGENTI}) SELECT d.kind, d.normattiva_urn AS urn FROM documents d JOIN vig ON vig.document_id = d.id`, [
+      todayRome(),
+    ])) as { kind: DocumentKind; urn: string | null }[];
   }
 
   /**
@@ -471,19 +557,62 @@ export class NormeService implements OnApplicationShutdown {
 
   // ---------------------------------------------------------------- Normattiva
 
-  /** Legge dal suo URN: testo vigente oggi, pubblicato subito. */
-  async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail> {
-    const text = await this.normattiva.fetch(ref);
-    const docs = this.ds.getRepository(Document);
-    const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
+  /**
+   * Legge dal suo URN, scaricata tramite la coda: testo vigente oggi, pubblicato subito. Ancora in coda
+   * dopo ADMIN_WAIT_MS → stato e posizione (il download prosegue).
+   */
+  async addNormattiva(user: JwtOperatorPayload, ref: string, reference?: string): Promise<NormaDetail | NormaQueued> {
+    const key = lawKey(ref);
+    const existing = key ? await this.ds.getRepository(Document).findOne({ where: { normattivaUrn: key } }) : null;
     if (existing && !existing.archivedAt) throw new ConflictException('Legge già presente');
-    if (existing) {
-      // Archiviata: torna visibile con il testo di oggi (versione nuova se è cambiato). Un permalink con
-      // `!vig=` restituisce un testo passato: si scarica di nuovo il vigente, altrimenti sostituirebbe quello di oggi.
-      await docs.update(existing.id, { archivedAt: null });
-      await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
-      return this.detail(user, existing.id);
+    const id = await this.lawQueue.enqueue({
+      azione: 'scarica',
+      chiave: key ?? ref.trim(),
+      richiesta: { ref, ...(reference ? { reference } : {}) },
+      origine: 'admin',
+      richiestoDa: user.username,
+    });
+    const s = await this.lawQueue.wait(id, ADMIN_WAIT_MS);
+    if (s.stato === 'fatto') return this.detail(user, String(s.esito?.['documentId']));
+    if (s.stato === 'errore') throw jobError(s);
+    return { stato: s.stato, posizione: s.posizione };
+  }
+
+  /**
+   * Gestore dei lavori `scarica`: crea la legge o la aggiorna. Una legge archiviata torna visibile solo se la
+   * chiede qualcuno (admin, assistente), mai dal catalogo o dall'aggiornamento; l'aggiornamento non crea leggi.
+   */
+  async importLaw(
+    ref: string,
+    origine: LawJobOrigin,
+    by: string,
+    reference?: string,
+  ): Promise<{ documentId: string | null; nuovo: boolean; aggiornato: boolean }> {
+    const docs = this.ds.getRepository(Document);
+    const passive = origine === 'catalogo' || origine === 'aggiornamento';
+    const none = { documentId: null, nuovo: false, aggiornato: false };
+    const key = lawKey(ref);
+    if (key) {
+      // Prima del download: niente chiamate inutili a Normattiva.
+      const pre = await docs.findOne({ where: { normattivaUrn: key } });
+      if (pre?.archivedAt && passive) return { documentId: pre.id, nuovo: false, aggiornato: false };
+      if (pre && !pre.archivedAt && origine === 'admin') throw new ConflictException('Legge già presente');
+      if (!pre && origine === 'aggiornamento') return none;
     }
+    const text = await this.normattiva.fetch(ref);
+    const existing = await docs.findOne({ where: { normattivaUrn: text.urn } });
+    if (existing) {
+      if (existing.archivedAt) {
+        if (passive) return { documentId: existing.id, nuovo: false, aggiornato: false };
+        await docs.update(existing.id, { archivedAt: null });
+      } else if (origine === 'admin') {
+        throw new ConflictException('Legge già presente');
+      }
+      // Un permalink con `!vig=` restituisce un testo passato: si riscarica il vigente.
+      const aggiornato = await this.syncLaw(existing, /!vig=\d/i.test(ref) ? undefined : text);
+      return { documentId: existing.id, nuovo: false, aggiornato };
+    }
+    if (origine === 'aggiornamento') return none;
     const id = randomUUID();
     let versionId = '';
     try {
@@ -496,17 +625,93 @@ export class NormeService implements OnApplicationShutdown {
           source: 'normattiva',
           normattivaUrn: text.urn,
           owner: null,
-          createdBy: user.username,
+          createdBy: by,
           archivedAt: null,
+          origine: catalogByUrn(text.urn) ? 'catalogo' : origine,
+          abrogataDal: null,
         });
-        versionId = await this.insertNormattivaVersion(em, id, text, user.username);
+        versionId = await this.insertNormattivaVersion(em, id, text, by);
       });
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException('Legge già presente');
       throw e;
     }
     this.enqueue([versionId]);
-    return this.detail(user, id);
+    return { documentId: id, nuovo: true, aggiornato: false };
+  }
+
+  /** Voci del catalogo per il tipo dell'ente senza documento (archiviate comprese) messe in coda. */
+  /** Pagina «Catalogo leggi»: stato di ogni voce per il tipo di ente, leggi chieste dall'assistente, coda. */
+  async catalogStatus(): Promise<CatalogResponse> {
+    const tipo = (await this.enteTipo()) ?? null;
+    const voci = tipo ? catalogFor(tipo) : [...LAW_CATALOG];
+    const urns = voci.map((v) => v.urn.toLowerCase());
+    const docs = (await this.ds.query(
+      `SELECT id, lower(normattiva_urn) AS urn, archived_at IS NOT NULL AS archived, abrogata_dal IS NOT NULL AS abrogata
+       FROM documents WHERE lower(normattiva_urn) = ANY($1)`,
+      [urns],
+    )) as { id: string; urn: string; archived: boolean; abrogata: boolean }[];
+    const jobs = (await this.ds.query(
+      `SELECT DISTINCT ON (lower(chiave)) lower(chiave) AS urn, stato, ultimo_errore
+       FROM law_imports WHERE azione = 'scarica' AND lower(chiave) = ANY($1) ORDER BY lower(chiave), creato DESC`,
+      [urns],
+    )) as { urn: string; stato: string; ultimo_errore: string | null }[];
+    const docBy = new Map(docs.map((d) => [d.urn, d]));
+    const jobBy = new Map(jobs.map((j) => [j.urn, j]));
+    const status = (urn: string): Pick<CatalogLaw, 'stato' | 'errore' | 'documentId'> => {
+      const d = docBy.get(urn);
+      const j = jobBy.get(urn);
+      if (d && !d.archived) return { stato: d.abrogata ? 'abrogata' : 'presente', errore: null, documentId: d.id };
+      if (j && (j.stato === 'in_coda' || j.stato === 'in_corso')) return { stato: j.stato, errore: null, documentId: d?.id ?? null };
+      if (d) return { stato: 'archiviata', errore: null, documentId: d.id };
+      if (j?.stato === 'errore') return { stato: 'errore', errore: j.ultimo_errore, documentId: null };
+      return { stato: 'mancante', errore: null, documentId: null };
+    };
+    const assistant = (await this.ds.query(
+      `SELECT id, reference, title, created_at FROM documents WHERE origine = 'assistente' AND archived_at IS NULL ORDER BY created_at DESC`,
+    )) as { id: string; reference: string; title: string; created_at: Date }[];
+    return {
+      enteTipo: tipo,
+      voci: voci.map((v) => ({ key: v.key, estremi: v.estremi, titolo: v.titolo, aree: v.aree, urn: v.urn, ...status(v.urn.toLowerCase()) })),
+      scaricateDallAssistente: assistant.map((d) => ({
+        documentId: d.id,
+        estremi: d.reference,
+        titolo: d.title,
+        creato: new Date(d.created_at).toISOString(),
+      })),
+      coda: await this.lawQueue.summary(),
+    };
+  }
+
+  /** «Riprova errori» della pagina catalogo: rimette in coda i download non riusciti. */
+  async retryCatalog(): Promise<{ rimessi: number }> {
+    return { rimessi: await this.lawQueue.retryErrors() };
+  }
+
+  /** Catalogo per il tipo di ente configurato; tutto il catalogo se il tipo non è impostato. */
+  async catalogForEnte(): Promise<LawCatalogEntry[]> {
+    const tipo = await this.enteTipo();
+    return tipo ? catalogFor(tipo) : [...LAW_CATALOG];
+  }
+
+  private async enteTipo(): Promise<EnteTipo | undefined> {
+    const [row] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [ENTE_KEY])) as { value: { tipo?: EnteTipo } | null }[];
+    return row?.value?.tipo;
+  }
+
+  async enqueueCatalog(): Promise<number> {
+    const tipo = await this.enteTipo();
+    if (!tipo) return 0;
+    const have = new Set(
+      ((await this.ds.query(`SELECT normattiva_urn FROM documents WHERE normattiva_urn IS NOT NULL`)) as { normattiva_urn: string }[]).map(
+        (r) => r.normattiva_urn,
+      ),
+    );
+    const missing = catalogFor(tipo).filter((e) => !have.has(e.urn));
+    for (const e of missing) {
+      await this.lawQueue.enqueue({ azione: 'scarica', chiave: e.urn, richiesta: { ref: e.urn }, origine: 'catalogo', richiestoDa: 'catalogo' });
+    }
+    return missing.length;
   }
 
   private async insertNormattivaVersion(em: EntityManager, documentId: string, t: NormattivaText, by: string): Promise<string> {
@@ -535,25 +740,121 @@ export class NormeService implements OnApplicationShutdown {
   }
 
   /**
-   * Controlla ogni legge su Normattiva. Testo cambiato (sha256) → versione nuova dalla data di
-   * vigenza restituita (inizio della versione vigente); data uguale o anteriore all'ultima versione →
-   * quella versione si aggiorna (le leggi importate dal vecchio link `caricaAKN` hanno come data il
-   * giorno del download: una versione nuova più vecchia resterebbe coperta).
+   * Aggiornamento giornaliero (spec §6): elenco degli atti modificati su Normattiva dall'ultimo controllo
+   * riuscito (2 giorni di sovrapposizione) e download, tramite la coda, delle sole leggi presenti nell'elenco.
+   * Senza cursore si parte da oggi; cursore fermo da più di AGGIORNAMENTO_MAX_GIORNI → tutte le leggi.
+   * Il cursore avanza solo se l'elenco e tutti i download sono riusciti. `tutte` (pulsante dell'admin):
+   * tutte le leggi, senza elenco.
    */
-  async syncNormattiva(): Promise<NormaSyncResult> {
-    const laws = await this.ds.getRepository(Document).find({ where: { source: 'normattiva', archivedAt: IsNull() }, order: { title: 'ASC' } });
+  async syncNormattiva(opts: { tutte?: boolean } = {}): Promise<NormaSyncResult> {
+    const today = todayRome();
     const result: NormaSyncResult = { checked: 0, updated: 0, errors: [] };
-    for (const doc of laws.filter((d) => d.normattivaUrn)) {
+    const [row] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [UPDATE_CURSOR_KEY])) as {
+      value: { ultimoControllo?: string } | null;
+    }[];
+    const last = row?.value?.ultimoControllo;
+    if (!last && !opts.tutte) {
+      await this.saveCursor(today);
+      return result;
+    }
+    const laws = (await this.ds.query(
+      `SELECT d.id, d.title, d.normattiva_urn AS urn,
+         (SELECT v.source_meta->>'codiceRedaz' FROM document_versions v WHERE v.document_id = d.id AND v.status = 'published'
+          ORDER BY v.valid_from DESC NULLS LAST LIMIT 1) AS codice
+       FROM documents d
+       WHERE d.source = 'normattiva' AND d.normattiva_urn IS NOT NULL AND d.archived_at IS NULL AND d.abrogata_dal IS NULL
+       ORDER BY d.title`,
+    )) as { id: string; title: string; urn: string; codice: string | null }[];
+    let targets = laws;
+    if (!opts.tutte && last && daysBetween(last, today) <= AGGIORNAMENTO_MAX_GIORNI) {
+      const dal = addDays(last, -AGGIORNAMENTO_SOVRAPPOSIZIONE);
+      const id = await this.lawQueue.enqueue({ azione: 'aggiornati', chiave: `${dal}..${today}`, richiesta: { dal, al: today }, origine: 'aggiornamento' });
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato !== 'fatto') {
+        result.errors.push({ title: 'Elenco degli atti aggiornati', error: s.errore ?? 'Normattiva non ha risposto in tempo' });
+        return result;
+      }
+      const atti = (s.esito?.['atti'] ?? []) as NormattivaUpdated[];
+      const urns = new Set(atti.map((a) => a.urn).filter(Boolean));
+      const codes = new Set(atti.map((a) => a.codiceRedaz).filter(Boolean));
+      targets = laws.filter((l) => urns.has(l.urn) || (l.codice !== null && codes.has(l.codice)));
+    }
+    const jobs = await Promise.all(
+      targets.map(async (l) => ({
+        law: l,
+        id: await this.lawQueue.enqueue({ azione: 'scarica', chiave: l.urn, richiesta: { ref: l.urn }, origine: 'aggiornamento', richiestoDa: 'normattiva' }),
+      })),
+    );
+    let transient = 0;
+    for (const { law, id } of jobs) {
       result.checked++;
-      try {
-        if (await this.syncLaw(doc)) result.updated++;
-      } catch (e) {
-        const error = e instanceof Error ? e.message : String(e);
-        this.log.warn(`Aggiornamento di «${doc.title}» non riuscito: ${error}`);
-        result.errors.push({ title: doc.title, error });
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato === 'fatto') {
+        if (s.esito?.['aggiornato']) result.updated++;
+      } else {
+        const error = s.errore ?? 'download non concluso';
+        this.log.warn(`Aggiornamento di «${law.title}» non riuscito: ${error}`);
+        result.errors.push({ title: law.title, error });
+        // 4xx (atto sparito o cambiato su Normattiva): riprovare domani non serve, il cursore può avanzare.
+        const status = Number(s.esito?.['status']);
+        if (!(s.stato === 'errore' && status >= 400 && status < 500)) transient++;
       }
     }
+    if (!transient) await this.saveCursor(today);
     return result;
+  }
+
+  /** Giro completo avviato da «Aggiorna ora» (admin): in background, l'avanzamento si vede nel Catalogo leggi. */
+  lastFullSync: Promise<NormaSyncResult | null> = Promise.resolve(null);
+
+  async startFullSync(): Promise<NormaSyncStarted> {
+    const [{ n }] = (await this.ds.query(
+      `SELECT count(*)::int AS n FROM documents
+       WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL AND abrogata_dal IS NULL`,
+    )) as { n: number }[];
+    this.lastFullSync = this.syncNormattiva({ tutte: true }).catch((e: unknown) => {
+      this.log.error(`Aggiornamento completo non riuscito: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    });
+    return { leggi: n };
+  }
+
+  /** Controllo settimanale delle abrogazioni: un lavoro `stato` per legge Normattiva presente. */
+  async checkRepeals(): Promise<{ controllate: number; abrogate: number }> {
+    const laws = (await this.ds.query(
+      `SELECT id, normattiva_urn AS urn FROM documents WHERE source = 'normattiva' AND normattiva_urn IS NOT NULL AND archived_at IS NULL`,
+    )) as { id: string; urn: string }[];
+    const ids = await Promise.all(
+      laws.map((l) => this.lawQueue.enqueue({ azione: 'stato', chiave: l.urn, richiesta: { urn: l.urn }, origine: 'aggiornamento', richiestoDa: 'normattiva' })),
+    );
+    let abrogate = 0;
+    for (const id of ids) {
+      const s = await this.lawQueue.wait(id, SYNC_WAIT_MS);
+      if (s.stato === 'fatto' && s.esito?.['vigente'] === false) abrogate++;
+    }
+    return { controllate: laws.length, abrogate };
+  }
+
+  /** Gestore dei lavori `stato`: abrogata su Normattiva → `abrogata_dal`; di nuovo vigente → visibile. */
+  private async checkRepeal(urn: string): Promise<{ vigente: boolean }> {
+    const { candidati } = await this.normattiva.resolve({ urn });
+    const same = candidati.find((c) => c.urn === urn);
+    if (!same) throw new NotFoundException('atto non trovato su Normattiva: stato invariato');
+    await this.ds.query(
+      same.vigente
+        ? `UPDATE documents SET abrogata_dal = NULL WHERE normattiva_urn = $1 AND abrogata_dal IS NOT NULL`
+        : `UPDATE documents SET abrogata_dal = $2 WHERE normattiva_urn = $1 AND abrogata_dal IS NULL`,
+      same.vigente ? [urn] : [urn, todayRome()],
+    );
+    return { vigente: same.vigente };
+  }
+
+  private async saveCursor(day: string): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO app_settings (key, value, updated_by) VALUES ($1, $2, 'normattiva')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [UPDATE_CURSOR_KEY, JSON.stringify({ ultimoControllo: day })],
+    );
   }
 
   private async syncLaw(doc: Document, fetched?: NormattivaText): Promise<boolean> {
@@ -603,6 +904,8 @@ export class NormeService implements OnApplicationShutdown {
           createdBy: user.username,
           createdAt: new Date(),
           archivedAt: null,
+          origine: null,
+          abrogataDal: null,
         };
         await em.insert(Document, doc);
       }

@@ -38,3 +38,42 @@ def fetch(req: FetchRequest):
     except source.FetchError as e:
         log.warning('fetch %s non riuscito: %s', req.ref, e)
         raise HTTPException(status_code=502, detail='Normattiva non raggiungibile o atto non trovato') from e
+
+
+class ResolveRequest(BaseModel):
+    urn: str | None = Field(default=None, max_length=255)
+    tipo: str | None = Field(default=None, max_length=64)
+    anno: int | None = None
+    numero: str | None = Field(default=None, max_length=12)
+    titolo: str | None = Field(default=None, max_length=80)
+
+
+class UpdatedRequest(BaseModel):
+    dal: datetime.date
+    al: datetime.date
+
+
+def _guard(call, what):
+    try:
+        return call()
+    except source.DateError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except source.Busy as e:
+        raise HTTPException(status_code=503, detail='un altro download da Normattiva è in corso: riprovare') from e
+    except source.FetchError as e:
+        log.warning('%s non riuscito: %s', what, e)
+        raise HTTPException(status_code=502, detail='Normattiva non raggiungibile') from e
+
+
+@app.post('/resolve')
+def resolve(req: ResolveRequest):
+    """Atti per URN, tipo/anno/numero o parole del titolo, con l'indicazione se sono vigenti."""
+    return {'candidati': _guard(lambda: source.resolve(**req.model_dump()), 'resolve')}
+
+
+@app.post('/updated')
+def updated(req: UpdatedRequest):
+    """Atti modificati su Normattiva tra due date (al massimo 366 giorni)."""
+    return {'atti': _guard(lambda: source.updated(req.dal.isoformat(), req.al.isoformat()), 'updated')}
