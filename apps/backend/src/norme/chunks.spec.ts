@@ -77,6 +77,15 @@ describe('chunkMarkdown', () => {
       ]);
     });
 
+    it('etichetta di allegato con spazi (codice civile) fino a « – », al massimo 32 caratteri', () => {
+      const md =
+        '# R.D.\n\n## Allegato CODICE CIVILE\n\n#### Art. 314/2\n\nTesto.\n\n## Allegato Disposizioni sulla legge in generale – Preleggi\n\n#### Art. 1\n\nFonti.';
+      expect(one(md)).toEqual([
+        { heading: 'Allegato CODICE CIVILE › Art. 314/2', article: '314/2', scope: 'allegato', annex: 'CODICE CIVILE' },
+        { heading: 'Allegato Disposizioni sulla legge in generale – Preleggi › Art. 1', article: '1', scope: 'allegato', annex: 'Disposizioni sulla legge in gene' },
+      ]);
+    });
+
     it('allegato senza etichetta sotto una parte (TUEL, tabella)', () => {
       const md = '# TUEL\n\n## PARTE III DISPOSIZIONI TRANSITORIE\n\n### Allegato\n\nTabella A Valori.';
       expect(one(md)).toEqual([{ heading: 'Allegato', article: null, scope: 'allegato', annex: '' }]);

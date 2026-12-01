@@ -22,7 +22,7 @@ export type ChunkScope = NormaScope;
 export const CHUNK_SCOPES: readonly ChunkScope[] = ['corpo', 'allegato', 'transitorie', 'abrogato'];
 
 /** Da aumentare quando cambiano le regole: all'avvio i passaggi esistenti vengono rifatti. */
-export const CHUNKER_VERSION = 2;
+export const CHUNKER_VERSION = 3;
 
 /** Caratteri massimi di un chunk (ordine di grandezza di un contesto di embedding comodo). */
 export const MAX_CHUNK = 2000;
@@ -31,7 +31,15 @@ const HEADING_RE = /^(#{1,4})\s+(.+?)\s*$/;
 const ARTICLE_RE = /^Art\.\s+(\S+)/;
 const SEP = ' › ';
 /** Titolo di un allegato: «Allegato II.14 – …»; gruppo 1 = etichetta. */
-export const ANNEX_HEADING_RE = /^Allegato\b\s*([^\s–—]*)/i;
+export const ANNEX_HEADING_RE = /^Allegato\b\s*(.*?)(?:\s+[–—]\s.*)?$/i;
+/** Massimo della colonna `document_chunks.annex`. */
+const ANNEX_MAX = 32;
+
+/** Etichetta da un titolo «Allegato X – titolo» («I.1», «CODICE CIVILE», «» se assente); null se non è un allegato. */
+export function annexLabel(title: string): string | null {
+  const m = ANNEX_HEADING_RE.exec(title);
+  return m ? (m[1] ?? '').trim().slice(0, ANNEX_MAX).trimEnd() : null;
+}
 const TRANSITORY_RE = /\b(disposizion[ei]|norm[ae])\s+(transitori|finali)|\babrogazion|\bnorme\s+abrogate\b/i;
 /** Rimandi alle note finali di Normattiva: «((63))», «(4)». */
 const NOTE_REF_RE = /\(\(\d+\)\)|\(\d+\)/g;
@@ -109,12 +117,12 @@ export function chunkMarkdown(md: string): Chunk[] {
     flush();
     const level = h[1]!.length;
     const text = h[2]!;
-    const a = level === 2 || level === 3 ? ANNEX_HEADING_RE.exec(text) : null;
+    const a = level === 2 || level === 3 ? annexLabel(text) : null;
     if (level === 1) {
       title = text;
-    } else if (a) {
+    } else if (a !== null) {
       // Allegato: il percorso riparte, non eredita la parte del corpo.
-      annex = a[1] ?? '';
+      annex = a;
       part = text;
       section = '';
     } else if (level === 2) {

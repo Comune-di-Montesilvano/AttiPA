@@ -1,4 +1,4 @@
-import { ANNEX_HEADING_RE } from './chunks.js';
+import { ANNEX_HEADING_RE, annexLabel } from './chunks.js';
 
 /** Struttura di una norma dai titoli del Markdown (`##` parte/allegato, `###` sezione, `####` articolo). */
 export interface OutlineNode {
@@ -20,9 +20,9 @@ export function outline(markdown: string): OutlineNode[] {
     if (!h) continue;
     const level = h[1]!.length as 2 | 3 | 4;
     const title = h[2]!;
-    const own = level < 4 ? ANNEX_HEADING_RE.exec(title) : null;
+    const own = level < 4 ? annexLabel(title) : null;
     const parent = level === 4 ? (section ?? part) : level === 3 ? part : null;
-    const node: OutlineNode = { level, title, annex: own ? (own[1] ?? '') : (parent?.annex ?? null), children: [] };
+    const node: OutlineNode = { level, title, annex: own ?? parent?.annex ?? null, children: [] };
     (parent ? parent.children : roots).push(node);
     if (level === 2) {
       part = node;

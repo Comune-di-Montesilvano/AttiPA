@@ -139,14 +139,44 @@ def relevel(md):
     return '\n'.join(out).strip() + '\n'
 
 
-ATTACHMENTS_RE = re.compile(rb'<(?:\w+:)?attachments\b.*?</(?:\w+:)?attachments\s*>', re.S)
+ATTACHMENTS_TAG_RE = re.compile(rb'<(/?)(?:\w+:)?attachments\b[^>]*?(/?)>')
 ANNEX_RE = re.compile(r'Allegato\s+([IVX]+)[.\s]\s*(\d+(?:\.\d+)?)(?:\s*[-‐–]?\s*(' + SUFFIXES + r'))?\b', re.I)
 ANNEX_ART_RE = re.compile(r'\bart\.?\s*(\d+)(?:\s*[-‐–]?\s*(' + SUFFIXES + r'))?\b', re.I)
+OTHER_ANNEX_RE = re.compile(
+    r'^\s*(?:Allegat[oi]\b\s*[-‐–]?\s*)?(.*?)\s*(?:-\s*art\.?\s*(\d[\w./]*(?:\s+[a-z][\w.]*)?)\s*)?$', re.I | re.S
+)
 
 
 def strip_attachments(xml):
-    """XML dell'atto senza gli allegati: normattiva2md li appiattisce in un'unica riga."""
-    return ATTACHMENTS_RE.sub(b'', xml)
+    """XML dell'atto senza gli allegati (normattiva2md li appiattisce in un'unica riga), blocchi annidati compresi."""
+    out, depth, start, pos = [], 0, 0, 0
+    for m in ATTACHMENTS_TAG_RE.finditer(xml):
+        closing, empty = m.group(1), m.group(2)
+        if not closing:
+            if depth == 0:
+                start = m.start()
+            if not empty:
+                depth += 1
+            elif depth == 0:
+                out.append(xml[pos:start])
+                pos = m.end()
+        elif depth > 0:
+            depth -= 1
+            if depth == 0:
+                out.append(xml[pos:start])
+                pos = m.end()
+    out.append(xml[pos:])
+    return b''.join(out)
+
+
+def other_label(name):
+    """Nome fuori schema («Allegato XV», «Allegato 4/2-art. 3», «CODICE CIVILE-art. 1»): (etichetta, articolo)."""
+    m = OTHER_ANNEX_RE.match(name or '')
+    label = ' '.join(m.group(1).split()) if m else ''
+    label = label or ' '.join((name or '').split()) or '?'
+    # «314/2», «2409 duodecies.1» → «2409-duodecies.1», «2545 sexdecies» → «2545-sexdecies».
+    art = re.sub(r'\s+', '-', m.group(2).lower()) if m and m.group(2) else None
+    return label, art
 
 
 def attachment_label(name):
@@ -212,9 +242,11 @@ def render_attachments(xml):
         text = _doc_text(doc)
         label, art, other = attachment_label(name)
         if label is None:
-            if 'indice' in name.lower():
+            if 'indice' in name.lower() and not ANNEX_ART_RE.search(name):
                 titles.update(_index_titles(text))
-            continue
+                continue
+            # Mai scartare: nomi fuori schema e codici approvati dall'atto (codice civile) restano allegati.
+            label, art = other_label(name)
         items.append((label, art, other, text))
     out = []
     current = None

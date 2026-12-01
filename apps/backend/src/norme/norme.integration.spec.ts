@@ -7,6 +7,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaSyncResult } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
+import { CHUNKER_VERSION } from './chunks.js';
 
 /** Legge finta servita dal gateway finto. Testi fittizi. */
 interface FakeLaw {
@@ -616,7 +617,7 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(rows[3]!.heading).toBe('Allegato II.14 – Esecuzione › Art. 1');
     expect(rows.every((x) => x.emb)).toBe(true);
     const [setting] = (await ds.query(`SELECT value FROM app_settings WHERE key = 'norme.chunker'`)) as { value: number }[];
-    expect(setting!.value).toBe(2);
+    expect(setting!.value).toBe(CHUNKER_VERSION);
     expect((await svc.reclassify()).versions).toBe(0);
   });
 
