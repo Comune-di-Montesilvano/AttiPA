@@ -98,6 +98,26 @@ def test_normattiva_non_raggiungibile(monkeypatch):
     assert client.post('/fetch', json={'ref': URN}).status_code == 502
 
 
+def test_errore_normattiva_dice_il_passo(monkeypatch):
+    def fail(urn, date, *_):
+        raise source.FetchError('dettaglio atto: HTTP 500')
+
+    setup(monkeypatch, fail)
+    r = client.post('/fetch', json={'ref': URN})
+    assert r.status_code == 502
+    assert r.json()['detail'] == 'download da Normattiva non riuscito: dettaglio atto: HTTP 500'
+
+
+def test_errore_ricerca_dice_il_passo(monkeypatch):
+    def fail(body):
+        raise source.FetchError('/ricerca/avanzata: HTTP 500')
+
+    monkeypatch.setattr(source, '_search', fail)
+    r = client.post('/resolve', json={'tipo': 'legge', 'anno': 2006, 'numero': '296'})
+    assert r.status_code == 502
+    assert r.json()['detail'] == 'ricerca su Normattiva non riuscita: /ricerca/avanzata: HTTP 500'
+
+
 def test_occupato(monkeypatch):
     setup(monkeypatch, fake_export())
     monkeypatch.setattr(source, 'LOCK_TIMEOUT', 0.1)
