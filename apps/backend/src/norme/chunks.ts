@@ -10,7 +10,17 @@ export interface Chunk {
   /** «12», «12-bis», «unico»; null fuori dagli articoli. */
   article: string | null;
   text: string;
+  /** Parte del documento: la ricerca predefinita guarda solo il `corpo`; `abrogato` mai. */
+  scope: ChunkScope;
+  /** Etichetta dell'allegato («II.14-bis», '' se senza numero); null fuori dagli allegati. */
+  annex: string | null;
 }
+
+export type ChunkScope = 'corpo' | 'allegato' | 'transitorie' | 'abrogato';
+export const CHUNK_SCOPES: readonly ChunkScope[] = ['corpo', 'allegato', 'transitorie', 'abrogato'];
+
+/** Da aumentare quando cambiano le regole: all'avvio i passaggi esistenti vengono rifatti. */
+export const CHUNKER_VERSION = 2;
 
 /** Caratteri massimi di un chunk (ordine di grandezza di un contesto di embedding comodo). */
 export const MAX_CHUNK = 2000;
@@ -18,6 +28,16 @@ export const MAX_CHUNK = 2000;
 const HEADING_RE = /^(#{1,4})\s+(.+?)\s*$/;
 const ARTICLE_RE = /^Art\.\s+(\S+)/;
 const SEP = ' › ';
+const ANNEX_RE = /^Allegato\b\s*([^\s–—]*)/i;
+const TRANSITORY_RE = /\b(disposizion[ei]|norm[ae])\s+(transitori|finali)|\babrogazion|\bnorme\s+abrogate\b/i;
+/** Rimandi alle note finali di Normattiva: «((63))», «(4)». */
+const NOTE_REF_RE = /\(\(\d+\)\)|\(\d+\)/g;
+
+/** Articolo che contiene solo la nota di abrogazione: «((ARTICOLO ABROGATO DAL …))». */
+function isRepealed(text: string): boolean {
+  const t = text.replace(NOTE_REF_RE, '').trim();
+  return t.length < 400 && t.startsWith('((') && t.endsWith('))') && /abrogat/i.test(t) && t.indexOf('))') === t.length - 2;
+}
 
 /** Frasi di un paragrafo troppo lungo; una frase oltre il limite si taglia a misura. */
 function sentences(para: string): string[] {
@@ -59,6 +79,7 @@ export function chunkMarkdown(md: string): Chunk[] {
   let title = '';
   let part = '';
   let section = '';
+  let annex: string | null = null;
   let article: string | null = null;
   let articleHeading = '';
   let body: string[] = [];
@@ -68,7 +89,12 @@ export function chunkMarkdown(md: string): Chunk[] {
     body = [];
     if (!text) return;
     const path = [part, section, articleHeading].filter(Boolean).join(SEP) || title;
-    for (const piece of split(text)) chunks.push({ ordinal: chunks.length, heading: path, article, text: piece });
+    // Rubrica se c'è, altrimenti il titolo più interno: «Art. 224» senza rubrica prende quello della parte.
+    const rubric = articleHeading.includes(' – ') ? articleHeading : section || part;
+    const base: ChunkScope = annex !== null ? 'allegato' : TRANSITORY_RE.test(rubric) ? 'transitorie' : 'corpo';
+    for (const piece of split(text)) {
+      chunks.push({ ordinal: chunks.length, heading: path, article, text: piece, scope: isRepealed(piece) ? 'abrogato' : base, annex });
+    }
   };
 
   for (const line of md.split('\n')) {
@@ -80,11 +106,18 @@ export function chunkMarkdown(md: string): Chunk[] {
     flush();
     const level = h[1]!.length;
     const text = h[2]!;
+    const a = level === 2 || level === 3 ? ANNEX_RE.exec(text) : null;
     if (level === 1) {
       title = text;
+    } else if (a) {
+      // Allegato: il percorso riparte, non eredita la parte del corpo.
+      annex = a[1] ?? '';
+      part = text;
+      section = '';
     } else if (level === 2) {
       part = text;
       section = '';
+      annex = null;
     } else if (level === 3) {
       section = text;
     }

@@ -27,7 +27,7 @@ import { Document } from '../entities/document.entity.js';
 import { DocumentChunk } from '../entities/document-chunk.entity.js';
 import { DocumentVersion } from '../entities/document-version.entity.js';
 import { LlmService } from '../llm/llm.service.js';
-import { chunkMarkdown } from './chunks.js';
+import { CHUNKER_VERSION, chunkMarkdown } from './chunks.js';
 import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
@@ -42,6 +42,8 @@ export interface UploadedDoc {
 
 /** Chunk inseriti per statement (limite di parametri di Postgres). */
 const INSERT_BATCH = 500;
+/** app_settings: versione del chunker con cui sono stati fatti i passaggi. */
+const CHUNKER_KEY = 'norme.chunker';
 /** Testi per chiamata di embedding (anche LlmService.embed lavora a lotti di 32). */
 const EMBED_BATCH = 32;
 
@@ -608,11 +610,60 @@ export class NormeService implements OnApplicationShutdown {
       heading: c.heading,
       article: c.article?.slice(0, 32) ?? null,
       text: c.text,
+      scope: c.scope,
+      annex: c.annex?.slice(0, 32) ?? null,
       embedding: null,
       embeddingModel: null,
     }));
     for (let i = 0; i < rows.length; i += INSERT_BATCH) await em.insert(DocumentChunk, rows.slice(i, i + INSERT_BATCH));
     return rows.length;
+  }
+
+  /**
+   * Passaggi rifatti con il chunker attuale (CHUNKER_VERSION in app_settings `norme.chunker`).
+   * Stessi testi nello stesso ordine → solo heading/articolo/scope/allegato, embedding conservati;
+   * testi diversi → passaggi sostituiti ed embedding in coda.
+   */
+  async reclassify(): Promise<{ versions: number; replaced: number }> {
+    const [setting] = (await this.ds.query(`SELECT value FROM app_settings WHERE key = $1`, [CHUNKER_KEY])) as { value: unknown }[];
+    if (typeof setting?.value === 'number' && setting.value >= CHUNKER_VERSION) return { versions: 0, replaced: 0 };
+    const versions = (await this.ds.query(`SELECT id, markdown FROM document_versions WHERE status = 'published' ORDER BY id`)) as {
+      id: string;
+      markdown: string;
+    }[];
+    const replaced: string[] = [];
+    for (const v of versions) {
+      await this.ds.transaction(async (em) => {
+        const old = (await em.query(`SELECT id, text FROM document_chunks WHERE version_id = $1 ORDER BY ordinal`, [v.id])) as { id: string; text: string }[];
+        const fresh = chunkMarkdown(v.markdown);
+        if (old.length === fresh.length && old.every((o, i) => o.text === fresh[i]!.text)) {
+          await em.query(
+            `UPDATE document_chunks c SET heading = u.heading, article = u.article, scope = u.scope, annex = u.annex
+             FROM unnest($1::uuid[], $2::text[], $3::varchar[], $4::varchar[], $5::varchar[]) AS u(id, heading, article, scope, annex)
+             WHERE c.id = u.id`,
+            [
+              old.map((o) => o.id),
+              fresh.map((c) => c.heading),
+              fresh.map((c) => c.article?.slice(0, 32) ?? null),
+              fresh.map((c) => c.scope),
+              fresh.map((c) => c.annex?.slice(0, 32) ?? null),
+            ],
+          );
+        } else {
+          await em.delete(DocumentChunk, { versionId: v.id });
+          await this.insertChunks(em, v.id, v.markdown);
+          replaced.push(v.id);
+        }
+      });
+    }
+    await this.ds.query(
+      `INSERT INTO app_settings (key, value, updated_by) VALUES ($1, $2::jsonb, 'sistema')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = 'sistema'`,
+      [CHUNKER_KEY, JSON.stringify(CHUNKER_VERSION)],
+    );
+    this.enqueue(replaced);
+    if (versions.length) this.log.log(`Passaggi riclassificati: ${versions.length} versioni, ${replaced.length} rifatte`);
+    return { versions: versions.length, replaced: replaced.length };
   }
 
   /** Ricalcolo degli embedding mancanti o di un altro modello (cambio di LLM_EMBED_MODEL). */

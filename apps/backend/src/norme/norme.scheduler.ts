@@ -24,6 +24,8 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
     const job = CronJob.from({ cronTime: `0 0 ${hour} * * *`, timeZone: 'Europe/Rome', onTick: () => void this.run() });
     this.registry.addCronJob(JOB, job);
     job.start();
+    // Passaggi fatti con regole vecchie: riclassificati in background, la ricerca resta disponibile.
+    void this.norme.reclassify().catch((e: unknown) => this.log.error(`Riclassificazione dei passaggi non riuscita: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   onModuleDestroy(): void {

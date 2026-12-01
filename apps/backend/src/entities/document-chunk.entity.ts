@@ -1,4 +1,5 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
+import type { ChunkScope } from '../norme/chunks.js';
 import { DocumentVersion } from './document-version.entity.js';
 
 /**
@@ -9,6 +10,7 @@ import { DocumentVersion } from './document-version.entity.js';
  */
 @Entity('document_chunks')
 @Index('IDX_document_chunks_fts', { synchronize: false })
+@Index('IDX_document_chunks_version_scope', ['versionId', 'scope'])
 export class DocumentChunk {
   @PrimaryColumn('uuid')
   id!: string;
@@ -34,6 +36,14 @@ export class DocumentChunk {
 
   @Column({ type: 'text' })
   text!: string;
+
+  /** Parte del documento (chunks.ts): la ricerca predefinita guarda solo `corpo`. */
+  @Column({ type: 'varchar', length: 16, default: 'corpo' })
+  scope!: ChunkScope;
+
+  /** Etichetta dell'allegato («II.14»); null fuori dagli allegati. */
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  annex!: string | null;
 
   /** Senza dimensione fissa: si può cambiare modello (ricalcolo di tutti i chunk). */
   @Column({ type: 'vector', nullable: true, select: false })

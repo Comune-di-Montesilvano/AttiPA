@@ -480,6 +480,45 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     for (const h of meaning) expect(h.matchedBy).toEqual(['significato']);
   });
 
+  it('riclassificazione all\'avvio: scope e allegati sui passaggi esistenti, embedding conservati', async () => {
+    const { DataSource } = await import('typeorm');
+    const urn = 'urn:nir:stato:legge:2000-03-03;3';
+    fake.laws.set(urn, {
+      ...law(urn, 'R', '20260101'),
+      markdown:
+        '# Legge di prova R\n\n#### Art. 1 – Oggetto\n\nTesto del corpo.\n\n#### Art. 2\n\n((ARTICOLO ABROGATO DALLA L. 1 GENNAIO 2020, N. 1))\n\n' +
+        '#### Art. 3 – Norme transitorie\n\nTransitoria.\n\n## Allegato II.14 – Esecuzione\n\n#### Art. 1\n\nTesto dell\'allegato.\n',
+    });
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    expect(r.status).toBe(201);
+    await idle();
+    const ds = app.get(DataSource);
+    // Passaggi come prima della PR: tutti corpo, senza allegato; chunker mai eseguito.
+    await ds.query(
+      `UPDATE document_chunks c SET scope = 'corpo', annex = NULL, heading = 'vecchio' FROM document_versions v WHERE v.id = c.version_id AND v.document_id = $1`,
+      [r.body.id],
+    );
+    await ds.query(`DELETE FROM app_settings WHERE key = 'norme.chunker'`);
+    const res = await svc.reclassify();
+    expect(res.versions).toBeGreaterThan(0);
+    const rows = (await ds.query(
+      `SELECT c.article, c.scope, c.annex, c.heading, c.embedding IS NOT NULL AS emb FROM document_chunks c
+       JOIN document_versions v ON v.id = c.version_id WHERE v.document_id = $1 ORDER BY c.ordinal`,
+      [r.body.id],
+    )) as { article: string; scope: string; annex: string | null; heading: string; emb: boolean }[];
+    expect(rows.map((x) => [x.article, x.scope, x.annex])).toEqual([
+      ['1', 'corpo', null],
+      ['2', 'abrogato', null],
+      ['3', 'transitorie', null],
+      ['1', 'allegato', 'II.14'],
+    ]);
+    expect(rows[3]!.heading).toBe('Allegato II.14 – Esecuzione › Art. 1');
+    expect(rows.every((x) => x.emb)).toBe(true);
+    const [setting] = (await ds.query(`SELECT value FROM app_settings WHERE key = 'norme.chunker'`)) as { value: number }[];
+    expect(setting!.value).toBe(2);
+    expect((await svc.reclassify()).versions).toBe(0);
+  });
+
   it('archiviazione', async () => {
     const v = await upload(admin);
     await publish(v.body.id, '2025-01-01');
