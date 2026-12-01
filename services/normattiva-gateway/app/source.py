@@ -427,7 +427,8 @@ def _export(urn, date, deadline=None):
         raise FetchError('ZIP non valido') from e
 
 
-def _throttled(urn, date):
+def _throttled_call(fn):
+    """`fn(deadline)` con il lock di tutte le chiamate a Normattiva e la pausa tra due richieste."""
     deadline = time.monotonic() + TOTAL_DEADLINE
     if not _lock.acquire(timeout=max(0.0, min(LOCK_TIMEOUT, deadline - time.monotonic()))):
         raise Busy()
@@ -435,10 +436,14 @@ def _throttled(urn, date):
         wait = _last[0] + MIN_INTERVAL - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        return _export(urn, date, deadline)
+        return fn(deadline)
     finally:
         _last[0] = time.monotonic()
         _lock.release()
+
+
+def _throttled(urn, date):
+    return _throttled_call(lambda deadline: _export(urn, date, deadline))
 
 
 def fetch(ref, date):
@@ -489,3 +494,143 @@ def fetch(ref, date):
         'dataVigenza': meta.get('dataVigenza'),
         'sha256': hashlib.sha256(md.encode('utf-8')).hexdigest(),
     }
+
+
+# ------------------------------------------------------------------ ricerca sincrona e atti aggiornati
+# `ricerca/avanzata` e `ricerca/aggiornati` (specifica API, par. 1.3.2 e 1.3.10). `classeProvvedimento`:
+# 1 senza aggiornamenti, 2 aggiornato, 3 abrogato; senza filtro escono anche gli abrogati. Il dettaglio
+# dell'atto non distingue gli abrogati (verificato su D.Lgs. 50/2016, 2026-12-01).
+
+TYPE_BY_DENOMINAZIONE = {
+    'LEGGE': 'legge',
+    'DECRETO LEGISLATIVO': 'decreto.legislativo',
+    'DECRETO-LEGGE': 'decreto.legge',
+    'DECRETO DEL PRESIDENTE DELLA REPUBBLICA': 'decreto.del.presidente.della.repubblica',
+    'REGIO DECRETO': 'regio.decreto',
+    'REGIO DECRETO LEGISLATIVO': 'regio.decreto.legislativo',
+    'REGIO DECRETO-LEGGE': 'regio.decreto.legge',
+    'COSTITUZIONE': 'costituzione',
+    'LEGGE COSTITUZIONALE': 'legge.costituzionale',
+    'DECRETO LEGISLATIVO LUOGOTENENZIALE': 'decreto.legislativo.luogotenenziale',
+    'DECRETO-LEGGE LUOGOTENENZIALE': 'decreto.legge.luogotenenziale',
+    'DECRETO LUOGOTENENZIALE': 'decreto.luogotenenziale',
+}
+# DECRETO, DECRETO MINISTERIALE e DPCM non hanno un URN `urn:nir:stato:` deducibile dalla denominazione
+# (emanante nel prefisso): restano fuori dai candidati.
+DENOMINAZIONE_BY_TYPE = {v: k for k, v in TYPE_BY_DENOMINAZIONE.items()}
+RESOLVE_URN_RE = re.compile(r'^urn:nir:stato:([a-z]+(?:\.[a-z]+)*):(\d{4})-(\d{2})-(\d{2});(\d{1,5}[a-z]*)$')
+NUMBER_RE = re.compile(r'^\d{1,5}(-?[a-z]+)?$')
+MAX_TITLE_WORDS = 6
+MAX_TITLE_CHARS = 80
+MAX_TITLE_RESULTS = 5
+MAX_UPDATED_DAYS = 366
+SEARCH_PAGE = 50
+
+
+def urn_of(atto):
+    """URN dell'atto di un risultato di ricerca; None per le denominazioni senza URN noto."""
+    kind = TYPE_BY_DENOMINAZIONE.get((atto.get('denominazioneAtto') or '').strip().upper())
+    try:
+        y, m, d = int(atto['annoProvvedimento']), int(atto['meseProvvedimento']), int(atto['giornoProvvedimento'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    numero = str(atto.get('numeroProvvedimento') or '').strip().lower()
+    if not kind or not NUMBER_RE.match(numero):
+        return None
+    return 'urn:nir:stato:%s:%04d-%02d-%02d;%s' % (kind, y, m, d, numero)
+
+
+def _post_search(path, body, deadline):
+    r = _session().post(API_BASE + path, json=body, timeout=_remaining(deadline, HTTP_TIMEOUT))
+    if r.status_code != 200:
+        raise FetchError(f'{path}: HTTP {r.status_code}')
+    atti = _json(r).get('listaAtti') or []
+    return [a for a in atti if isinstance(a, dict)]
+
+
+def _search(body):
+    return _throttled_call(lambda deadline: _post_search('/ricerca/avanzata', body, deadline))
+
+
+def _updated_call(body):
+    return _throttled_call(lambda deadline: _post_search('/ricerca/aggiornati', body, deadline))
+
+
+def _candidate(atto, vigente):
+    return {
+        'urn': urn_of(atto),
+        'estremi': (atto.get('descrizioneAtto') or '').strip(),
+        'titolo': re.sub(r'\s+', ' ', atto.get('titoloAtto') or '').strip(' []'),
+        'codiceRedaz': (atto.get('codiceRedazionale') or '').strip(),
+        'dataGU': atto.get('dataGU'),
+        'vigente': vigente,
+    }
+
+
+def _search_body(page=SEARCH_PAGE, **fields):
+    body = {'orderType': 'recente', 'paginazione': {'paginaCorrente': 1, 'numeroElementiPerPagina': page}}
+    body.update({k: v for k, v in fields.items() if v is not None})
+    return body
+
+
+def _same_day(atto, month, day):
+    try:
+        return (int(atto.get('meseProvvedimento')), int(atto.get('giornoProvvedimento'))) == (month, day)
+    except (TypeError, ValueError):
+        return False
+
+
+def resolve(urn=None, tipo=None, anno=None, numero=None, titolo=None):
+    """Candidati per URN, per tipo/anno/numero (tutti, con `vigente`) o per parole del titolo
+    (solo vigenti, al massimo 5). Nessuna scelta tra più atti: decide chi chiama."""
+    if titolo is not None:
+        words = titolo.split()
+        if not words or len(words) > MAX_TITLE_WORDS or len(titolo) > MAX_TITLE_CHARS:
+            raise ValueError('parole del titolo: al massimo %d e %d caratteri' % (MAX_TITLE_WORDS, MAX_TITLE_CHARS))
+        out = []
+        for classe in ('2', '1'):
+            body = _search_body(MAX_TITLE_RESULTS, titoloRicerca=' '.join(words), classeProvvedimento=classe)
+            out += [c for c in (_candidate(a, True) for a in _search(body)) if c['urn']]
+            if len(out) >= MAX_TITLE_RESULTS:
+                break
+        return out[:MAX_TITLE_RESULTS]
+
+    day = None
+    if urn is not None:
+        m = RESOLVE_URN_RE.match(urn.strip().lower())
+        if not m:
+            raise ValueError(BAD_REF)
+        tipo, anno, numero = m.group(1), int(m.group(2)), m.group(5)
+        day = (int(m.group(3)), int(m.group(4)))
+    if anno is None or numero is None:
+        raise ValueError('indicare URN, anno e numero oppure parole del titolo')
+    numero = str(numero).strip().lower()
+    if not NUMBER_RE.match(numero) or not 1800 <= int(anno) <= datetime.datetime.now(TZ).year:
+        raise ValueError('anno o numero non validi')
+    if tipo is not None and tipo not in DENOMINAZIONE_BY_TYPE:
+        raise ValueError('tipo di atto non riconosciuto')
+    fields = {'annoProvvedimento': int(anno), 'numeroProvvedimento': numero,
+              'denominazioneAtto': DENOMINAZIONE_BY_TYPE.get(tipo) if tipo else None}
+    atti = _search(_search_body(**fields))
+    if day:
+        atti = [a for a in atti if _same_day(a, *day)]
+    if tipo:
+        atti = [a for a in atti if TYPE_BY_DENOMINAZIONE.get((a.get('denominazioneAtto') or '').strip().upper()) == tipo]
+    if not atti:
+        return []
+    abrogati = {a.get('codiceRedazionale') for a in _search(_search_body(classeProvvedimento='3', **fields))}
+    return [c for c in (_candidate(a, a.get('codiceRedazionale') not in abrogati) for a in atti) if c['urn']]
+
+
+def updated(dal, al):
+    """Atti modificati tra due date (AAAA-MM-GG, comprese): URN se noto, codice redazionale, data."""
+    try:
+        d0, d1 = datetime.date.fromisoformat(dal), datetime.date.fromisoformat(al)
+    except ValueError as e:
+        raise DateError('date non valide') from e
+    if d1 < d0 or (d1 - d0).days > MAX_UPDATED_DAYS:
+        raise DateError('intervallo non valido: al massimo %d giorni' % MAX_UPDATED_DAYS)
+    atti = _updated_call({'dataInizioAggiornamento': d0.isoformat() + 'T00:00:00.000Z',
+                          'dataFineAggiornamento': d1.isoformat() + 'T23:59:59.999Z'})
+    return [{'urn': urn_of(a), 'codiceRedaz': (a.get('codiceRedazionale') or '').strip(),
+             'dataUltimaModifica': a.get('dataUltimaModifica')} for a in atti]

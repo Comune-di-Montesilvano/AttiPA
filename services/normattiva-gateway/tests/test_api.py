@@ -148,3 +148,19 @@ def test_allegato_restituisce_atto_principale(monkeypatch):
     r = client.post('/fetch', json={'ref': URN + ':1'})
     assert r.status_code == 200, r.text
     assert r.json()['urn'] == URN
+
+
+def test_resolve_corpo_vuoto_400():
+    r = client.post('/resolve', json={})
+    assert r.status_code == 400, r.text
+
+
+def test_resolve_ok(monkeypatch):
+    monkeypatch.setattr(source, 'resolve', lambda **kw: [{'urn': 'u', 'estremi': 'e', 'titolo': 't', 'codiceRedaz': 'c', 'dataGU': 'd', 'vigente': True}])
+    r = client.post('/resolve', json={'anno': 1990, 'numero': '241'})
+    assert r.status_code == 200 and r.json()['candidati'][0]['urn'] == 'u'
+
+
+def test_updated_intervallo_troppo_lungo_422():
+    r = client.post('/updated', json={'dal': '2025-01-01', 'al': '2026-06-01'})
+    assert r.status_code == 422, r.text
