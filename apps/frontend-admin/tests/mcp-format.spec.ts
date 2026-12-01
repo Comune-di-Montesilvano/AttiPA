@@ -27,6 +27,7 @@ describe('tokenState', () => {
     expiresAt: '2026-12-01T00:00:00Z',
     lastUsedAt: null,
     revokedAt: null,
+    contextProfile: null,
   };
   const now = new Date('2026-11-27T00:00:00Z');
   it('attivo, scaduto, revocato', () => {

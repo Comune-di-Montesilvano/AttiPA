@@ -5,9 +5,9 @@ export interface NavItem {
   label: string;
 }
 
-/** Voci del menu. Le pagine sono le stesse per tutti: agli operatori mancano solo i pulsanti di modifica. */
-export function navItems(_role: OperatorRole): NavItem[] {
-  return [
+/** Voci del menu. Pagine uguali per tutti (agli operatori mancano i pulsanti di modifica), più le impostazioni dell'assistente per gli admin. */
+export function navItems(role: OperatorRole): NavItem[] {
+  const items = [
     { path: '/', label: 'Home' },
     { path: '/assistente', label: 'Assistente' },
     { path: '/fonti', label: "Fonti dell'ente" },
@@ -16,4 +16,5 @@ export function navItems(_role: OperatorRole): NavItem[] {
     { path: '/ente', label: 'Ente' },
     { path: '/token', label: 'Token MCP' },
   ];
+  return role === 'admin' ? [...items, { path: '/impostazioni-assistente', label: 'Impostazioni assistente' }] : items;
 }

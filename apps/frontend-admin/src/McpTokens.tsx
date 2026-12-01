@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { ApiTokensResponse, CreatedApiToken } from '@attipa/shared-types';
-import { apiBase, createToken, formatDateTime, listTokens, revokeToken } from './api';
+import { Button, Checkbox, Group, Modal } from '@mantine/core';
+import { DEFAULT_CONTEXT_PROFILE, type ApiTokenInfo, type ApiTokensResponse, type ContextProfile, type CreatedApiToken } from '@attipa/shared-types';
+import { apiBase, createToken, formatDateTime, listTokens, revokeToken, setTokenContext } from './api';
+import { profileLabel } from './context-format';
+import { ContextProfileField } from './ContextProfileField';
 import { claudeCodeCommand, mcpEndpoint, tokenState } from './mcp-format';
 
 const code = { display: 'block', background: '#f6f6f6', padding: '0.5rem', overflowX: 'auto', whiteSpace: 'pre' } as const;
@@ -13,6 +16,9 @@ export function McpTokens() {
   const [days, setDays] = useState(30);
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
   const [busy, setBusy] = useState(false);
+  /** null = profilo dell'assistente. */
+  const [profile, setProfile] = useState<ContextProfile | null>(null);
+  const [editing, setEditing] = useState<ApiTokenInfo | null>(null);
 
   const load = useCallback(() => {
     listTokens()
@@ -35,8 +41,9 @@ export function McpTokens() {
     setBusy(true);
     setError(null);
     try {
-      setCreated(await createToken(name.trim(), days));
+      setCreated(await createToken(name.trim(), days, profile));
       setName('');
+      setProfile(null);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -82,6 +89,9 @@ export function McpTokens() {
         </div>
       )}
       <form onSubmit={onCreate} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
+        <div style={{ flexBasis: '100%' }}>
+          <ProfileChoice value={profile} onChange={setProfile} />
+        </div>
         <label>
           Nome
           <br />
@@ -105,6 +115,7 @@ export function McpTokens() {
               <th align="left">Scade</th>
               <th align="left">Ultimo uso</th>
               <th align="left">Stato</th>
+              <th align="left">Contesto</th>
               <th />
             </tr>
           </thead>
@@ -120,11 +131,17 @@ export function McpTokens() {
                   <td>{formatDateTime(t.expiresAt)}</td>
                   <td>{formatDateTime(t.lastUsedAt)}</td>
                   <td>{state}</td>
+                  <td>{profileLabel(t.contextProfile)}</td>
                   <td>
                     {state === 'attivo' && (
-                      <button type="button" onClick={() => void onRevoke(t.id)}>
-                        Revoca
-                      </button>
+                      <>
+                        <button type="button" onClick={() => setEditing(t)}>
+                          Profilo
+                        </button>{' '}
+                        <button type="button" onClick={() => void onRevoke(t.id)}>
+                          Revoca
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -133,6 +150,63 @@ export function McpTokens() {
           </tbody>
         </table>
       )}
+      {editing && (
+        <ProfileModal
+          token={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+/** Profilo di contesto di un token: quello dell'assistente (null) o uno proprio. */
+function ProfileChoice({ value, onChange }: { value: ContextProfile | null; onChange: (p: ContextProfile | null) => void }) {
+  return (
+    <>
+      <Checkbox
+        label="Profilo di contesto proprio (altrimenti quello delle impostazioni dell'assistente)"
+        checked={value !== null}
+        onChange={(e) => onChange(e.currentTarget.checked ? { ...DEFAULT_CONTEXT_PROFILE } : null)}
+        mb="xs"
+      />
+      {value && <ContextProfileField value={value} onChange={onChange} label="Profilo del token" />}
+    </>
+  );
+}
+
+function ProfileModal({ token, onClose, onSaved }: { token: ApiTokenInfo; onClose: () => void; onSaved: () => void }) {
+  const [value, setValue] = useState<ContextProfile | null>(token.contextProfile);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await setTokenContext(token.id, value);
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={`Contesto del token «${token.name}»`} size="lg">
+      <ProfileChoice value={value} onChange={setValue} />
+      {error && <p role="alert">{error}</p>}
+      <Group justify="end" mt="md">
+        <Button variant="default" onClick={onClose}>
+          Annulla
+        </Button>
+        <Button onClick={() => void save()} loading={busy}>
+          Salva
+        </Button>
+      </Group>
+    </Modal>
   );
 }

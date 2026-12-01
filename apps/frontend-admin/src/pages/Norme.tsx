@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Alert, Anchor, Badge, Button, FileInput, Group, Loader, Modal, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
-import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchHit, type NormaSummary, type NormaSyncResult } from '@attipa/shared-types';
+import { Alert, Anchor, Badge, Button, Checkbox, FileInput, Group, Loader, Modal, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { NORMATTIVA_NOTICE, type DocumentKind, type NormaSearchResult, type NormaSummary, type NormaSyncResult } from '@attipa/shared-types';
 import { addNormattiva, errorText, listNorme, searchNorme, syncNormattiva, uploadNorma } from '../api';
+import { excludedLine, scopeLabel } from '../context-format';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
 import { itDate, todayIso } from '../fonti-format';
@@ -134,7 +135,8 @@ export function Norme() {
 
 function Ricerca({ data }: { data: string }) {
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<NormaSearchHit[] | null>(null);
+  const [res, setRes] = useState<NormaSearchResult | null>(null);
+  const [includi, setIncludi] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -142,7 +144,7 @@ function Ricerca({ data }: { data: string }) {
     setBusy(true);
     setError(null);
     try {
-      setHits(await searchNorme({ q: q.trim(), data: data || undefined, limit: '10' }));
+      setRes(await searchNorme({ q: q.trim(), data: data || undefined, limit: '10', includi: includi.join(',') || undefined }));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -172,9 +174,20 @@ function Ricerca({ data }: { data: string }) {
             Cerca
           </Button>
         </Group>
+        <Checkbox.Group label="Cerca anche in" value={includi} onChange={setIncludi}>
+          <Group mt={4}>
+            <Checkbox value="allegati" label="Allegati" />
+            <Checkbox value="transitorie" label="Norme transitorie e finali" />
+          </Group>
+        </Checkbox.Group>
         <ErrorAlert error={error} />
-        {hits && hits.length === 0 && <Text c="dimmed">Nessun passaggio trovato.</Text>}
-        {hits?.map((h, i) => (
+        {res && res.hits.length === 0 && <Text c="dimmed">Nessun passaggio trovato.</Text>}
+        {res && excludedLine(res.excluded) && (
+          <Text size="sm" c="dimmed">
+            {excludedLine(res.excluded)}
+          </Text>
+        )}
+        {res?.hits.map((h, i) => (
           <Paper key={`${h.versionId}-${i}`} withBorder p="sm">
             <Group gap="xs">
               <Anchor component={Link} to={`/norme/${h.documentId}`} fw={500}>
@@ -183,6 +196,11 @@ function Ricerca({ data }: { data: string }) {
               <Text size="xs" c="dimmed">
                 {h.heading}
               </Text>
+              {scopeLabel(h.scope, h.annex) && (
+                <Badge size="xs" variant="outline" color="grape">
+                  {scopeLabel(h.scope, h.annex)}
+                </Badge>
+              )}
               {h.matchedBy.map((m) => (
                 <Badge key={m} size="xs" variant="light">
                   {m}
