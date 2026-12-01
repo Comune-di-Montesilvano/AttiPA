@@ -465,3 +465,56 @@ export interface VigentiResponse {
   fonti: FonteVigente[];
   incarichi: IncaricoVigente[];
 }
+
+// ---------------------------------------------------------------- contesto degli strumenti norme
+
+/** Quanto testo delle norme arriva al modello: dipende dalla sua finestra di contesto. */
+export type ContextPreset = 'piccolo' | 'medio' | 'grande' | 'personalizzato';
+
+export interface ContextProfile {
+  preset: ContextPreset;
+  /** Caratteri massimi di una risposta di uno strumento norme. */
+  maxChars: number;
+  /** Passaggi restituiti da norme_cerca. */
+  results: number;
+  /** Caratteri dell'estratto di ciascun passaggio. */
+  excerptChars: number;
+  /** Passaggi massimi dalla stessa legge in una ricerca. */
+  perDocument: number;
+  /** Passaggi massimi trovati solo per significato (senza le parole cercate). */
+  meaningOnly: number;
+}
+
+export type ContextValues = Omit<ContextProfile, 'preset'>;
+
+export const CONTEXT_PRESETS: Record<Exclude<ContextPreset, 'personalizzato'>, ContextProfile> = {
+  piccolo: { preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1 },
+  medio: { preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2 },
+  grande: { preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3 },
+};
+
+export const CONTEXT_LIMITS: Record<keyof ContextValues, [number, number]> = {
+  maxChars: [2000, 15000],
+  results: [1, 10],
+  excerptChars: [200, 1500],
+  perDocument: [1, 10],
+  meaningOnly: [0, 10],
+};
+
+export const DEFAULT_CONTEXT_PROFILE: ContextProfile = CONTEXT_PRESETS.medio;
+
+/** Profilo valido da qualsiasi valore salvato o ricevuto: mai eccezioni, nel dubbio il predefinito. */
+export function normalizeContextProfile(v: unknown): ContextProfile {
+  if (!v || typeof v !== 'object') return { ...DEFAULT_CONTEXT_PROFILE };
+  const o = v as Record<string, unknown>;
+  if (o['preset'] === 'piccolo' || o['preset'] === 'medio' || o['preset'] === 'grande') return { ...CONTEXT_PRESETS[o['preset']] };
+  if (o['preset'] !== 'personalizzato') return { ...DEFAULT_CONTEXT_PROFILE };
+  const out: ContextProfile = { ...DEFAULT_CONTEXT_PROFILE, preset: 'personalizzato' };
+  for (const key of Object.keys(CONTEXT_LIMITS) as (keyof ContextValues)[]) {
+    const raw = o[key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+    const [min, max] = CONTEXT_LIMITS[key];
+    out[key] = Math.min(max, Math.max(min, Math.round(raw)));
+  }
+  return out;
+}
