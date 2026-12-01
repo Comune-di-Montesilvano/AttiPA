@@ -136,7 +136,8 @@ export class NormeToolsService {
       ...(data ? { date: data } : {}),
       ...base,
       limit: profile.results,
-      perDocument: profile.perDocument,
+      // Una sola legge indicata: il tetto per documento toglierebbe proprio i passaggi chiesti.
+      perDocument: documents?.length === 1 ? profile.results : profile.perDocument,
       meaningOnly: profile.meaningOnly,
     });
     step.rows = res.hits.length;
@@ -150,6 +151,6 @@ export class NormeToolsService {
         note = `Nessun testo vigente al ${data}. Ci sono risultati in versioni successive (es. «${later.title}» vigente dal ${later.validFrom}): versioni precedenti non caricate.`;
       }
     }
-    return { text: searchForModel(res, domanda, profile, note), step };
+    return { text: searchForModel(res, domanda, profile, note, documents !== undefined), step };
   }
 }

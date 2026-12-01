@@ -255,10 +255,51 @@ describe('strumenti norme', () => {
     const { svc } = tools({ outlineOf });
     const top = await svc.run('norme_indice', { documento: 'codice' }, CONTEXT_PRESETS.grande);
     expect(top.text.length).toBeLessThan(2000);
-    expect(JSON.parse(top.text).indice).toMatch(/e altri \d+/);
+    expect(JSON.parse(top.text).indice).toMatch(/Allegati \(60\): I\.0, I\.1,.*I\.59\./);
     const one = JSON.parse((await svc.run('norme_indice', { documento: 'codice', sezione: 'I.3' }, medio)).text);
     expect(one.indice).toContain('Art. 1 – Oggetto');
     expect(outlineOf).toHaveBeenCalledWith('codice');
+  });
+
+  it('norme_indice senza sezione: tutte le etichette degli allegati, anche se sono 41 e il profilo è piccolo', async () => {
+    const labels = Array.from({ length: 41 }, (_, i) => `II.${i + 1}`);
+    const nodes = [
+      { level: 2, title: 'LIBRO I DEI PRINCIPI', annex: null, children: [{ level: 4, title: 'Art. 1', annex: null, children: [] }] },
+      ...labels.map((l) => ({
+        level: 2,
+        title: `Allegato ${l} – Titolo piuttosto lungo dell'allegato con molte parole di descrizione`,
+        annex: l,
+        children: [{ level: 4, title: 'Art. 1', annex: l, children: [] }],
+      })),
+    ];
+    const outlineOf = vi.fn().mockResolvedValue({ doc: { id: 'd1', title: 'Codice', reference: 'D.Lgs. 36/2023', source: 'normattiva' }, nodes });
+    const { svc } = tools({ outlineOf });
+    const top = await svc.run('norme_indice', { documento: 'codice' }, CONTEXT_PRESETS.piccolo);
+    expect(top.text.length).toBeLessThan(2000);
+    const indice = JSON.parse(top.text).indice as string;
+    for (const l of labels) expect(indice).toMatch(new RegExp(`\\b${l.replace('.', '\\.')}\\b`));
+    // Sezione inesistente: l'elenco delle sezioni tagliato, non sostituito da «… e altri 1».
+    const miss = JSON.parse((await svc.run('norme_indice', { documento: 'codice', sezione: 'zzz' }, CONTEXT_PRESETS.piccolo)).text).indice as string;
+    expect(miss).toMatch(/Nessuna sezione «zzz»/);
+  });
+
+  it('norme_articolo a parti: JSON mai oltre maxChars, anche con testo pieno di a capo e virgolette e metadati lunghi', async () => {
+    const text = Array.from({ length: 400 }, (_, i) => `"${i}"\n"x"\n`).join('\n');
+    const heavy = { ...article, source: 'normattiva' as const, title: 'T'.repeat(400), heading: 'H'.repeat(400), note: 'N'.repeat(3000), text };
+    const { svc } = tools({ article: vi.fn().mockResolvedValue(heavy) });
+    for (const parte of [1, 2]) {
+      const out = await svc.run('norme_articolo', { documento: 'x', articolo: '1', parte }, CONTEXT_PRESETS.piccolo);
+      expect(out.text.length).toBeLessThanOrEqual(4000);
+      expect(JSON.parse(out.text).testo.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('norme_cerca con una sola legge in «leggi»: niente tetto per documento, niente invito a usare «leggi»', async () => {
+    const search = vi.fn().mockResolvedValue(result([hit()], { alsoIn: [{ documentId: 'id-d.lgs. 36/2023', title: 'Codice', reference: 'D.Lgs. 36/2023', count: 3 }] }));
+    const { svc } = tools({ search });
+    const body = JSON.parse((await svc.run('norme_cerca', { domanda: 'direttore', leggi: ['d.lgs. 36/2023'] }, medio)).text);
+    expect(search.mock.calls[0]![1]).toMatchObject({ perDocument: 5 });
+    expect(body.nota).not.toContain('«leggi»');
   });
 
   it('norme_elenco: righe compatte, pagina, totale e nota se ce ne sono altre', async () => {

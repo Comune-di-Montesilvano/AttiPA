@@ -51,10 +51,16 @@ const ALSO_IN = 5;
 /** Righe per pagina dell'elenco dei documenti per il modello. */
 export const LIST_PAGE = 25;
 
+/**
+ * Domanda che nomina un allegato preciso («allegato II.14», «Allegato XV», «allegato A», «allegato 4/2»).
+ * «documenti allegati all'offerta» o «allegato a pena di…» sono il senso comune: non aprono gli allegati.
+ */
+const ANNEX_NAMED_RE = /\b[Aa]llegat[oi]\s+(?:[IVX]+(?:[.\s]?\d+)?\b|[ivx]+[.\s]\d|[A-Z](?![\w'’])|\d)/;
+
 /** Perimetro della ricerca: richiesto, o corpo più quanto nominato nella domanda; mai `abrogato`. */
 export function searchScopes(q: string, requested?: ChunkScope[]): ChunkScope[] {
   const out = new Set<ChunkScope>(requested?.length ? requested : ['corpo']);
-  if (/\ballegat[oi]\b/i.test(q)) out.add('allegato');
+  if (ANNEX_NAMED_RE.test(q)) out.add('allegato');
   if (/transitori|abrogazion/i.test(q)) out.add('transitorie');
   out.delete('abrogato');
   return [...out];

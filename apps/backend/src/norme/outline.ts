@@ -42,21 +42,45 @@ function label(n: OutlineNode): string {
   return count ? `${n.title} (${count} ${count === 1 ? 'articolo' : 'articoli'})` : n.title;
 }
 
-/** Righe fino a `max` caratteri; quelle che non entrano diventano «… e altri N». */
+/** Peso di una riga nel JSON per il modello: l'a capo diventa «\n» (2 caratteri). */
+const cost = (line: string): number => line.length + 2;
+
+/** Righe fino a `max` caratteri; quelle che non entrano diventano «… e altri N». Una prima riga troppo lunga si accorcia. */
 function fit(lines: string[], max: number): string {
   const out: string[] = [];
   let size = 0;
   for (let i = 0; i < lines.length; i++) {
     const tail = `… e altri ${lines.length - i}`;
-    const room = i === lines.length - 1 ? max : max - tail.length - 1;
-    if (size + lines[i]!.length + 1 > room) {
-      out.push(tail);
+    const room = i === lines.length - 1 ? max : max - cost(tail);
+    if (size + cost(lines[i]!) > room) {
+      if (i === 0 && room > 20) {
+        out.push(`${lines[0]!.slice(0, room - 3).trimEnd()}…`);
+        if (lines.length > 1) out.push(`… e altri ${lines.length - 1}`);
+      } else {
+        out.push(tail);
+      }
       break;
     }
     out.push(lines[i]!);
-    size += lines[i]!.length + 1;
+    size += cost(lines[i]!);
   }
   return out.join('\n');
+}
+
+/**
+ * Primo livello: parti del corpo e allegati con il numero di articoli. Se gli allegati per esteso non entrano,
+ * una riga con le sole etichette, così il modello le conosce tutte (es. 41 allegati del D.Lgs. 36/2023).
+ */
+function top(nodes: OutlineNode[], max: number): string {
+  const full = nodes.map(label);
+  if (full.reduce((s, l) => s + cost(l), 0) <= max) return full.join('\n');
+  const annexes = nodes.filter((n) => n.annex !== null);
+  if (!annexes.length) return fit(full, max);
+  const compact = fit(
+    [`Allegati (${annexes.length}): ${annexes.map((n) => n.annex || n.title).join(', ')}. Titoli e articoli: «sezione» con l'etichetta.`],
+    Math.min(max, Math.max(Math.floor(max / 2), 600)),
+  );
+  return `${fit(nodes.filter((n) => n.annex === null).map(label), max - cost(compact))}\n${compact}`;
 }
 
 function find(nodes: OutlineNode[], section: string): OutlineNode | undefined {
@@ -75,7 +99,7 @@ function find(nodes: OutlineNode[], section: string): OutlineNode | undefined {
  * Con `section` (etichetta di allegato o parole del titolo): il contenuto di quel nodo fino agli articoli.
  */
 export function renderOutline(nodes: OutlineNode[], section: string | undefined, max: number): string {
-  if (!section) return fit(nodes.map(label), max);
+  if (!section) return top(nodes, max);
   const node = find(nodes, section);
   if (!node) return fit([`Nessuna sezione «${section}». Sezioni: ${nodes.map((n) => n.title).join('; ')}`], max);
   const lines: string[] = [label(node)];

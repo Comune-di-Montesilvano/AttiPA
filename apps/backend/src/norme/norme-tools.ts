@@ -23,6 +23,10 @@ const OUTLINE_META = 700;
 /** Inizio di ogni comma nell'elenco dei commi di un articolo lungo. */
 const COMMA_HEAD = 100;
 const LIST_TITLE = 60;
+/** Nota del servizio (altre numerazioni dello stesso articolo) al più così lunga. */
+const NOTE_CHARS = 500;
+/** Pagina minima di un articolo letto a parti. */
+const MIN_PAGE = 200;
 
 const DATE_HELP =
   'Data dell\'atto (GG/MM/AAAA o AAAA-MM-GG): si usa la versione vigente a quella data. Assente = oggi. Serve per i regolamenti dell\'ente; le leggi sono al testo vigente oggi.';
@@ -111,7 +115,7 @@ const matchLabel = (m: NormaSearchHit['matchedBy']): string =>
     : 'solo significato: il passaggio non contiene le parole cercate, verificarne la pertinenza';
 
 /** Risultato di norme_cerca: estratti entro il profilo, note su quello che è rimasto fuori. */
-export function searchForModel(res: NormaSearchResult, query: string, profile: ContextProfile, extraNote?: string): string {
+export function searchForModel(res: NormaSearchResult, query: string, profile: ContextProfile, extraNote?: string, scoped = false): string {
   const risultati = res.hits.map((h) => {
     const e = excerpt(h.text, query, profile.excerptChars);
     return {
@@ -131,7 +135,9 @@ export function searchForModel(res: NormaSearchResult, query: string, profile: C
   if (res.hits.length === 0 && !extraNote) notes.push('Nessun passaggio trovato: riformulare la domanda o dire che le norme caricate non trattano l\'argomento.');
   if (res.hits.length) notes.push('Estratti: per il testo usare norme_articolo (con «allegato» se indicato), per la struttura norme_indice.');
   if (res.alsoIn.length) {
-    notes.push(`Altri passaggi pertinenti, trovato anche in: ${res.alsoIn.map((d) => `${cut(d.title, 80)} (${d.reference}): ${d.count}`).join('; ')}. Per vederli: «leggi».`);
+    notes.push(`Altri passaggi pertinenti, trovato anche in: ${res.alsoIn.map((d) => `${cut(d.title, 80)} (${d.reference}): ${d.count}`).join('; ')}. ${
+        scoped ? 'Per vederli: una domanda più precisa o norme_articolo / norme_indice.' : 'Per vederli: «leggi».'
+      }`);
   }
   if (res.excluded.allegato) notes.push(`${res.excluded.allegato} passaggi pertinenti negli allegati: per vederli includi ["allegati"].`);
   if (res.excluded.transitorie) notes.push(`${res.excluded.transitorie} passaggi pertinenti nelle norme transitorie: per vederli includi ["transitorie"].`);
@@ -166,7 +172,7 @@ const normalizeComma = (c: string): string => c.trim().toLowerCase().replace(/\s
 export function articleForModel(a: NormaArticle, profile: ContextProfile, opts: { comma?: string; parte?: number } = {}): string {
   const budget = Math.max(500, profile.maxChars - ARTICLE_META);
   const commi = splitCommi(a.text);
-  const notes = a.note ? [a.note] : [];
+  const baseNotes = a.note ? [cut(a.note, NOTE_CHARS)] : [];
   let content = a.text;
   let comma: string | undefined;
   if (opts.comma !== undefined) {
@@ -180,23 +186,34 @@ export function articleForModel(a: NormaArticle, profile: ContextProfile, opts: 
     comma = found.comma;
   }
   const avviso = a.source === 'normattiva' ? { avviso: NORMATTIVA_NOTICE } : {};
-  const done = (extra: Record<string, unknown>) =>
-    JSON.stringify({ ...articleMeta(a), ...(comma ? { comma } : {}), ...extra, ...(notes.length ? { nota: notes.join(' ') } : {}), ...avviso });
-  if (content.length <= budget && (opts.parte ?? 1) === 1) return done({ testo: content });
+  const done = (extra: Record<string, unknown>, more: string[] = []) => {
+    const notes = [...baseNotes, ...more];
+    return JSON.stringify({ ...articleMeta(a), ...(comma ? { comma } : {}), ...extra, ...(notes.length ? { nota: notes.join(' ') } : {}), ...avviso });
+  };
+  const whole = done({ testo: content });
+  if ((opts.parte ?? 1) === 1 && whole.length <= profile.maxChars) return whole;
+  const partNote = (p: number, n: number) => `Testo lungo: parte ${p} di ${n}${p < n ? `; per il seguito «parte» ${p + 1}` : ''}.`;
+  // Pagine misurate sul JSON (a capo e virgolette raddoppiano), uguali per ogni chiamata con lo stesso profilo.
+  let size = budget;
+  let parts = pages(content, size);
+  for (let i = 0; i < 30; i++) {
+    const worst = Math.max(...parts.map((t, j) => done({ testo: t }, [partNote(j + 1, parts.length)]).length));
+    if (worst <= profile.maxChars || size <= MIN_PAGE) break;
+    size = Math.max(MIN_PAGE, size - (worst - profile.maxChars) - 20);
+    parts = pages(content, size);
+  }
   const numbered = commi.filter((c) => c.comma);
-  const parts = pages(content, budget);
   if (opts.parte === undefined && comma === undefined && numbered.length >= 2) {
-    notes.push(`Articolo lungo (${a.text.length} caratteri): leggere un comma con «comma» oppure il testo a pezzi con «parte» (1–${parts.length}).`);
+    const note = `Articolo lungo (${a.text.length} caratteri): leggere un comma con «comma» oppure il testo a pezzi con «parte» (1–${parts.length}).`;
     const list = commi.map((c) => ({ comma: c.comma || 'premessa', inizio: cut(c.text.replace(/\s+/g, ' '), COMMA_HEAD) }));
     let n = list.length;
-    let text = done({ commi: list });
-    while (text.length > profile.maxChars && n > 1) text = done({ commi: list.slice(0, --n) });
+    let text = done({ commi: list }, [note]);
+    while (text.length > profile.maxChars && n > 1) text = done({ commi: list.slice(0, --n) }, [note]);
     return text;
   }
   const p = opts.parte ?? 1;
   if (p > parts.length) throw new Error(`La parte ${p} non c'è: il testo ha ${parts.length} parti.`);
-  notes.push(`Testo lungo: parte ${p} di ${parts.length}${p < parts.length ? `; per il seguito «parte» ${p + 1}` : ''}.`);
-  return done({ testo: parts[p - 1] });
+  return done({ testo: parts[p - 1] }, [partNote(p, parts.length)]);
 }
 
 /** Risultato di norme_indice: primo livello sotto OUTLINE_TOP caratteri, una sezione entro il profilo. */
