@@ -28,7 +28,8 @@ export const MAX_CHUNK = 2000;
 const HEADING_RE = /^(#{1,4})\s+(.+?)\s*$/;
 const ARTICLE_RE = /^Art\.\s+(\S+)/;
 const SEP = ' › ';
-const ANNEX_RE = /^Allegato\b\s*([^\s–—]*)/i;
+/** Titolo di un allegato: «Allegato II.14 – …»; gruppo 1 = etichetta. */
+export const ANNEX_HEADING_RE = /^Allegato\b\s*([^\s–—]*)/i;
 const TRANSITORY_RE = /\b(disposizion[ei]|norm[ae])\s+(transitori|finali)|\babrogazion|\bnorme\s+abrogate\b/i;
 /** Rimandi alle note finali di Normattiva: «((63))», «(4)». */
 const NOTE_REF_RE = /\(\(\d+\)\)|\(\d+\)/g;
@@ -106,7 +107,7 @@ export function chunkMarkdown(md: string): Chunk[] {
     flush();
     const level = h[1]!.length;
     const text = h[2]!;
-    const a = level === 2 || level === 3 ? ANNEX_RE.exec(text) : null;
+    const a = level === 2 || level === 3 ? ANNEX_HEADING_RE.exec(text) : null;
     if (level === 1) {
       title = text;
     } else if (a) {
