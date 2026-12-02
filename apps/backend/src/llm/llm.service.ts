@@ -13,6 +13,8 @@ export const EMBED_BATCH = 32;
 export class LlmService {
   private readonly cfg: AppConfiguration['llm'];
   private readonly provider: LlmProvider | null;
+  /** Provider dell'embedding: lo stesso della chat, o uno proprio con LLM_EMBED_BASE_URL. */
+  private readonly embedProvider: LlmProvider | null;
 
   constructor(config: ConfigService<AppConfiguration, true>) {
     this.cfg = config.get('llm', { infer: true });
@@ -20,6 +22,15 @@ export class LlmService {
       this.cfg.provider === 'openai-compatible'
         ? new OpenAiCompatibleProvider({ baseUrl: this.cfg.baseUrl, model: this.cfg.model, apiKey: this.cfg.apiKey, timeoutMs: this.cfg.timeoutMs })
         : null;
+    this.embedProvider =
+      this.provider && this.cfg.embedBaseUrl
+        ? new OpenAiCompatibleProvider({
+            baseUrl: this.cfg.embedBaseUrl,
+            model: this.cfg.embedModel,
+            apiKey: this.cfg.embedApiKey || this.cfg.apiKey,
+            timeoutMs: this.cfg.timeoutMs,
+          })
+        : this.provider;
   }
 
   /** Modello di embedding (LLM_EMBED_MODEL); vuoto = ricerca solo full-text. */
@@ -29,11 +40,11 @@ export class LlmService {
 
   /** Embedding a lotti di EMBED_BATCH testi; `timeoutMs` per chiamata (default LLM_TIMEOUT_MS). */
   async embed(texts: string[], timeoutMs?: number): Promise<number[][]> {
-    if (!this.provider) throw new LlmError(this.configError() ?? 'Provider non disponibile');
+    if (!this.embedProvider) throw new LlmError(this.configError() ?? 'Provider non disponibile');
     if (!this.cfg.embedModel) throw new LlmError('LLM_EMBED_MODEL non configurato');
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += EMBED_BATCH) {
-      out.push(...(await this.provider.embed(this.cfg.embedModel, texts.slice(i, i + EMBED_BATCH), timeoutMs)));
+      out.push(...(await this.embedProvider.embed(this.cfg.embedModel, texts.slice(i, i + EMBED_BATCH), timeoutMs)));
     }
     return out;
   }
