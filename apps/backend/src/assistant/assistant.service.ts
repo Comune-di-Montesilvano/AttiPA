@@ -1,10 +1,37 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import type { AssistantChatResponse, AssistantMessage, AssistantStep } from '@attipa/shared-types';
+import { ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
+import { DataSource, MoreThan } from 'typeorm';
+import type { AssistantMessage, AssistantStep, ConversationMessage, DocumentChange } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmError, type ChatMessage } from '../llm/llm.types.js';
+import { ConversationDocument } from '../entities/conversation-document.entity.js';
+import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
+import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
-import { systemPrompt } from './assistant.prompt.js';
+import { interviewLines, systemPrompt } from './assistant.prompt.js';
+import { ConversationsService, documentInfo } from './conversations.service.js';
+import { DocumentsService, type DocumentToolset } from './documents.service.js';
+import { historyWindow } from './history.js';
+
+const BUSY = "l'assistente sta già rispondendo in questa conversazione";
+const SUMMARY_MAX = 1500;
+const SUMMARY_PROMPT =
+  'Riassumi in al più 1.500 caratteri i fatti utili alla pratica (dati, decisioni, documenti). Solo il riassunto, in italiano.';
+
+export interface ChatOptions {
+  /** Righe aggiunte al prompt di sistema (intervista, riassunto). */
+  context?: string;
+  /** Strumenti documento_* della conversazione. */
+  documents?: DocumentToolset | null;
+}
+
+export interface ChatOutcome {
+  reply: string;
+  steps: AssistantStep[];
+  modifiche: DocumentChange[];
+}
 
 @Injectable()
 export class AssistantService {
@@ -14,25 +41,121 @@ export class AssistantService {
     private readonly llm: LlmService,
     private readonly tools: ToolsService,
     private readonly settings: ContextSettingsService,
+    private readonly conversations: ConversationsService,
+    private readonly documents: DocumentsService,
+    @InjectDataSource() private readonly ds: DataSource,
   ) {}
 
   /**
-   * Ciclo strumenti: il modello chiede query Tinn o ricerche nelle norme, il backend le esegue e gli
+   * Messaggio dell'operatore in una sua conversazione: salvato, mandato al modello con la storia recente (i più
+   * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione.
+   */
+  async send(owner: string, convId: string, text: string, now: Date = new Date()): Promise<ConversationMessage> {
+    const conv = await this.conversations.entity(owner, convId);
+    // Lucchetto: un invio rimasto appeso (processo caduto) scade dopo 15 minuti.
+    const locked = (await this.ds.query(
+      `UPDATE conversations SET in_corso_dal = now() WHERE id = $1 AND (in_corso_dal IS NULL OR in_corso_dal < now() - interval '15 minutes') RETURNING id`,
+      [conv.id],
+    )) as unknown[];
+    const rows = Array.isArray(locked[0]) ? (locked[0] as unknown[]) : locked;
+    if (!rows.length) throw new ConflictException(BUSY);
+    try {
+      const repo = this.ds.getRepository(ConversationMessageRow);
+      const last = await repo.findOne({ where: { conversazione: conv.id }, order: { ordine: 'DESC' } });
+      const ordine = (last?.ordine ?? 0) + 1;
+      await repo.insert({ id: randomUUID(), conversazione: conv.id, ordine, ruolo: 'user', contenuto: text, creato: now });
+
+      const profile = await this.settings.profile();
+      const open = await repo.find({ where: { conversazione: conv.id, ordine: MoreThan(conv.riassuntoFinoA) }, order: { ordine: 'ASC' } });
+      const { toSummarize, recent } = historyWindow(open, conv.riassuntoFinoA, profile.historyChars);
+      if (toSummarize.length) {
+        conv.riassunto = await this.summarize(conv.riassunto, toSummarize);
+        conv.riassuntoFinoA = toSummarize.at(-1)!.ordine;
+        await this.ds.getRepository(Conversation).update(conv.id, { riassunto: conv.riassunto, riassuntoFinoA: conv.riassuntoFinoA });
+      }
+
+      const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
+      const context = [interviewLines(conv.titolo, docs.map(documentInfo)), conv.riassunto ? `Riassunto della conversazione: ${conv.riassunto}` : '']
+        .filter(Boolean)
+        .join('\n\n');
+      const out = await this.chat(
+        recent.map((m) => ({ role: m.ruolo, content: m.contenuto })),
+        owner,
+        now,
+        { context, documents: docs.length ? await this.documents.tools(conv) : null },
+      );
+
+      const reply = this.ds.getRepository(ConversationMessageRow).create({
+        id: randomUUID(),
+        conversazione: conv.id,
+        ordine: ordine + 1,
+        ruolo: 'assistant',
+        contenuto: out.reply,
+        steps: out.steps,
+        modifiche: out.modifiche,
+      });
+      await repo.save(reply);
+      // L'approvazione delle correzioni vale per un giro: per altre modifiche l'operatore approva di nuovo.
+      await this.ds.getRepository(ConversationDocument).update({ conversazione: conv.id, revisioneApprovata: true }, { revisioneApprovata: false });
+      await this.conversations.touch(conv.id);
+      const saved = await repo.findOneByOrFail({ id: reply.id });
+      return {
+        id: saved.id,
+        ruolo: 'assistant',
+        contenuto: saved.contenuto,
+        steps: saved.steps ?? [],
+        modifiche: saved.modifiche ?? [],
+        creato: saved.creato.toISOString(),
+      };
+    } finally {
+      await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
+    }
+  }
+
+  /** Riassunto dei messaggi che escono dal contesto, a partire dal riassunto precedente. Senza strumenti. */
+  private async summarize(previous: string | null, messages: ConversationMessageRow[]): Promise<string> {
+    const transcript = messages.map((m) => `${m.ruolo === 'user' ? 'Operatore' : 'Assistente'}: ${m.contenuto}`).join('\n\n');
+    try {
+      const res = await this.llm.chat({
+        messages: [
+          { role: 'system', content: SUMMARY_PROMPT },
+          { role: 'user', content: (previous ? `Riassunto precedente: ${previous}\n\n` : '') + transcript },
+        ],
+      });
+      return res.content.trim().slice(0, SUMMARY_MAX);
+    } catch (e) {
+      if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
+      throw e;
+    }
+  }
+
+  /**
+   * Ciclo strumenti: il modello chiede query Tinn, norme, fonti o documenti, il backend le esegue e gli
    * restituisce i risultati, finché il modello risponde in testo o finiscono i passi.
    */
-  async chat(history: AssistantMessage[], username: string, now: Date = new Date()): Promise<AssistantChatResponse> {
+  async chat(history: AssistantMessage[], username: string, now: Date = new Date(), options: ChatOptions = {}): Promise<ChatOutcome> {
     const [toolset, profile] = await Promise.all([this.tools.toolset(), this.settings.profile()]);
     const today = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Rome' });
-    const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(today, toolset.tinnAvailable) }, ...history];
+    const system = [systemPrompt(today, toolset.tinnAvailable), options.context ?? ''].filter(Boolean).join('\n\n');
+    const messages: ChatMessage[] = [{ role: 'system', content: system }, ...history];
+    const docTools = options.documents ?? null;
+    const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
     const steps: AssistantStep[] = [];
+    const modifiche: DocumentChange[] = [];
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages, tools: toolset.tools });
-        if (res.toolCalls.length === 0) return this.done(res.content, steps, username);
+        const res = await this.llm.chat({ messages, tools });
+        if (res.toolCalls.length === 0) return this.done(res.content, steps, modifiche, username);
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         for (const call of res.toolCalls) {
-          const out = await this.tools.run(toolset, call.name, call.arguments, profile);
+          let out;
+          if (docTools && call.name.startsWith('documento_')) {
+            out = await docTools.run(call.name, call.arguments, profile);
+            if (out.change) modifiche.push(out.change);
+          } else {
+            out = await this.tools.run(toolset, call.name, call.arguments, profile);
+          }
           steps.push(out.step);
           messages.push({ role: 'tool', toolCallId: call.id, content: out.text });
         }
@@ -40,16 +163,16 @@ export class AssistantService {
       // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
       messages.push({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
       const last = await this.llm.chat({ messages });
-      return this.done(last.content, steps, username);
+      return this.done(last.content, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;
     }
   }
 
-  private done(content: string, steps: AssistantStep[], username: string): AssistantChatResponse {
-    // Nel log chi e quali strumenti, mai domande o risultati (possono contenere dati personali).
+  private done(content: string, steps: AssistantStep[], modifiche: DocumentChange[], username: string): ChatOutcome {
+    // Nel log chi e quali strumenti, mai domande, risultati o testo dei documenti (possono contenere dati personali).
     this.logger.log(`assistente: ${username}, strumenti ${steps.map((s) => s.tool).join(',') || '-'}`);
-    return { reply: content.trim() || 'Il modello non ha prodotto una risposta.', steps };
+    return { reply: content.trim() || 'Il modello non ha prodotto una risposta.', steps, modifiche };
   }
 }

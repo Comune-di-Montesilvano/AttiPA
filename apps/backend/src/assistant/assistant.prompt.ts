@@ -1,3 +1,5 @@
+import type { AttivitaAtto, ConversationDocumentInfo, TipoAtto } from '@attipa/shared-types';
+
 /**
  * Istruzioni di sistema dell'assistente. Le regole sul DB Tinn vengono da quelle verificate
  * in tinn-contabilita (CLAUDE.md): qui solo quelle che servono a usare bene gli strumenti.
@@ -35,4 +37,51 @@ export function systemPrompt(today: string, tinnAvailable: boolean): string {
     .filter((l, i, a) => l !== '' || a[i - 1] !== '')
     .join('\n')
     .trim();
+}
+
+const SOURCES: Partial<Record<TipoAtto, string>> = {
+  determina: 'bilancio, PEG, incarico del dirigente, regolamenti di settore',
+  delibera: 'statuto, DUP, bilancio',
+  ordinanza: 'statuto, regolamenti di polizia locale',
+  regolamento: 'statuto, regolamenti collegati',
+  bando: 'programma degli acquisti, regolamento incentivi',
+  capitolato: 'programma degli acquisti, regolamento incentivi',
+};
+const ARTICLE: Record<TipoAtto, string> = {
+  determina: 'la',
+  delibera: 'la',
+  ordinanza: "l'",
+  regolamento: 'il',
+  bando: 'il',
+  capitolato: 'il',
+  altro: '',
+};
+const ACTION: Record<AttivitaAtto, string> = { scrivere: 'da scrivere', revisionare: 'da revisionare', parere: 'per il parere' };
+
+const docName = (d: ConversationDocumentInfo) => (d.tipo === 'altro' ? d.tipoLibero?.trim() || 'documento' : d.tipo);
+const docSource = (d: ConversationDocumentInfo) =>
+  d.formato === 'rtf' ? 'modello caricato' : d.nomeFile ? 'testo dal PDF' : 'bozza senza modello';
+
+/** Righe del prompt con l'intervista: pratica, documenti, regole di lavoro e fonti da verificare. */
+export function interviewLines(titolo: string, docs: ConversationDocumentInfo[]): string {
+  const list = docs.length
+    ? 'Documenti (strumenti documento_*): ' +
+      docs.map((d) => `(${d.numero}) ${docName(d)} ${ACTION[d.azione]}, ${docSource(d)}, ${d.paragrafi} paragrafi`).join('; ') +
+      '.'
+    : 'Documenti: nessuno.';
+  const seen = new Set<TipoAtto>();
+  const sources: string[] = [];
+  for (const d of docs) {
+    const s = SOURCES[d.tipo];
+    if (!s || seen.has(d.tipo)) continue;
+    seen.add(d.tipo);
+    const art = ARTICLE[d.tipo];
+    sources.push(`Fonti da verificare con fonti_vigenti per ${art}${art.endsWith("'") ? '' : ' '}${d.tipo}: ${s}.`);
+  }
+  return [
+    `Pratica: ${titolo}.`,
+    list,
+    "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione elenca prima le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
+    ...sources,
+  ].join('\n');
 }

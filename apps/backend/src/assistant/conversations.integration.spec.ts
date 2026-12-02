@@ -5,7 +5,10 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
-import type { ConversationDetail, ConversationSummary, JwtOperatorPayload, RetentionSettings } from '@attipa/shared-types';
+import type { ConversationDetail, ConversationMessage, ConversationSummary, JwtOperatorPayload, RetentionSettings } from '@attipa/shared-types';
+import { LlmService } from '../llm/llm.service.js';
+import type { ChatRequest, ChatResult } from '../llm/llm.types.js';
+import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
@@ -151,6 +154,143 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
     expect((await post({ azione: 'scrivere', documenti: Array.from({ length: 6 }, () => ({ tipo: 'determina' })) })).status).toBe(400);
     expect((await post({ azione: 'scrivere', documenti: [{ tipo: 'determina', extra: 1 }] })).status).toBe(400);
     expect((await post(undefined)).status).toBe(400);
+  });
+
+  describe('messaggi', () => {
+    const requests: ChatRequest[] = [];
+    let replies: ((req: ChatRequest) => ChatResult | Promise<ChatResult>)[] = [];
+    const text = (content: string) => () => ({ content, toolCalls: [] });
+    const call = (name: string, args: Record<string, unknown>) => () => ({ content: '', toolCalls: [{ id: `c${requests.length}`, name, arguments: args }] });
+    const send = (id: string, testo: string, who = anna) =>
+      who(`/assistant/conversazioni/${id}/messaggi`, { method: 'POST', body: JSON.stringify({ testo }) });
+    const draft = async (id: string, azione: 'scrivere' | 'revisionare', markdown = 'Premesso che\n\nVisto') => {
+      const ds = app.get(DataSource);
+      await ds.query('UPDATE conversations SET documenti_creati = documenti_creati + 1 WHERE id = $1', [id]);
+      await ds.getRepository(ConversationDocument).insert({
+        id: randomUUID(),
+        conversazione: id,
+        numero: 1,
+        tipo: 'determina',
+        azione,
+        formato: 'markdown',
+        originale: Buffer.from(markdown),
+        markdown,
+        paragrafi: markdown.split('\n\n').map((testo, i) => ({ n: i + 1, testo, modificabile: true })),
+      });
+    };
+
+    beforeAll(() => {
+      vi.spyOn(app.get(LlmService), 'chat').mockImplementation(async (req: ChatRequest) => {
+        requests.push(structuredClone(req));
+        const next = replies.shift();
+        if (!next) throw new Error('nessuna risposta preparata');
+        return next(req);
+      });
+    });
+
+    it('messaggio → risposta salvata con gli strumenti; ultima attività aggiornata', async () => {
+      const c = await create();
+      await app.get(DataSource).getRepository(Conversation).update(c.id, { ultimaAttivita: new Date('2026-01-01T00:00:00Z') });
+      replies = [call('norme_elenco', {}), text('Servono oggetto e importo.')];
+      const res = await send(c.id, 'Scriviamo la determina');
+      expect(res.status).toBe(201);
+      const m = (await res.json()) as ConversationMessage;
+      expect(m).toMatchObject({ ruolo: 'assistant', contenuto: 'Servono oggetto e importo.', modifiche: [] });
+      expect(m.steps.map((s) => s.tool)).toEqual(['norme_elenco']);
+      const system = requests.at(-1)!.messages[0]!.content;
+      expect(system).toContain('Pratica: Determina + Capitolato.');
+      expect(system).toContain('Documenti: nessuno.');
+      expect(requests.at(-1)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
+      const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([
+        ['user', 'Scriviamo la determina'],
+        ['assistant', 'Servono oggetto e importo.'],
+      ]);
+      expect(got.messaggi[1]!.steps).toHaveLength(1);
+      expect(new Date(got.ultimaAttivita).getFullYear()).toBeGreaterThan(2026 - 1);
+      expect(got.ultimaAttivita > '2026-01-02').toBe(true);
+    });
+
+    it('documento_sostituisci: modifica nel messaggio e nel registro', async () => {
+      const c = await create();
+      await draft(c.id, 'scrivere');
+      replies = [call('documento_sostituisci', { n: 2, testo: 'Visto il bilancio' }), text('Fatto.')];
+      const m = (await (await send(c.id, 'cambia il secondo paragrafo')).json()) as ConversationMessage;
+      expect(requests.at(-1)!.tools!.map((t) => t.name)).toContain('documento_sostituisci');
+      expect(m.modifiche).toEqual([{ documento: 1, op: 'sostituisci', n: 2, prima: 'Visto', dopo: 'Visto il bilancio' }]);
+      const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(got.documenti[0]!.modifiche).toBe(1);
+    });
+
+    it('due invii insieme: uno 409; finita la risposta il successivo passa', async () => {
+      const c = await create();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      replies = [async () => (await gate, { content: 'primo', toolCalls: [] })];
+      const first = send(c.id, 'uno');
+      await new Promise((r) => setTimeout(r, 300));
+      const second = await send(c.id, 'due');
+      expect(second.status).toBe(409);
+      expect(((await second.json()) as { message: string }).message).toBe("l'assistente sta già rispondendo in questa conversazione");
+      release();
+      expect((await first).status).toBe(201);
+      replies = [text('terzo')];
+      expect((await send(c.id, 'tre')).status).toBe(201);
+      // Il modello che fallisce sblocca comunque la conversazione.
+      replies = [];
+      expect((await send(c.id, 'quattro')).status).toBe(500);
+      replies = [text('cinque')];
+      expect((await send(c.id, 'cinque')).status).toBe(201);
+    });
+
+    it('revisione: dopo approva un solo giro di modifiche', async () => {
+      const c = await create({ azione: 'revisionare', documenti: [{ tipo: 'determina' }] });
+      await draft(c.id, 'revisionare');
+      expect((await anna(`/assistant/conversazioni/${c.id}/documenti/1/approva`, { method: 'POST' })).status).toBe(201);
+      replies = [call('documento_sostituisci', { n: 1, testo: 'Premesso che il servizio' }), text('Corretto.')];
+      expect(((await (await send(c.id, 'applica')).json()) as ConversationMessage).modifiche).toHaveLength(1);
+      replies = [call('documento_sostituisci', { n: 1, testo: 'Altro' }), text('Non posso.')];
+      const m = (await (await send(c.id, 'ancora')).json()) as ConversationMessage;
+      expect(m.modifiche).toEqual([]);
+      expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
+    });
+
+    it('conversazione lunga col profilo piccolo: riassunto senza strumenti, poi solo i recenti', async () => {
+      const c = await create();
+      const ds = app.get(DataSource);
+      const repo = ds.getRepository(ConversationMessageRow);
+      for (let i = 1; i <= 6; i++) {
+        await repo.insert({ id: randomUUID(), conversazione: c.id, ordine: i, ruolo: i % 2 ? 'user' : 'assistant', contenuto: `vecchio-${i} ` + 'x'.repeat(2500) });
+      }
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      try {
+        replies = [text('Riassunto: importo 40.000,00 €.'), text('Ok.')];
+        const before = requests.length;
+        expect((await send(c.id, 'continuiamo')).status).toBe(201);
+        const [summary, main] = requests.slice(before);
+        expect(summary!.tools).toBeUndefined();
+        expect(summary!.messages[0]!.content).toContain('Riassumi in al più 1.500 caratteri');
+        expect(summary!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
+        const sys = main!.messages[0]!.content;
+        expect(sys).toContain('Riassunto della conversazione: Riassunto: importo 40.000,00 €.');
+        const rest = main!.messages.slice(1).map((m) => m.content).join(' ');
+        expect(rest).not.toContain('vecchio-1');
+        expect(rest).toContain('continuiamo');
+        const row = await ds.getRepository(Conversation).findOneByOrFail({ id: c.id });
+        expect(row.riassuntoFinoA).toBeGreaterThan(0);
+        expect(row.riassunto).toBe('Riassunto: importo 40.000,00 €.');
+      } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    it('bruno sui messaggi di anna → 404; vecchia rotta /assistant/chat → 404; testo vuoto → 400', async () => {
+      const c = await create();
+      expect((await send(c.id, 'ciao', bruno)).status).toBe(404);
+      expect((await anna('/assistant/chat', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] }) })).status).toBe(404);
+      expect((await send(c.id, '')).status).toBe(400);
+      expect((await send(c.id, 'x'.repeat(8001))).status).toBe(400);
+    });
   });
 
   async function seedChildren(id: string): Promise<void> {
