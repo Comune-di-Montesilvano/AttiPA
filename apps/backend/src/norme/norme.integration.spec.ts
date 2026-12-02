@@ -154,6 +154,9 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     vi.stubEnv('LLM_BASE_URL', `${url}/v1`);
     vi.stubEnv('LLM_MODEL', 'chat');
     vi.stubEnv('LLM_EMBED_MODEL', 'emb');
+    // Mai l'endpoint di embedding del .env di sviluppo: tutto sul server finto.
+    vi.stubEnv('LLM_EMBED_BASE_URL', '');
+    vi.stubEnv('LLM_EMBED_API_KEY', '');
     vi.stubEnv('NORME_QUERY_EMBED_TIMEOUT_MS', '300');
     const { AppModule } = await import('../app.module.js');
     const { setupApp } = await import('../setup-app.js');

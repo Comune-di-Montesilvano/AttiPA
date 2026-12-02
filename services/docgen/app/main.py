@@ -4,14 +4,19 @@ e import in Markdown (POST /markdown: pandoc, pypdfium2, titoli di capi e artico
 Servizio interno, nessuna porta sull'host. Ogni conversione in una cartella temporanea
 propria, con profilo LibreOffice separato (due soffice sullo stesso profilo si bloccano).
 """
+import base64
+import json
 import os
 import subprocess
 import tempfile
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 import pypdfium2 as pdfium
+
+from app import rtf
 
 from app.markdown import normalize
 from app.pdf import pdf_markdown, pdf_pages
@@ -31,7 +36,12 @@ OUTPUTS = {
     'pdf': 'application/pdf',
     'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'odt': 'application/vnd.oasis.opendocument.text',
+    'rtf': 'application/rtf',
 }
+MAX_EDITS = 500
+MAX_EDIT_TEXT = 20_000
+MAX_MARKDOWN = 2 * 1024 * 1024
+EDIT_OPS = {'sostituisci', 'inserisci_dopo', 'elimina'}
 
 
 @app.get('/health')
@@ -136,3 +146,79 @@ async def convert(file: UploadFile, target: str = 'pdf'):
         with open(out, 'rb') as f:
             body = f.read()
     return Response(content=body, media_type=OUTPUTS[target])
+
+
+# ── RTF a paragrafi (assistente: modelli degli operatori) ─────────────────────
+
+def paragraphs_json(data):
+    return [{'n': p.n, 'testo': p.text, 'modificabile': p.editable} for p in rtf.parse(data)]
+
+
+def edits_from(raw):
+    """Modifiche dal campo `modifiche` (JSON): 400 se la forma non è quella attesa."""
+    try:
+        items = json.loads(raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail='modifiche: JSON non valido') from e
+    if not isinstance(items, list) or len(items) > MAX_EDITS:
+        raise HTTPException(status_code=400, detail=f'modifiche: elenco di al più {MAX_EDITS} voci')
+    out = []
+    for it in items:
+        if (not isinstance(it, dict) or it.get('op') not in EDIT_OPS or type(it.get('n')) is not int
+                or not isinstance(it.get('testo', ''), str) or len(it.get('testo', '')) > MAX_EDIT_TEXT):
+            raise HTTPException(status_code=400, detail='modifiche: voce non valida (op, n, testo)')
+        out.append(rtf.Edit(it['op'], it['n'], it.get('testo', '')))
+    return out
+
+
+@app.post('/rtf/paragrafi')
+async def rtf_paragraphs(file: UploadFile):
+    _, data = await read_upload(file, {'.rtf'})
+    try:
+        return {'paragrafi': await run_in_threadpool(paragraphs_json, data)}
+    except rtf.RtfError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+@app.post('/rtf/applica')
+async def rtf_apply(file: UploadFile, modifiche: str = Form(...)):
+    _, data = await read_upload(file, {'.rtf'})
+    edits = edits_from(modifiche)
+
+    def run():
+        out = rtf.apply(data, edits)
+        return out, paragraphs_json(out)
+    try:
+        out, paragraphs = await run_in_threadpool(run)
+    except (rtf.RtfError, rtf.EditError) as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    return {'rtf': base64.b64encode(out).decode('ascii'), 'paragrafi': paragraphs}
+
+
+class MarkdownIn(BaseModel):
+    markdown: str = Field(max_length=MAX_MARKDOWN)
+
+
+def markdown_to_rtf(md, workdir):
+    src = os.path.join(workdir, 'documento.md')
+    out = os.path.join(workdir, 'documento.rtf')
+    with open(src, 'w', encoding='utf-8') as f:
+        f.write(md)
+    res = subprocess.run(
+        [PANDOC, '+RTS', '-M512m', '-RTS', '--sandbox', '--from', 'gfm', '--to', 'rtf', '--standalone', '-o', out, src],
+        capture_output=True, timeout=TIMEOUT,
+    )
+    if res.returncode != 0 or not os.path.exists(out):
+        raise RuntimeError(res.stderr.decode('utf-8', errors='replace').strip()[:300] or 'conversione non riuscita')
+    with open(out, 'rb') as f:
+        return f.read()
+
+
+@app.post('/rtf/da-markdown')
+async def rtf_from_markdown(body: MarkdownIn):
+    with tempfile.TemporaryDirectory() as work:
+        try:
+            data = await run_in_threadpool(markdown_to_rtf, body.markdown, work)
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+    return Response(content=data, media_type='application/rtf')

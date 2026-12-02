@@ -13,6 +13,10 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import { AssistantService as Svc } from './assistant.service.js';
+import { interviewLines } from './assistant.prompt.js';
+import type { ConversationsService } from './conversations.service.js';
+import type { DocumentsService } from './documents.service.js';
+import type { DataSource } from 'typeorm';
 
 /** Servizio con i veri ToolsService/TinnToolsService/NormeToolsService sopra servizi finti. */
 class AssistantService extends Svc {
@@ -21,6 +25,9 @@ class AssistantService extends Svc {
       llm,
       new ToolsService(new TinnToolsService(tinn), new NormeToolsService(norme as NormeService, {} as LawQueueService), new FontiToolsService({} as FontiService)),
       { profile: () => Promise.resolve(DEFAULT_CONTEXT_PROFILE) } as unknown as ContextSettingsService,
+      {} as ConversationsService,
+      {} as DocumentsService,
+      {} as DataSource,
     );
   }
 }
@@ -57,7 +64,7 @@ describe('AssistantService', () => {
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
     const { llm, requests } = fakeLlm([text('Ciao')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
-    expect(res).toEqual({ reply: 'Ciao', steps: [] });
+    expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [] });
     expect(requests[0]!.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('27/11/2026') });
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
     expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
@@ -82,7 +89,7 @@ describe('AssistantService', () => {
     const tinn = fakeTinn();
     const res = await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
     expect(tinn.runQuery).toHaveBeenCalledWith('storia_capitolo', { CAPITOLO: 10565 }, 500);
-    expect(res).toEqual({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }] });
+    expect(res).toEqual({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }], modifiche: [] });
     const second = requests[1]!.messages;
     expect(second.at(-2)).toMatchObject({ role: 'assistant', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo' }] });
     expect(second.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c1' });
@@ -139,5 +146,34 @@ describe('AssistantService', () => {
     await expect(new AssistantService(llm, fakeTinn()).chat(ask, 'u', now)).rejects.toThrow(new ServiceUnavailableException('Modello non raggiungibile'));
     const empty = fakeLlm([text('  ')]);
     await expect(new AssistantService(empty.llm, fakeTinn()).chat(ask, 'u', now)).resolves.toMatchObject({ reply: expect.stringContaining('non ha prodotto') });
+  });
+});
+
+describe('interviewLines', () => {
+  it('pratica, documenti con azione e modello, regole e fonti da verificare per tipo', () => {
+    const doc = { tipoLibero: null, nomeFile: null, modifiche: 0, revisioneApprovata: false } as const;
+    const out = interviewLines('Determina + Capitolato', [
+      { ...doc, numero: 1, tipo: 'determina', azione: 'scrivere', formato: 'rtf', nomeFile: 'modello.rtf', paragrafi: 84 },
+      { ...doc, numero: 2, tipo: 'capitolato', azione: 'revisionare', formato: 'markdown', nomeFile: 'cap.pdf', paragrafi: 12 },
+    ]);
+    expect(out).toBe(
+      [
+        'Pratica: Determina + Capitolato.',
+        'Documenti (strumenti documento_*): (1) determina da scrivere, modello caricato, 84 paragrafi; (2) capitolato da revisionare, testo dal PDF, 12 paragrafi.',
+        "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione elenca prima le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
+        'Fonti da verificare con fonti_vigenti per la determina: bilancio, PEG, incarico del dirigente, regolamenti di settore.',
+        'Fonti da verificare con fonti_vigenti per il capitolato: programma degli acquisti, regolamento incentivi.',
+      ].join('\n'),
+    );
+  });
+
+  it('nessun documento; bozza senza modello; parere; tipo libero', () => {
+    expect(interviewLines('Parere', []).split('\n')[1]).toBe('Documenti: nessuno.');
+    const out = interviewLines('X', [
+      { numero: 3, tipo: 'altro', tipoLibero: 'Avviso', azione: 'scrivere', formato: 'markdown', nomeFile: null, paragrafi: 0, modifiche: 0, revisioneApprovata: false },
+      { numero: 4, tipo: 'delibera', tipoLibero: null, azione: 'parere', formato: 'rtf', nomeFile: 'd.rtf', paragrafi: 5, modifiche: 0, revisioneApprovata: false },
+    ]);
+    expect(out).toContain('(3) Avviso da scrivere, bozza senza modello, 0 paragrafi; (4) delibera per il parere, modello caricato, 5 paragrafi.');
+    expect(out).toContain('per la delibera: statuto, DUP, bilancio.');
   });
 });

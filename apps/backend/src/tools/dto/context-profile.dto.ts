@@ -28,4 +28,8 @@ export class ContextProfileDto {
   @IsOptional()
   @IsInt()
   meaningOnly?: number;
+
+  @IsOptional()
+  @IsInt()
+  historyChars?: number;
 }

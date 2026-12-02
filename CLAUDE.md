@@ -47,8 +47,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   undici, «Modello non raggiungibile (UND_ERR_HEADERS_TIMEOUT)»). Argomenti degli strumenti
   accettati sia come stringa JSON (OpenAI) sia come oggetto (Ollama), anche a frammenti.
   `GET /llm/status`: modello, host dell'endpoint (mai la chiave), raggiungibile, modello presente.
-- `apps/backend/src/assistant`: `POST /assistant/chat` (`{messages:[{role:user|assistant, content}]}`,
-  niente ruoli system/tool dal client). Ciclo strumenti: `tinn_info` + uno strumento `tinn_<query>`
+- `apps/backend/src/assistant`: conversazioni salvate (sotto). Ciclo strumenti (`AssistantService.chat`): `tinn_info` + uno strumento `tinn_<query>`
   per ogni query della whitelist di tinn-gateway (descrizione = commento in testa al `.sql`,
   parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca`,
   `norme_articolo`, `norme_indice` e `norme_elenco` (sezione Norme) e `fonti_vigenti` (sezione Fonti). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
@@ -56,6 +55,25 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   strumenti. Al modello al più 100 righe / 15.000 caratteri per risultato, con nota sul taglio.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
   e nomi degli strumenti, mai domande o risultati.
+- **Conversazioni** (tabelle `conversations`, `conversation_messages`, `conversation_documents`, a cascata):
+  ognuna la vede **solo il proprietario** (altri, admin compreso → 404). `GET/POST /assistant/conversazioni`
+  (`{intervista:{azione: scrivere|revisionare|parere, documenti:[{tipo, tipoLibero?}]}}`, max 5 documenti, titolo
+  dai tipi uniti con « + »), `GET/PATCH/DELETE …/:id` (`titolo`, `fissata`, max 20 fissate → 409).
+  `POST …/:id/messaggi {testo}` (1–8000): lucchetto `in_corso_dal` (un invio alla volta → 409, scade dopo 15 min),
+  messaggio e risposta salvati con `steps` e `modifiche`; prompt = regole + `interviewLines` (pratica, documenti,
+  fonti da verificare per tipo) + riassunto. Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000)
+  i messaggi più vecchi vanno in un riassunto (≤ 1.500 caratteri, chiamata senza strumenti, `riassunto_fino_a`).
+  Conservazione: `app_settings['assistente.conservazione']` `{mesi}` (1–36, default 6; `GET/PUT
+  /assistant/impostazioni/conservazione`, PUT admin), cron 03:15 Europe/Rome cancella le non fissate senza attività.
+- **Documenti della conversazione** (`documents.service.ts`): `POST …/:id/documenti` (multipart `file?`, `tipo`,
+  `tipoLibero?`, `azione`): `.rtf` tale e quale, `.docx` → RTF con LibreOffice, `.pdf` → bozza Markdown, nessun file →
+  bozza vuota (revisione e parere richiedono il file). Numero mai riusato (`documenti_creati`). Registro delle
+  modifiche (`registro`: op, n, testo, prima, dopo): `…/annulla` ricostruisce dall'originale senza l'ultima voce;
+  `PUT …/documenti/:n` sostituisce il file e azzera registro e approvazione; `GET …/documenti/:n/rtf` scarica come
+  `<tipo>-<n>.rtf` (mai il nome caricato; bozze via `/rtf/da-markdown`); `GET …/messaggi/:mid/rtf` una risposta.
+  Strumenti `documento_elenco|leggi|cerca|sostituisci|inserisci_dopo|elimina` **solo nell'assistente interno, non
+  in MCP**. Blocchi nel backend: in `parere` sola lettura; in `revisionare` modifiche solo dopo `…/approva`
+  dell'operatore, per un solo giro (poi `revisione_approvata` torna false).
 - **I risultati delle query (creditori, importi) vanno al modello**: endpoint senza contratto e
   DPA dell'ente vietati. Default: Ollama del compose, solo rete interna.
 - Su CPU un modello da 4B genera ~7 token/s e qwen3 «ragiona» anche sulle risposte brevi: una
@@ -146,6 +164,15 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   Ogni conversione in una cartella temporanea con profilo LibreOffice proprio
   (`-env:UserInstallation`): due soffice sullo stesso profilo si bloccano. Nome del file
   caricato mai nella riga di comando.
+- RTF a paragrafi (`app/rtf.py`, solo libreria standard): `POST /rtf/paragrafi` → `{paragrafi:[{n, testo,
+  modificabile}]}`; `POST /rtf/applica` (multipart `file` + `modifiche` JSON, max 500) → `{rtf (base64), paragrafi}`,
+  modifica rifiutata → 422 col messaggio per il modello; `POST /rtf/da-markdown {markdown}` → RTF (pandoc);
+  `/convert?target=rtf`. Corpo diviso a `\par`/`\cell`; intestazioni, piè, note, tabelle di font/colori/stili
+  saltate; campi, immagini e oggetti → segnaposto protetti `⟦k: …⟧` che il testo nuovo deve conservare; gruppi
+  su più paragrafi → sola lettura; LibreOffice chiude i paragrafi in `{…\par}` (gruppo di sola formattazione =
+  terminatore), Word in `{… testo\par }` (graffe dopo il terminatore assorbite); note e segnalibri nel paragrafo
+  modificato rimessi tali e quali; `\nonesttables` saltato. Byte fuori dai paragrafi toccati identici; testo nuovo in un gruppo `{<formato> \uc1 …}`,
+  `**`/`*`/`__` → grassetto/corsivo/sottolineato.
 - `POST /markdown` (multipart `file`: .docx .odt .html .htm .rtf .doc .pdf, max 20 MB) →
   `{markdown, warnings}`: import di regolamenti e documenti (ogni import diventa Markdown).
   DOCX/ODT/HTML con pandoc (`--sandbox`: un `<iframe src>` caricato verrebbe scaricato; `--to gfm-raw_html`: niente HTML grezzo; titolo Word dai metadati con `app/title.gfm`), RTF/DOC prima in DOCX con LibreOffice, PDF con

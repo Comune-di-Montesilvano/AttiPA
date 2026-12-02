@@ -14,6 +14,7 @@ const FIELD_LABELS: Record<keyof ContextValues, string> = {
   excerptChars: 'Caratteri per estratto',
   perDocument: 'Risultati massimi per documento',
   meaningOnly: 'Risultati «solo significato»',
+  historyChars: 'Caratteri di conversazione',
 };
 
 /** Campi numerici del profilo personalizzato, con i limiti accettati dal backend. */

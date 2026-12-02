@@ -1,4 +1,4 @@
-import { CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile } from './index';
+import { CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile, normalizeRetention } from './index';
 
 describe('formatEuro', () => {
   it('punto per le migliaia (anche sotto 10.000) e virgola per i decimali', () => {
@@ -18,9 +18,9 @@ describe('formatEuro', () => {
 
 describe('normalizeContextProfile', () => {
   it('preimpostazioni con i valori concordati', () => {
-    expect(CONTEXT_PRESETS.piccolo).toEqual({ preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1 });
-    expect(CONTEXT_PRESETS.medio).toEqual({ preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2 });
-    expect(CONTEXT_PRESETS.grande).toEqual({ preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3 });
+    expect(CONTEXT_PRESETS.piccolo).toEqual({ preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1, historyChars: 8000 });
+    expect(CONTEXT_PRESETS.medio).toEqual({ preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2, historyChars: 24000 });
+    expect(CONTEXT_PRESETS.grande).toEqual({ preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3, historyChars: 100000 });
     expect(DEFAULT_CONTEXT_PROFILE).toEqual(CONTEXT_PRESETS.medio);
   });
 
@@ -42,7 +42,26 @@ describe('normalizeContextProfile', () => {
       excerptChars: 200,
       perDocument: 3,
       meaningOnly: 2,
+      historyChars: 24000,
     });
     expect(CONTEXT_LIMITS.maxChars).toEqual([2000, 15000]);
+  });
+
+  it('historyChars: limiti [4000, 400000]; profilo salvato senza il campo → quello del medio', () => {
+    expect(CONTEXT_LIMITS.historyChars).toEqual([4000, 400000]);
+    expect(normalizeContextProfile({ preset: 'personalizzato', historyChars: 999999 }).historyChars).toBe(400000);
+    expect(normalizeContextProfile({ preset: 'personalizzato', historyChars: 10 }).historyChars).toBe(4000);
+    const old = { preset: 'personalizzato', maxChars: 8000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2 };
+    expect(normalizeContextProfile(old).historyChars).toBe(24000);
+  });
+});
+
+describe('normalizeRetention', () => {
+  it('predefinito 6 mesi, limiti [1, 36]', () => {
+    expect(normalizeRetention(undefined)).toEqual({ mesi: 6 });
+    expect(normalizeRetention({ mesi: 'x' })).toEqual({ mesi: 6 });
+    expect(normalizeRetention({ mesi: 0 })).toEqual({ mesi: 1 });
+    expect(normalizeRetention({ mesi: 99 })).toEqual({ mesi: 36 });
+    expect(normalizeRetention({ mesi: 12.4 })).toEqual({ mesi: 12 });
   });
 });
