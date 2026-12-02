@@ -255,6 +255,19 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
     });
 
+    it("revisione: un giro fallito a metà consuma comunque l'approvazione", async () => {
+      const c = await create({ azione: 'revisionare', documenti: [{ tipo: 'determina' }] });
+      await draft(c.id, 'revisionare');
+      expect((await anna(`/assistant/conversazioni/${c.id}/documenti/1/approva`, { method: 'POST' })).status).toBe(201);
+      // Il modello modifica e poi cade: il giro fallisce dopo la modifica.
+      replies = [call('documento_sostituisci', { n: 1, testo: 'Premesso che il servizio' })];
+      expect((await send(c.id, 'applica')).status).toBe(500);
+      replies = [call('documento_sostituisci', { n: 1, testo: 'Altro' }), text('Non posso.')];
+      const m = (await (await send(c.id, 'ancora')).json()) as ConversationMessage;
+      expect(m.modifiche).toEqual([]);
+      expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
+    });
+
     it('conversazione lunga col profilo piccolo: riassunto senza strumenti, poi solo i recenti', async () => {
       const c = await create();
       const ds = app.get(DataSource);

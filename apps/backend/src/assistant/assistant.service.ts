@@ -95,8 +95,6 @@ export class AssistantService {
         modifiche: out.modifiche,
       });
       await repo.save(reply);
-      // L'approvazione delle correzioni vale per un giro: per altre modifiche l'operatore approva di nuovo.
-      await this.ds.getRepository(ConversationDocument).update({ conversazione: conv.id, revisioneApprovata: true }, { revisioneApprovata: false });
       await this.conversations.touch(conv.id);
       const saved = await repo.findOneByOrFail({ id: reply.id });
       return {
@@ -108,6 +106,9 @@ export class AssistantService {
         creato: saved.creato.toISOString(),
       };
     } finally {
+      // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
+      // approva di nuovo.
+      await this.ds.getRepository(ConversationDocument).update({ conversazione: conv.id, revisioneApprovata: true }, { revisioneApprovata: false });
       await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
     }
   }

@@ -170,7 +170,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `/convert?target=rtf`. Corpo diviso a `\par`/`\cell`; intestazioni, piè, note, tabelle di font/colori/stili
   saltate; campi, immagini e oggetti → segnaposto protetti `⟦k: …⟧` che il testo nuovo deve conservare; gruppi
   su più paragrafi → sola lettura; LibreOffice chiude i paragrafi in `{…\par}` (gruppo di sola formattazione =
-  terminatore). Byte fuori dai paragrafi toccati identici; testo nuovo in un gruppo `{<formato> \uc1 …}`,
+  terminatore), Word in `{… testo\par }` (graffe dopo il terminatore assorbite); note e segnalibri nel paragrafo
+  modificato rimessi tali e quali; `\nonesttables` saltato. Byte fuori dai paragrafi toccati identici; testo nuovo in un gruppo `{<formato> \uc1 …}`,
   `**`/`*`/`__` → grassetto/corsivo/sottolineato.
 - `POST /markdown` (multipart `file`: .docx .odt .html .htm .rtf .doc .pdf, max 20 MB) →
   `{markdown, warnings}`: import di regolamenti e documenti (ogni import diventa Markdown).

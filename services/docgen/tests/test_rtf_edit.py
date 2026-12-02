@@ -200,3 +200,53 @@ def test_libreoffice_modifiche():
     assert texts(apply(LO_DOC, [Edit('elimina', 2)])) == ['IL DIRIGENTE', 'Capitolo', 'fine']
     assert texts(apply(LO_DOC, [Edit('sostituisci', 4, 'ultimo')])) == ['IL DIRIGENTE', 'Premesso che', 'Capitolo', 'ultimo']
     assert rb'{\header \pard Intestazione\par}' in apply(LO_DOC, [Edit('elimina', 1)])
+
+
+# Word scrive testo e \par nello stesso gruppo: {\rtlch\fcs1 \af0 \ltrch\fcs0 \insrsid123 Testo\par }
+WORD_DOC = (rb'{\rtf1\ansi{\fonttbl{\f0 Arial;}}'
+            rb'\pard\plain {\rtlch\fcs1 \af0 \ltrch\fcs0 \b\insrsid123 Primo\par }'
+            rb'\pard\plain {\rtlch\fcs1 \af0 \ltrch\fcs0 \insrsid123 Secondo\par }'
+            rb'\pard\plain Terzo\par }')
+
+
+def test_word_testo_e_par_nello_stesso_gruppo():
+    ps = parse(WORD_DOC)
+    assert [p.text for p in ps] == ['Primo', 'Secondo', 'Terzo']
+    assert [p.editable for p in ps] == [True, True, True]
+
+
+def test_word_modifiche():
+    out = apply(WORD_DOC, [Edit('sostituisci', 1, 'Uno')])
+    assert texts(out) == ['Uno', 'Secondo', 'Terzo'] and rb'\b' in out[:out.index(b'Uno')]
+    assert texts(apply(WORD_DOC, [Edit('sostituisci', 2, 'Due')])) == ['Primo', 'Due', 'Terzo']
+    assert texts(apply(WORD_DOC, [Edit('elimina', 1)])) == ['Secondo', 'Terzo']
+    assert texts(apply(WORD_DOC, [Edit('inserisci_dopo', 1, 'Nuovo')])) == ['Primo', 'Nuovo', 'Secondo', 'Terzo']
+
+
+def test_word_gruppo_su_piu_paragrafi_resta_in_sola_lettura():
+    doc = rb'{\rtf1\ansi \pard A\par {\b TITOLO\par sottotitolo\par }\pard B\par }'
+    assert [p.editable for p in parse(doc)] == [True, False, True, True]
+    out = apply(doc, [Edit('sostituisci', 3, 'sotto')])
+    assert texts(out) == ['A', 'TITOLO', 'sotto', 'B']
+    assert texts(apply(doc, [Edit('elimina', 3)])) == ['A', 'TITOLO', 'B']
+
+
+def test_sostituisci_conserva_note_e_segnalibri():
+    doc = (rb'{\rtf1\ansi \pard {\*\bkmkstart x}Corpo con nota{\footnote \pard Nota\par} e segue'
+           rb'{\*\bkmkend x}\par \pard Altro\par }')
+    out = apply(doc, [Edit('sostituisci', 1, 'Nuovo corpo')])
+    assert texts(out) == ['Nuovo corpo', 'Altro']
+    for g in (rb'{\*\bkmkstart x}', rb'{\footnote \pard Nota\par}', rb'{\*\bkmkend x}'):
+        assert g in out
+
+
+def test_nonesttables_non_e_un_paragrafo():
+    doc = rb'{\rtf1\ansi \pard A\par {\nonesttables\par}\pard B\par }'
+    assert texts(doc) == ['A', 'B']
+    assert rb'{\nonesttables\par}' in apply(doc, [Edit('sostituisci', 2, 'C')])
+
+
+def test_inserisci_dopo_non_attacca_par_al_testo_seguente():
+    doc = rb'{\rtf1\ansi \pard {\f0 A}{\loch\f0\par}B testo\par \pard {\f0 C}{\loch\f0\par}1. Premessa\par }'
+    assert texts(apply(doc, [Edit('inserisci_dopo', 1, 'NUOVO')])) == ['A', 'NUOVO', 'B testo', 'C', '1. Premessa']
+    assert texts(apply(doc, [Edit('inserisci_dopo', 3, 'X')])) == ['A', 'B testo', 'C', 'X', '1. Premessa']

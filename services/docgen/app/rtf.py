@@ -14,7 +14,7 @@ SKIP = {
     'fonttbl', 'colortbl', 'stylesheet', 'info', 'listtable', 'listoverridetable', 'revtbl', 'rsidtbl',
     'filetbl', 'pgdsctbl', 'generator', 'xmlnstbl', 'themedata', 'colorschememapping', 'latentstyles',
     'datastore', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf',
-    'footnote', 'nonshppict', 'fldinst', 'listtext', 'pntext', 'annotation', 'atnid', 'atnauthor',
+    'footnote', 'nonshppict', 'nonesttables', 'fldinst', 'listtext', 'pntext', 'annotation', 'atnid', 'atnauthor',
 }
 # Gruppi protetti: un segnaposto nel testo, byte intoccabili.
 PROTECTED = {'field': None, 'pict': 'immagine', 'shppict': 'immagine', 'object': 'oggetto', 'shp': 'oggetto'}
@@ -244,12 +244,14 @@ def parse(data: bytes) -> list[Paragraph]:
             texts.append(dec.text(toks, run_from, upto, uc_stack[-1]))
         run_from = None
 
-    def close(end_tok: int, end_byte: int, cell: bool, term_tok: int):
+    def close(end_tok: int, end_byte: int, cell: bool, term_tok: int, editable: bool | None = None):
         nonlocal start_tok, start_byte, start_depth, min_depth, texts, protected
         flush_run(term_tok)
+        if editable is None:
+            editable = depth == start_depth and min_depth >= start_depth
         paras.append(Paragraph(
             n=len(paras) + 1, text=''.join(texts).strip(' '), start=start_byte, end=end_byte,
-            editable=depth == start_depth and min_depth >= start_depth, cell=cell,
+            editable=editable, cell=cell,
             protected=protected, tok_start=start_tok, tok_end=end_tok + 1, term_tok=term_tok,
         ))
         start_tok, start_byte, start_depth, min_depth = end_tok + 1, end_byte, depth, depth
@@ -289,16 +291,34 @@ def parse(data: bytes) -> list[Paragraph]:
             # LibreOffice chiude il paragrafo in un gruppo di sola formattazione (es. hich, loch, f5, b0 e poi par),
             # chiuso subito dopo. Il gruppo intero fa da terminatore.
             g = opens[-1] if opens else -1
-            if (g >= 0 and k + 1 < last and toks[k + 1].kind == '}'
+            cell = t.name == 'cell'
+            if (g >= start_tok and k + 1 < last and toks[k + 1].kind == '}'
                     and all(toks[j].kind == 'cw' and toks[j].name not in CHARS and toks[j].name != 'u' for j in range(g + 1, k))):
                 opens.pop()
                 depth -= 1
                 if len(uc_stack) > 1:
                     uc_stack.pop()
-                close(k + 1, toks[k + 1].end, t.name == 'cell', g)
+                close(k + 1, toks[k + 1].end, cell, g)
                 k += 2
                 continue
-            close(k, t.end, t.name == 'cell', k)
+            # Word: testo e terminatore nello stesso gruppo ({\insrsid1 Testo\par }). Le graffe subito dopo il
+            # terminatore chiudono il paragrafo: prima quelle dei gruppi aperti nel paragrafo (decidono se è
+            # modificabile), poi quelle dei gruppi esterni (restano nel terminatore, non lo rendono di sola lettura).
+            j = k + 1
+            editable = None
+            while j < last and toks[j].kind == '}' and opens:
+                if opens[-1] < start_tok and editable is None:
+                    editable = depth == start_depth and min_depth >= start_depth
+                opens.pop()
+                depth -= 1
+                if editable is None:
+                    min_depth = min(min_depth, depth)
+                if len(uc_stack) > 1:
+                    uc_stack.pop()
+                j += 1
+            close(j - 1, toks[j - 1].end, cell, k, editable)
+            k = j
+            continue
         elif t.kind == 'cw' and t.name == 'uc' and t.param is not None:
             flush_run(k)
             uc_stack[-1] = t.param
@@ -341,6 +361,9 @@ class _Shape:
     tail: bytes         # control word allo stesso livello dopo il contenuto (es. \b0)
     term: bytes         # \par / \cell originale, b'' se il paragrafo non ha terminatore
     term_start: int
+    closers: bytes = b''  # graffe di gruppi esterni dopo il terminatore (da conservare anche eliminando)
+    pre: bytes = b''    # gruppi saltati (note, segnalibri) dentro il tratto sostituito, prima del testo
+    post: bytes = b''   # e dopo il testo: rimessi tali e quali
 
 
 def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
@@ -350,6 +373,7 @@ def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
     stack: list[int] = []
     levels: list[list[bytes]] = []
     pos, chars, tail = None, b'', []
+    skips: list[tuple[int, int, bool]] = []
     k = p.tok_start
     while k < stop:
         t = toks[k]
@@ -357,7 +381,9 @@ def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
         if t.kind == '{':
             kind, _ = group_kind(toks, k)
             if kind == 'skip':
-                k = matching(toks, k) + 1
+                end = matching(toks, k)
+                skips.append((t.start, toks[end].end, pos is None))
+                k = end + 1
                 continue
             if kind == 'protected':
                 content = True
@@ -386,7 +412,17 @@ def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
         k = nxt if content and t.kind == '{' else k + 1
     if pos is None:
         pos = term_start
-    return _Shape(pos, chars, b''.join(tail), data[term_start:p.end] if has_term else b'', term_start)
+    term = data[term_start:p.end] if has_term else b''
+    closers = b''
+    tt = toks[p.term_tok] if has_term else None
+    if tt is not None and tt.kind == 'cw' and p.tok_end - 1 > p.term_tok:
+        # Graffe dopo il terminatore: quelle dei gruppi aperti nel paragrafo (ancora in `stack`) spariscono col
+        # tratto sostituito; quelle dei gruppi esterni restano.
+        closers = b'}' * (p.tok_end - 1 - p.term_tok - len(stack))
+        term = data[tt.start:tt.end] + b' ' + closers
+    pre = b''.join(data[a:b] for a, b, before in skips if before and a >= pos)
+    post = b''.join(data[a:b] for a, b, before in skips if not before)
+    return _Shape(pos, chars, b''.join(tail), term, term_start, closers, pre, post)
 
 
 def _escape(s: str, codepage: str) -> bytes:
@@ -481,8 +517,8 @@ def _apply_one(data: bytes, e: Edit) -> bytes:
         if p.cell:
             return data[:sh.term_start] + b'\\par' + group + data[sh.term_start:]
         if not sh.term:
-            return data[:p.end] + b'\\par' + group + data[p.end:]
-        return data[:p.end] + group + b'\\par' + data[p.end:]
+            return data[:p.end] + b'\\par ' + group + data[p.end:]
+        return data[:p.end] + group + b'\\par ' + data[p.end:]
     if e.op not in ('sostituisci', 'elimina'):
         raise EditError(f'operazione sconosciuta: {e.op}')
     p = ps[e.n - 1]
@@ -491,11 +527,11 @@ def _apply_one(data: bytes, e: Edit) -> bytes:
     sh = _shape(data, toks, p)
     head = data[p.start:sh.pos]
     if e.op == 'elimina':
-        new = head + sh.tail + (sh.term if p.cell else b'')
+        new = head + sh.pre + sh.post + sh.tail + (sh.term if p.cell else sh.closers)
     else:
         _check_objects(e.text, p)
         objects = {k: data[s:t] for k, (s, t) in p.protected.items()}
-        new = head + b'{' + sh.chars + b'\\uc1 ' + _body(e.text, cp, objects) + b'}' + sh.tail + sh.term
+        new = head + sh.pre + b'{' + sh.chars + b'\\uc1 ' + _body(e.text, cp, objects) + b'}' + sh.post + sh.tail + sh.term
     return data[:p.start] + new + data[p.end:]
 
 

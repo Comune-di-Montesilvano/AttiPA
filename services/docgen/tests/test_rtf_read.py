@@ -64,7 +64,7 @@ def test_gruppo_su_piu_paragrafi_sola_lettura():
 def test_gruppo_che_contiene_paragrafi_interi():
     ps = parse(rb'{\rtf1\ansi {\b A\par B\par}\par}')
     assert [p.text for p in ps] == ['A', 'B', '']
-    assert [p.editable for p in ps] == [False, True, False]
+    assert [p.editable for p in ps] == [False, True, True]
 
 
 def test_paragrafi_vuoti_inclusi():
