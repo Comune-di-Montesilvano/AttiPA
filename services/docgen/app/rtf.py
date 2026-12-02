@@ -4,6 +4,7 @@ Il modello di IA vede il corpo del documento come paragrafi numerati di solo tes
 oggetti compaiono come segnaposto protetti `⟦k: …⟧`. Intestazioni, piè di pagina, note e tabelle di
 servizio (font, colori, stili) non sono paragrafi: restano come sono. Solo libreria standard.
 """
+import re
 from dataclasses import dataclass, field
 
 OPEN, CLOSE = '⟦', '⟧'
@@ -189,7 +190,8 @@ class Decoder:
                     raw, skip = raw[cut:], skip - cut
                 out.append(raw.decode(self.codepage, errors='replace'))
             k += 1
-        return ''.join(out)
+        # Caratteri fuori dal piano base arrivano come coppia surrogata (due control word u): ricomposti.
+        return ''.join(out).encode('utf-16-le', 'surrogatepass').decode('utf-16-le', errors='replace')
 
 
 def codepage_of(toks: list[Tok]) -> str:
@@ -294,3 +296,195 @@ def parse(data: bytes) -> list[Paragraph]:
             protected=protected, tok_start=start_tok, tok_end=last,
         ))
     return paras
+
+
+# ── Modifica ──────────────────────────────────────────────────────────────────
+
+
+TOKEN_RE = re.compile('⟦(\\d+)(?::[^⟦⟧]*)?⟧')
+MARK_RE = re.compile(r'\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*')
+MARKS = ((1, b'\\b '), (2, b'\\ul '), (3, b'\\i '))
+
+
+@dataclass
+class Edit:
+    op: str        # 'sostituisci' | 'inserisci_dopo' | 'elimina'
+    n: int         # paragrafo nello stato corrente; inserisci_dopo 0 = in testa
+    text: str = ''
+
+
+class EditError(ValueError):
+    """Modifica rifiutata: il messaggio va al modello così com'è."""
+
+
+@dataclass
+class _Shape:
+    pos: int            # byte dove comincia il contenuto (o il gruppo che lo racchiude)
+    chars: bytes        # control word di carattere dei gruppi aperti al primo contenuto
+    tail: bytes         # control word allo stesso livello dopo il contenuto (es. \b0)
+    term: bytes         # \par / \cell originale, b'' se il paragrafo non ha terminatore
+    term_start: int
+
+
+def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
+    last = toks[p.tok_end - 1] if p.tok_end - 1 < len(toks) else None
+    has_term = last is not None and last.kind == 'cw' and last.name in TERMINATORS and last.end == p.end
+    stop = p.tok_end - 1 if has_term else p.tok_end
+    term_start = last.start if has_term else p.end
+    stack: list[int] = []
+    levels: list[list[bytes]] = []
+    pos, chars, tail = None, b'', []
+    k = p.tok_start
+    while k < stop:
+        t = toks[k]
+        content = False
+        if t.kind == '{':
+            kind, _ = group_kind(toks, k)
+            if kind == 'skip':
+                k = matching(toks, k) + 1
+                continue
+            if kind == 'protected':
+                content = True
+                nxt = matching(toks, k) + 1
+            else:
+                stack.append(k)
+                levels.append([])
+        elif t.kind == '}':
+            if stack:
+                stack.pop()
+                levels.pop()
+        elif t.kind == 'cw':
+            if t.name in CHARS or t.name == 'u':
+                content = True
+            elif pos is None and levels:
+                levels[-1].append(data[t.start:t.end])
+            elif pos is not None and not stack:
+                tail.append(data[t.start:t.end])
+        elif t.kind == 'sym':
+            content = t.name in SYMBOLS
+        elif t.kind in ('text', 'hex', 'bin'):
+            content = True
+        if content and pos is None:
+            pos = toks[stack[0]].start if stack else t.start
+            chars = b''.join(b for lv in levels for b in lv)
+        k = nxt if content and t.kind == '{' else k + 1
+    if pos is None:
+        pos = term_start
+    return _Shape(pos, chars, b''.join(tail), data[term_start:p.end] if has_term else b'', term_start)
+
+
+def _escape(s: str, codepage: str) -> bytes:
+    out = bytearray()
+    for c in s:
+        if c == '\n':
+            out += b'\\line '
+        elif c == '\t':
+            out += b'\\tab '
+        elif c == '\r':
+            continue
+        elif c in '\\{}':
+            out += b'\\' + c.encode()
+        elif 0x20 <= ord(c) < 0x7F:
+            out += c.encode()
+        else:
+            try:
+                b = c.encode(codepage)
+            except UnicodeEncodeError:
+                b = b''
+            if len(b) == 1:
+                out += b"\\'%02x" % b[0]
+            else:
+                units = c.encode('utf-16-le')
+                for i in range(0, len(units), 2):
+                    u = int.from_bytes(units[i:i + 2], 'little')
+                    out += b'\\u%d?' % (u - 65536 if u > 32767 else u)
+    return bytes(out)
+
+
+def _body(text: str, codepage: str, objects: dict[int, bytes]) -> bytes:
+    """Testo con escape, markup **/*/__ e segnaposto sostituiti dai byte degli oggetti protetti."""
+    out = bytearray()
+    at = 0
+    for m in TOKEN_RE.finditer(text):
+        out += _marked(text[at:m.start()], codepage)
+        out += objects[int(m.group(1))]
+        at = m.end()
+    out += _marked(text[at:], codepage)
+    return bytes(out)
+
+
+def _marked(s: str, codepage: str) -> bytes:
+    out = bytearray()
+    at = 0
+    for m in MARK_RE.finditer(s):
+        out += _escape(s[at:m.start()], codepage)
+        for g, cw in MARKS:
+            if m.group(g) is not None:
+                out += b'{' + cw + _escape(m.group(g), codepage) + b'}'
+        at = m.end()
+    out += _escape(s[at:], codepage)
+    return bytes(out)
+
+
+def _check_objects(text: str, p: Paragraph) -> None:
+    seen: list[int] = [int(m.group(1)) for m in TOKEN_RE.finditer(text)]
+    for k in seen:
+        if k not in p.protected:
+            raise EditError(f'{OPEN}{k}{CLOSE} non esiste nel paragrafo {p.n}: usa solo i segnaposto del paragrafo')
+    for k in set(seen):
+        if seen.count(k) > 1:
+            raise EditError(f'{OPEN}{k}{CLOSE} ripetuto: ogni segnaposto va scritto una sola volta')
+    for k in p.protected:
+        if k not in seen:
+            raise EditError(f'il paragrafo {p.n} contiene il campo {OPEN}{k}{CLOSE}: va mantenuto nel testo')
+
+
+def _apply_one(data: bytes, e: Edit) -> bytes:
+    toks = tokenize(data)
+    ps = parse(data)
+    cp = codepage_of(toks)
+    low = 0 if e.op == 'inserisci_dopo' else 1
+    if not low <= e.n <= len(ps):
+        raise EditError(f'paragrafo {e.n} inesistente: il documento ne ha {len(ps)}')
+    if e.op == 'inserisci_dopo':
+        if OPEN in e.text or CLOSE in e.text:
+            raise EditError(f'un paragrafo nuovo non può contenere segnaposto {OPEN}…{CLOSE}')
+        body = _body(e.text, cp, {})
+        if not ps:
+            end = matching(toks, 0)
+            at = toks[end].start
+            return data[:at] + b'{\\uc1 ' + body + b'}\\par ' + data[at:]
+        if e.n == 0:
+            first = ps[0]
+            sh = _shape(data, toks, first)
+            group = b'{' + sh.chars + b'\\uc1 ' + body + b'}'
+            return data[:sh.pos] + group + b'\\par ' + data[sh.pos:]
+        p = ps[e.n - 1]
+        sh = _shape(data, toks, p)
+        group = b'{' + sh.chars + b'\\uc1 ' + body + b'}'
+        if p.cell:
+            return data[:sh.term_start] + b'\\par' + group + data[sh.term_start:]
+        if not sh.term:
+            return data[:p.end] + b'\\par' + group + data[p.end:]
+        return data[:p.end] + group + b'\\par' + data[p.end:]
+    if e.op not in ('sostituisci', 'elimina'):
+        raise EditError(f'operazione sconosciuta: {e.op}')
+    p = ps[e.n - 1]
+    if not p.editable:
+        raise EditError(f'il paragrafo {p.n} non si può modificare (formattazione su più paragrafi)')
+    sh = _shape(data, toks, p)
+    head = data[p.start:sh.pos]
+    if e.op == 'elimina':
+        new = head + sh.tail + (sh.term if p.cell else b'')
+    else:
+        _check_objects(e.text, p)
+        objects = {k: data[s:t] for k, (s, t) in p.protected.items()}
+        new = head + b'{' + sh.chars + b'\\uc1 ' + _body(e.text, cp, objects) + b'}' + sh.tail + sh.term
+    return data[:p.start] + new + data[p.end:]
+
+
+def apply(data: bytes, edits: list[Edit]) -> bytes:
+    """Modifiche in sequenza: ogni numero di paragrafo si riferisce allo stato dopo le precedenti."""
+    for e in edits:
+        data = _apply_one(data, e)
+    return data

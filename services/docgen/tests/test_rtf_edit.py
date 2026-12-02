@@ -1,0 +1,176 @@
+"""Modifica dell'RTF a paragrafi: RTF fittizi, byte fuori dai paragrafi toccati identici."""
+import random
+
+import pytest
+
+from app.rtf import Edit, EditError, apply, parse
+
+DOC = (rb'{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1 Times;}}'
+       rb'\pard\qc\f0\fs24 IL DIRIGENTE\par\pard\qj Premesso che\par Visto\par}')
+FIELD_DOC = rb'{\rtf1\ansi\pard Determinazione n. {\field{\*\fldinst MERGEFIELD NUM}{\fldrslt 123/2026}} del\par}'
+DOC_GRANDE = (
+    rb'{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}'
+    rb'{\header \pard Intestazione ente\par}{\footer \pard Pag. {\field{\*\fldinst PAGE}{\fldrslt 1}}\par}'
+    rb'\pard\qc\b IL DIRIGENTE\b0\par'
+    rb'\pard\qj Premesso che con {\i deliberazione} n. {\field{\*\fldinst MERGEFIELD NUM}{\fldrslt 12}} del\par'
+    rb'{\b TITOLO\par sotto}\par'
+    rb'\trowd\cellx3000\cellx6000\pard\intbl Voce\cell Importo\cell\row'
+    rb'\pard Visto il bilancio\par\par'
+    rb'\pard{\f0\fs22 Ultimo paragrafo}\par}'
+)
+
+
+def texts(data):
+    return [p.text for p in parse(data)]
+
+
+def test_sostituisci_conserva_il_resto():
+    out = apply(DOC, [Edit('sostituisci', 2, 'Visto il bilancio')])
+    assert texts(out) == ['IL DIRIGENTE', 'Visto il bilancio', 'Visto']
+    old = parse(DOC)[1]
+    assert out[:old.start] == DOC[:old.start]
+    assert out.endswith(DOC[old.end:])
+
+
+def test_formato_del_primo_tratto():
+    data = rb'{\rtf1\ansi\pard\qj{\f1\fs22 testo vecchio}\par}'
+    out = apply(data, [Edit('sostituisci', 1, 'nuovo')])
+    assert texts(out) == ['nuovo']
+    assert b'\\pard\\qj{\\f1\\fs22' in out
+
+
+def test_grassetto_corsivo_sottolineato():
+    out = apply(DOC, [Edit('sostituisci', 3, '**A** *b* __c__')])
+    assert texts(out)[2] == 'A b c'
+    assert b'{\\b A}' in out and b'{\\i b}' in out and b'{\\ul c}' in out
+
+
+def test_caratteri_speciali():
+    s = 'à \u20ac \u201cx\u201d \u2265 {} \\ \u03b3'
+    out = apply(DOC, [Edit('sostituisci', 3, s)])
+    assert texts(out)[2] == s
+    assert b'\\u8805?' in out and b"\\'e0" in out
+
+
+def test_carattere_fuori_bmp():
+    out = apply(DOC, [Edit('sostituisci', 3, 'a\U0001F600b')])
+    assert texts(out)[2] == 'a\U0001F600b'
+
+
+def test_a_capo_e_tabulazione():
+    out = apply(DOC, [Edit('sostituisci', 3, 'riga1\nriga2\tfine')])
+    assert texts(out)[2] == 'riga1\nriga2\tfine'
+
+
+def test_uc0_nel_documento_non_rompe():
+    data = rb'{\rtf1\ansi\uc0\pard A\par}'
+    out = apply(data, [Edit('sostituisci', 1, '\u2265')])
+    assert texts(out) == ['\u2265']
+
+
+def test_inserisci_dopo():
+    out = apply(DOC, [Edit('inserisci_dopo', 1, 'Nuovo')])
+    assert texts(out) == ['IL DIRIGENTE', 'Nuovo', 'Premesso che', 'Visto']
+    out = apply(DOC, [Edit('inserisci_dopo', 0, 'In testa')])
+    assert texts(out) == ['In testa', 'IL DIRIGENTE', 'Premesso che', 'Visto']
+    out = apply(DOC, [Edit('inserisci_dopo', 3, 'In fondo')])
+    assert texts(out) == ['IL DIRIGENTE', 'Premesso che', 'Visto', 'In fondo']
+
+
+def test_inserisci_dopo_in_una_cella_resta_nella_cella():
+    data = rb'{\rtf1\ansi\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row\pard fine\par}'
+    out = apply(data, [Edit('inserisci_dopo', 1, 'A2')])
+    ps = parse(out)
+    assert [p.text for p in ps] == ['A', 'A2', 'B', 'fine']
+    assert [p.cell for p in ps] == [False, True, True, False]
+
+
+def test_elimina():
+    assert texts(apply(DOC, [Edit('elimina', 2)])) == ['IL DIRIGENTE', 'Visto']
+    data = rb'{\rtf1\ansi\trowd\cellx1000\cellx2000\pard\intbl A\cell B\cell\row\pard fine\par}'
+    ps = parse(apply(data, [Edit('elimina', 1)]))
+    assert [p.text for p in ps] == ['', 'B', 'fine'] and ps[0].cell
+
+
+def test_elimina_primo_paragrafo_conserva_le_tabelle():
+    out = apply(DOC, [Edit('elimina', 1)])
+    assert texts(out) == ['Premesso che', 'Visto']
+    assert out.startswith(rb'{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1 Times;}}')
+
+
+def test_campo_mantenuto():
+    out = apply(FIELD_DOC, [Edit('sostituisci', 1, 'Determinazione n. \u27e61\u27e7 del 2 dicembre')])
+    assert b'MERGEFIELD NUM' in out
+    assert texts(out) == ['Determinazione n. \u27e61: 123/2026\u27e7 del 2 dicembre']
+    out = apply(FIELD_DOC, [Edit('sostituisci', 1, 'N. \u27e61: 123/2026\u27e7')])
+    assert texts(out) == ['N. \u27e61: 123/2026\u27e7']
+
+
+def test_campo_tolto_rifiutato():
+    with pytest.raises(EditError, match='\u27e61\u27e7'):
+        apply(FIELD_DOC, [Edit('sostituisci', 1, 'Determinazione')])
+
+
+def test_campo_doppio_rifiutato():
+    with pytest.raises(EditError):
+        apply(FIELD_DOC, [Edit('sostituisci', 1, '\u27e61\u27e7 e \u27e61\u27e7')])
+
+
+def test_segnaposto_inventato_rifiutato():
+    with pytest.raises(EditError, match='\u27e67\u27e7'):
+        apply(FIELD_DOC, [Edit('sostituisci', 1, '\u27e61\u27e7 \u27e67\u27e7')])
+    with pytest.raises(EditError):
+        apply(DOC, [Edit('inserisci_dopo', 1, 'campo \u27e61\u27e7')])
+
+
+def test_sola_lettura_rifiutato():
+    data = rb'{\rtf1\ansi {\b TITOLO\par sotto}\par fine\par}'
+    with pytest.raises(EditError, match='il paragrafo 1 non si può modificare'):
+        apply(data, [Edit('sostituisci', 1, 'x')])
+    with pytest.raises(EditError):
+        apply(data, [Edit('elimina', 2)])
+
+
+def test_numero_inesistente():
+    with pytest.raises(EditError, match='paragrafo 99 inesistente: il documento ne ha 3'):
+        apply(DOC, [Edit('sostituisci', 99, 'x')])
+    with pytest.raises(EditError):
+        apply(DOC, [Edit('elimina', 0)])
+
+
+def test_sequenza():
+    out = apply(DOC, [Edit('inserisci_dopo', 1, 'A'), Edit('sostituisci', 2, 'B')])
+    assert texts(out) == ['IL DIRIGENTE', 'B', 'Premesso che', 'Visto']
+
+
+def test_ultimo_paragrafo_senza_par():
+    data = rb'{\rtf1\ansi A\par ultimo}'
+    assert texts(apply(data, [Edit('sostituisci', 2, 'fine')])) == ['A', 'fine']
+    assert texts(apply(data, [Edit('inserisci_dopo', 2, 'dopo')])) == ['A', 'ultimo', 'dopo']
+
+
+def test_documento_grande_intestazione_intatta():
+    out = apply(DOC_GRANDE, [Edit('sostituisci', 1, 'IL RESPONSABILE')])
+    assert b'{\\header \\pard Intestazione ente\\par}' in out
+    assert texts(out)[0] == 'IL RESPONSABILE'
+
+
+def test_proprieta_byte_identici():
+    rnd = random.Random(20261202)
+    for _ in range(50):
+        data = DOC_GRANDE
+        for _ in range(rnd.randint(1, 5)):
+            ps = parse(data)
+            editable = [p for p in ps if p.editable]
+            op = rnd.choice(['sostituisci', 'inserisci_dopo', 'elimina'])
+            p = rnd.choice(editable)
+            keep = ' '.join(f'\u27e6{k}\u27e7' for k in p.protected)
+            text = f'testo {rnd.randint(0, 999)} è {keep}'.strip() if op == 'sostituisci' else f'nuovo {rnd.randint(0, 9)}'
+            out = apply(data, [Edit(op, p.n, text)])
+            after = parse(out)
+            lo = p.start if op != 'inserisci_dopo' else min(p.end, p.start)
+            assert out[:lo] == data[:lo]
+            assert out.endswith(data[p.end:])
+            expected = len(ps) + (1 if op == 'inserisci_dopo' else -1 if op == 'elimina' and not p.cell else 0)
+            assert len(after) == expected
+            data = out
