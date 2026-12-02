@@ -636,3 +636,18 @@ export function normalizeContextProfile(v: unknown): ContextProfile {
   }
   return out;
 }
+
+/** Paragrafo di un RTF caricato (docgen /rtf/paragrafi): testo con segnaposto ⟦k: …⟧ dei campi protetti. */
+export interface RtfParagraph {
+  n: number;
+  testo: string;
+  /** false: formattazione su più paragrafi, il paragrafo si legge ma non si modifica. */
+  modificabile: boolean;
+}
+
+/** Modifica di un paragrafo: `n` riferito allo stato dopo le modifiche precedenti (inserisci_dopo 0 = in testa). */
+export interface RtfEdit {
+  op: 'sostituisci' | 'inserisci_dopo' | 'elimina';
+  n: number;
+  testo?: string;
+}

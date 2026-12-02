@@ -35,6 +35,56 @@ describe('DocgenClient', () => {
   });
 });
 
+describe('DocgenClient RTF', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const rtf = Buffer.from('{\rtf1 x}');
+
+  it('paragrafi e modifiche: multipart, base64 decodificato', async () => {
+    const paragrafi = [{ n: 1, testo: 'A', modificabile: true }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ paragrafi }))
+      .mockResolvedValueOnce(json({ rtf: Buffer.from('{\rtf1 y}').toString('base64'), paragrafi }));
+    vi.stubGlobal('fetch', fetchMock);
+    const c = new DocgenClient(config);
+    await expect(c.rtfParagraphs(rtf)).resolves.toEqual(paragrafi);
+    const res = await c.rtfApply(rtf, [{ op: 'sostituisci', n: 1, testo: 'B' }]);
+    expect(res.rtf.toString()).toBe('{\rtf1 y}');
+    expect(res.paragraphs).toEqual(paragrafi);
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('http://docgen:8000/rtf/applica');
+    const form = init.body as FormData;
+    expect((form.get('file') as File).name).toBe('documento.rtf');
+    expect(JSON.parse(form.get('modifiche') as string)).toEqual([{ op: 'sostituisci', n: 1, testo: 'B' }]);
+  });
+
+  it('modifica rifiutata: 422 con il messaggio per il modello', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ detail: 'il paragrafo 1 contiene il campo ⟦1⟧' }, 422)));
+    await expect(new DocgenClient(config).rtfApply(rtf, [])).rejects.toThrow(new UnprocessableEntityException('il paragrafo 1 contiene il campo ⟦1⟧'));
+  });
+
+  it('Markdown → RTF e DOCX → RTF restituiscono i byte', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(Buffer.from('{\rtf1 z}'), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const c = new DocgenClient(config);
+    expect((await c.markdownToRtf('# T')).toString()).toBe('{\rtf1 z}');
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({ markdown: '# T' });
+    expect((await c.convertToRtf({ name: 'Modello.DOCX', data: Buffer.from('x') })).toString()).toBe('{\rtf1 z}');
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('http://docgen:8000/convert?target=rtf');
+    expect(((init.body as FormData).get('file') as File).name).toBe('documento.docx');
+  });
+
+  it('binari: errori come per il JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ detail: 'conversione non riuscita' }, 422)));
+    await expect(new DocgenClient(config).markdownToRtf('x')).rejects.toThrow(new UnprocessableEntityException('conversione non riuscita'));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    await expect(new DocgenClient(config).convertToRtf({ name: 'a.docx', data: Buffer.from('x') })).rejects.toThrow(
+      new ServiceUnavailableException('docgen non raggiungibile'),
+    );
+  });
+});
+
 describe('NormattivaClient', () => {
   afterEach(() => vi.unstubAllGlobals());
 
