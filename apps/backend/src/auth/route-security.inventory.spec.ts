@@ -54,6 +54,13 @@ describe('Inventario sicurezza route', () => {
       DELETE /assistant/conversazioni/:id | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id | auth | roles=- | guards=-
       PATCH /assistant/conversazioni/:id | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/documenti | auth | roles=- | guards=-
+      DELETE /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-
+      PUT /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/documenti/:numero/annulla | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/documenti/:numero/approva | auth | roles=- | guards=-
+      GET /assistant/conversazioni/:id/documenti/:numero/rtf | auth | roles=- | guards=-
+      GET /assistant/conversazioni/:id/messaggi/:mid/rtf | auth | roles=- | guards=-
       GET /assistant/impostazioni | auth | roles=- | guards=-
       PUT /assistant/impostazioni | auth | roles=admin | guards=-
       GET /assistant/impostazioni/conservazione | auth | roles=- | guards=-

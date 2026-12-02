@@ -12,6 +12,6 @@ import { NormeToolsService } from './norme-tools.service.js';
   imports: [LlmModule],
   controllers: [NormeController],
   providers: [NormeService, NormeToolsService, NormeScheduler, DocgenClient, NormattivaClient, LawQueueService],
-  exports: [NormeService, NormeToolsService, LawQueueService],
+  exports: [NormeService, NormeToolsService, LawQueueService, DocgenClient],
 })
 export class NormeModule {}

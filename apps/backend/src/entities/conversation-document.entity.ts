@@ -2,11 +2,14 @@ import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, Primary
 import type { AttivitaAtto, RtfEdit, RtfParagraph, TipoAtto } from '@attipa/shared-types';
 import { Conversation } from './conversation.entity.js';
 
-/** Voce del registro delle modifiche: lo stato prima della modifica, per annullarla. */
-export interface DocumentLogEntry {
-  edits: RtfEdit[];
-  /** RTF (base64) o Markdown com'era prima. */
+/**
+ * Voce del registro delle modifiche. Il documento corrente è l'originale con tutte le voci applicate in ordine:
+ * annullare = ricostruire senza l'ultima.
+ */
+export interface DocumentLogEntry extends RtfEdit {
+  /** Testo del paragrafo prima e dopo (mostrati all'operatore). */
   prima: string;
+  dopo: string;
   quando: string;
 }
 
@@ -43,6 +46,7 @@ export class ConversationDocument {
   @Column({ name: 'nome_file', type: 'varchar', length: 200, nullable: true })
   nomeFile!: string | null;
 
+  /** File caricato (RTF, o DOCX convertito) o, per le bozze, il Markdown iniziale in UTF-8. */
   @Column({ type: 'bytea', nullable: true, select: false })
   originale!: Buffer | null;
 

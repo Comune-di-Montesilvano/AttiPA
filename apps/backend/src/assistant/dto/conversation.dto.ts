@@ -60,3 +60,17 @@ export class RetentionDto {
   @IsInt()
   mesi!: number;
 }
+
+/** Campi del multipart di POST /assistant/conversazioni/:id/documenti (il file è a parte). */
+export class AddDocumentDto {
+  @IsIn(TIPI)
+  tipo!: TipoAtto;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 80)
+  tipoLibero?: string;
+
+  @IsIn(AZIONI)
+  azione!: AttivitaAtto;
+}

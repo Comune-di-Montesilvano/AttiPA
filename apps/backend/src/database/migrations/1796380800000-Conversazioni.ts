@@ -17,6 +17,7 @@ export class Conversazioni1796380800000 implements MigrationInterface {
       "riassunto" text,
       "riassunto_fino_a" integer NOT NULL DEFAULT 0,
       "in_corso_dal" timestamptz,
+      "documenti_creati" smallint NOT NULL DEFAULT 0,
       "creata" timestamptz NOT NULL DEFAULT now(),
       "ultima_attivita" timestamptz NOT NULL DEFAULT now(),
       CONSTRAINT "PK_conversations" PRIMARY KEY ("id"))`);

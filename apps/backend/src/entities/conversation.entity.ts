@@ -33,6 +33,10 @@ export class Conversation {
   @Column({ name: 'in_corso_dal', type: 'timestamptz', nullable: true })
   inCorsoDal!: Date | null;
 
+  /** Documenti aggiunti finora: il numero del prossimo, mai riusato dopo una rimozione. */
+  @Column({ name: 'documenti_creati', type: 'smallint', default: 0 })
+  documentiCreati!: number;
+
   @CreateDateColumn({ type: 'timestamptz' })
   creata!: Date;
 
