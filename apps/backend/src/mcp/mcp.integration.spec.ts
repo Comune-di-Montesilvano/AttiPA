@@ -194,9 +194,11 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
     const put = (headers: Record<string, string>, body: unknown) =>
       fetch(`${base}/assistant/impostazioni`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
     expect((await put({ Authorization: `Bearer ${jwt}` }, { preset: 'piccolo' })).status).toBe(403);
-    const custom = await put(asAdmin, { preset: 'personalizzato', results: 50 });
+    const custom = await put(asAdmin, { preset: 'personalizzato', results: 50, historyChars: 999999 });
     expect(custom.status).toBe(200);
-    expect(((await custom.json()) as ContextProfile).results).toBe(10);
+    const saved = (await custom.json()) as ContextProfile;
+    expect(saved.results).toBe(10);
+    expect(saved.historyChars).toBe(400000);
     expect((await put(asAdmin, { preset: 'enorme' })).status).toBe(400);
     expect((await put(asAdmin, { preset: 'piccolo' })).status).toBe(200);
     expect(((await (await api('/assistant/impostazioni')).json()) as ContextProfile).preset).toBe('piccolo');

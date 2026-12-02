@@ -12,8 +12,9 @@ describe('PRESET_OPTIONS', () => {
 });
 
 describe('CONTEXT_FIELDS', () => {
-  it('cinque campi numerici con i limiti condivisi', () => {
-    expect(CONTEXT_FIELDS).toHaveLength(5);
+  it('sei campi numerici con i limiti condivisi', () => {
+    expect(CONTEXT_FIELDS).toHaveLength(6);
+    expect(CONTEXT_FIELDS.find((f) => f.key === 'historyChars')?.label).toBe('Caratteri di conversazione');
     for (const f of CONTEXT_FIELDS) {
       expect([f.min, f.max]).toEqual(CONTEXT_LIMITS[f.key]);
       expect(f.label.length).toBeGreaterThan(3);
@@ -22,7 +23,7 @@ describe('CONTEXT_FIELDS', () => {
 });
 
 describe('profileForPreset', () => {
-  const current: ContextProfile = { preset: 'personalizzato', maxChars: 9000, results: 7, excerptChars: 900, perDocument: 4, meaningOnly: 0 };
+  const current: ContextProfile = { preset: 'personalizzato', maxChars: 9000, results: 7, excerptChars: 900, perDocument: 4, meaningOnly: 0, historyChars: 24000 };
   it('preset noto → i suoi valori', () => {
     expect(profileForPreset('piccolo', current)).toEqual(CONTEXT_PRESETS.piccolo);
   });

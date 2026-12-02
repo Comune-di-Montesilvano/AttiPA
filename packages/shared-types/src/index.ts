@@ -601,14 +601,16 @@ export interface ContextProfile {
   perDocument: number;
   /** Passaggi massimi trovati solo per significato (senza le parole cercate). */
   meaningOnly: number;
+  /** Caratteri di conversazione inviati al modello; oltre, i messaggi vecchi vanno nel riassunto. */
+  historyChars: number;
 }
 
 export type ContextValues = Omit<ContextProfile, 'preset'>;
 
 export const CONTEXT_PRESETS: Record<Exclude<ContextPreset, 'personalizzato'>, ContextProfile> = {
-  piccolo: { preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1 },
-  medio: { preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2 },
-  grande: { preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3 },
+  piccolo: { preset: 'piccolo', maxChars: 4000, results: 4, excerptChars: 500, perDocument: 2, meaningOnly: 1, historyChars: 8000 },
+  medio: { preset: 'medio', maxChars: 6000, results: 5, excerptChars: 700, perDocument: 2, meaningOnly: 2, historyChars: 24000 },
+  grande: { preset: 'grande', maxChars: 15000, results: 8, excerptChars: 1500, perDocument: 3, meaningOnly: 3, historyChars: 100000 },
 };
 
 export const CONTEXT_LIMITS: Record<keyof ContextValues, [number, number]> = {
@@ -617,6 +619,7 @@ export const CONTEXT_LIMITS: Record<keyof ContextValues, [number, number]> = {
   excerptChars: [200, 1500],
   perDocument: [1, 10],
   meaningOnly: [0, 10],
+  historyChars: [4000, 400000],
 };
 
 export const DEFAULT_CONTEXT_PROFILE: ContextProfile = CONTEXT_PRESETS.medio;
@@ -650,4 +653,80 @@ export interface RtfEdit {
   op: 'sostituisci' | 'inserisci_dopo' | 'elimina';
   n: number;
   testo?: string;
+}
+
+// ---------------------------------------------------------------- conversazioni dell'assistente
+
+export type AttivitaAtto = 'scrivere' | 'revisionare' | 'parere';
+export type TipoAtto = 'determina' | 'delibera' | 'ordinanza' | 'regolamento' | 'bando' | 'capitolato' | 'altro';
+
+export interface IntervistaDocumento {
+  tipo: TipoAtto;
+  /** Solo per `altro`: come l'operatore chiama il documento. */
+  tipoLibero?: string;
+}
+
+/** Risposte dell'intervista iniziale: cosa fare e su quali documenti. */
+export interface Intervista {
+  azione: AttivitaAtto;
+  documenti: IntervistaDocumento[];
+}
+
+export interface ConversationSummary {
+  id: string;
+  titolo: string;
+  fissata: boolean;
+  ultimaAttivita: string;
+}
+
+export interface ConversationDocumentInfo {
+  numero: number;
+  tipo: TipoAtto;
+  tipoLibero: string | null;
+  azione: AttivitaAtto;
+  formato: 'rtf' | 'markdown';
+  nomeFile: string | null;
+  paragrafi: number;
+  /** Modifiche nel registro (annullabili). */
+  modifiche: number;
+  revisioneApprovata: boolean;
+}
+
+/** Modifica a un documento fatta dall'assistente, mostrata sotto la risposta. */
+export interface DocumentChange {
+  documento: number;
+  op: RtfEdit['op'];
+  n: number;
+  prima: string;
+  dopo: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  ruolo: 'user' | 'assistant';
+  contenuto: string;
+  steps: AssistantStep[];
+  modifiche: DocumentChange[];
+  creato: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  intervista: Intervista;
+  messaggi: ConversationMessage[];
+  documenti: ConversationDocumentInfo[];
+}
+
+/** Mesi di conservazione delle conversazioni non fissate (dall'ultima attività). */
+export interface RetentionSettings {
+  mesi: number;
+}
+
+export const RETENTION_LIMITS: [number, number] = [1, 36];
+export const DEFAULT_RETENTION: RetentionSettings = { mesi: 6 };
+
+export function normalizeRetention(v: unknown): RetentionSettings {
+  const raw = v && typeof v === 'object' ? (v as Record<string, unknown>)['mesi'] : undefined;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return { ...DEFAULT_RETENTION };
+  const [min, max] = RETENTION_LIMITS;
+  return { mesi: Math.min(max, Math.max(min, Math.round(raw))) };
 }
