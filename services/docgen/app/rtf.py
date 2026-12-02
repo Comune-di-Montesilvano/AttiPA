@@ -52,6 +52,8 @@ class Paragraph:
     # Indici dei token del paragrafo (per la modifica).
     tok_start: int = field(default=0, repr=False, compare=False)
     tok_end: int = field(default=0, repr=False, compare=False)
+    # Primo token del terminatore (\par, \cell o il gruppo che lo racchiude); -1 se il paragrafo non ne ha.
+    term_tok: int = field(default=-1, repr=False, compare=False)
 
 
 def tokenize(data: bytes) -> list[Tok]:
@@ -230,7 +232,7 @@ def parse(data: bytes) -> list[Paragraph]:
 
     depth = 1
     start_tok, start_byte, start_depth, min_depth = 1, toks[0].end, 1, 1
-    pieces: list[tuple[int, int]] = []   # intervalli di token di testo del paragrafo
+    opens: list[int] = []   # token `{` dei gruppi normali aperti
     texts: list[str] = []
     protected: dict[int, tuple[int, int]] = {}
     uc_stack = [1]
@@ -242,13 +244,13 @@ def parse(data: bytes) -> list[Paragraph]:
             texts.append(dec.text(toks, run_from, upto, uc_stack[-1]))
         run_from = None
 
-    def close(end_tok: int, end_byte: int, cell: bool):
+    def close(end_tok: int, end_byte: int, cell: bool, term_tok: int):
         nonlocal start_tok, start_byte, start_depth, min_depth, texts, protected
-        flush_run(end_tok)
+        flush_run(term_tok)
         paras.append(Paragraph(
             n=len(paras) + 1, text=''.join(texts).strip(' '), start=start_byte, end=end_byte,
             editable=depth == start_depth and min_depth >= start_depth, cell=cell,
-            protected=protected, tok_start=start_tok, tok_end=end_tok + 1,
+            protected=protected, tok_start=start_tok, tok_end=end_tok + 1, term_tok=term_tok,
         ))
         start_tok, start_byte, start_depth, min_depth = end_tok + 1, end_byte, depth, depth
         texts, protected = [], {}
@@ -273,15 +275,30 @@ def parse(data: bytes) -> list[Paragraph]:
                 continue
             flush_run(k)
             depth += 1
+            opens.append(k)
             uc_stack.append(uc_stack[-1])
         elif t.kind == '}':
             flush_run(k)
+            if opens:
+                opens.pop()
             depth -= 1
             min_depth = min(min_depth, depth)
             if len(uc_stack) > 1:
                 uc_stack.pop()
         elif t.kind == 'cw' and t.name in TERMINATORS:
-            close(k, t.end, t.name == 'cell')
+            # LibreOffice chiude il paragrafo in un gruppo di sola formattazione (es. hich, loch, f5, b0 e poi par),
+            # chiuso subito dopo. Il gruppo intero fa da terminatore.
+            g = opens[-1] if opens else -1
+            if (g >= 0 and k + 1 < last and toks[k + 1].kind == '}'
+                    and all(toks[j].kind == 'cw' and toks[j].name not in CHARS and toks[j].name != 'u' for j in range(g + 1, k))):
+                opens.pop()
+                depth -= 1
+                if len(uc_stack) > 1:
+                    uc_stack.pop()
+                close(k + 1, toks[k + 1].end, t.name == 'cell', g)
+                k += 2
+                continue
+            close(k, t.end, t.name == 'cell', k)
         elif t.kind == 'cw' and t.name == 'uc' and t.param is not None:
             flush_run(k)
             uc_stack[-1] = t.param
@@ -327,10 +344,9 @@ class _Shape:
 
 
 def _shape(data: bytes, toks: list[Tok], p: Paragraph) -> _Shape:
-    last = toks[p.tok_end - 1] if p.tok_end - 1 < len(toks) else None
-    has_term = last is not None and last.kind == 'cw' and last.name in TERMINATORS and last.end == p.end
-    stop = p.tok_end - 1 if has_term else p.tok_end
-    term_start = last.start if has_term else p.end
+    has_term = p.term_tok >= 0
+    stop = p.term_tok if has_term else p.tok_end
+    term_start = toks[p.term_tok].start if has_term else p.end
     stack: list[int] = []
     levels: list[list[bytes]] = []
     pos, chars, tail = None, b'', []

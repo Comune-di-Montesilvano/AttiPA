@@ -174,3 +174,29 @@ def test_proprieta_byte_identici():
             expected = len(ps) + (1 if op == 'inserisci_dopo' else -1 if op == 'elimina' and not p.cell else 0)
             assert len(after) == expected
             data = out
+
+
+# LibreOffice chiude ogni paragrafo dentro un gruppo di sola formattazione: {\hich\af5\loch\f5\b0\par}
+LO_DOC = (rb'{\rtf1\ansi{\fonttbl{\f5 Arial;}}{\header \pard Intestazione\par}'
+          rb'\pard\plain \qc{\f5\b IL DIRIGENTE}' b'\n'
+          rb'{\hich\af5\loch\f5\b0\par}\pard\plain \qj{\f5\b0 Premesso che}' b'\n'
+          rb'{\hich\af5\loch\f5\b0\par}\trowd\cellx3000\pard\plain \intbl{\f5\b0 Capitolo}\cell\row'
+          rb'\pard\plain {\f5 fine}' b'\n' rb'{\loch\f5\par}}')
+
+
+def test_libreoffice_fine_paragrafo_in_un_gruppo():
+    ps = parse(LO_DOC)
+    assert [p.text for p in ps] == ['IL DIRIGENTE', 'Premesso che', 'Capitolo', 'fine']
+    assert [p.editable for p in ps] == [True, True, True, True]
+    assert LO_DOC[ps[0].start:ps[0].end].endswith(rb'\b0\par}')
+
+
+def test_libreoffice_modifiche():
+    p = parse(LO_DOC)[1]
+    out = apply(LO_DOC, [Edit('sostituisci', 2, 'Visto il bilancio')])
+    assert texts(out) == ['IL DIRIGENTE', 'Visto il bilancio', 'Capitolo', 'fine']
+    assert out[:p.start] == LO_DOC[:p.start] and out.endswith(LO_DOC[p.end:])
+    assert texts(apply(LO_DOC, [Edit('inserisci_dopo', 1, 'Nuovo')])) == ['IL DIRIGENTE', 'Nuovo', 'Premesso che', 'Capitolo', 'fine']
+    assert texts(apply(LO_DOC, [Edit('elimina', 2)])) == ['IL DIRIGENTE', 'Capitolo', 'fine']
+    assert texts(apply(LO_DOC, [Edit('sostituisci', 4, 'ultimo')])) == ['IL DIRIGENTE', 'Premesso che', 'Capitolo', 'ultimo']
+    assert rb'{\header \pard Intestazione\par}' in apply(LO_DOC, [Edit('elimina', 1)])
