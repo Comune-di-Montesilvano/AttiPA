@@ -49,8 +49,15 @@ describe('Inventario sicurezza route', () => {
       "
       GET / | public | roles=- | guards=-
       POST /assistant/chat | auth | roles=- | guards=-
+      GET /assistant/conversazioni | auth | roles=- | guards=-
+      POST /assistant/conversazioni | auth | roles=- | guards=-
+      DELETE /assistant/conversazioni/:id | auth | roles=- | guards=-
+      GET /assistant/conversazioni/:id | auth | roles=- | guards=-
+      PATCH /assistant/conversazioni/:id | auth | roles=- | guards=-
       GET /assistant/impostazioni | auth | roles=- | guards=-
       PUT /assistant/impostazioni | auth | roles=admin | guards=-
+      GET /assistant/impostazioni/conservazione | auth | roles=- | guards=-
+      PUT /assistant/impostazioni/conservazione | auth | roles=admin | guards=-
       POST /auth/login | public | roles=- | guards=-
       GET /auth/me | auth | roles=- | guards=-
       GET /fonti | auth | roles=- | guards=-
