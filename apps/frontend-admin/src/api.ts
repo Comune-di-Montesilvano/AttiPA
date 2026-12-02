@@ -1,8 +1,6 @@
 import type {
   ApiTokenInfo,
   ApiTokensResponse,
-  AssistantChatResponse,
-  AssistantMessage,
   AuthResponse,
   CatalogoItem,
   ContextProfile,
@@ -27,6 +25,14 @@ import type {
   TinnInfo,
   VersionInfo,
   CatalogResponse,
+  ConversationDetail,
+  ConversationDocumentInfo,
+  ConversationMessage,
+  ConversationSummary,
+  Intervista,
+  RetentionSettings,
+  TipoAtto,
+  AttivitaAtto,
   NormaQueued,
   NormaSyncStarted,
 } from '@attipa/shared-types';
@@ -80,8 +86,59 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const getVersion = () => request<VersionInfo>('/version');
 export const getTinnInfo = () => request<TinnInfo>('/tinn/info');
 export const getLlmStatus = () => request<LlmStatus>('/llm/status');
-export const askAssistant = (messages: AssistantMessage[]) =>
-  request<AssistantChatResponse>('/assistant/chat', { method: 'POST', body: JSON.stringify({ messages }) });
+
+// ---------------------------------------------------------------- conversazioni dell'assistente
+
+const conv = (id: string) => `/assistant/conversazioni/${encodeURIComponent(id)}`;
+const docPath = (id: string, numero: number) => `${conv(id)}/documenti/${numero}`;
+const fileForm = (fields: Record<string, string | undefined>, file?: File | null): FormData => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined) f.append(k, v);
+  if (file) f.append('file', file, file.name);
+  return f;
+};
+
+export const listConversations = () => request<ConversationSummary[]>('/assistant/conversazioni');
+export const createConversation = (intervista: Intervista) =>
+  request<ConversationDetail>('/assistant/conversazioni', { method: 'POST', body: JSON.stringify({ intervista }) });
+export const getConversation = (id: string) => request<ConversationDetail>(conv(id));
+export const updateConversation = (id: string, p: { titolo?: string; fissata?: boolean }) =>
+  request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
+export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
+export const sendMessage = (id: string, testo: string) =>
+  request<ConversationMessage>(`${conv(id)}/messaggi`, { method: 'POST', body: JSON.stringify({ testo }) });
+export const addDocument = (id: string, d: { tipo: TipoAtto; tipoLibero?: string; azione: AttivitaAtto; file?: File | null }) =>
+  request<ConversationDocumentInfo>(`${conv(id)}/documenti`, {
+    method: 'POST',
+    body: fileForm({ tipo: d.tipo, tipoLibero: d.tipoLibero || undefined, azione: d.azione }, d.file),
+  });
+export const replaceDocument = (id: string, numero: number, file: File) =>
+  request<ConversationDocumentInfo>(docPath(id, numero), { method: 'PUT', body: fileForm({}, file) });
+export const removeDocument = (id: string, numero: number) => request<void>(docPath(id, numero), { method: 'DELETE' });
+export const undoDocument = (id: string, numero: number) => request<ConversationDocumentInfo>(`${docPath(id, numero)}/annulla`, { method: 'POST' });
+export const approveDocument = (id: string, numero: number) => request<ConversationDocumentInfo>(`${docPath(id, numero)}/approva`, { method: 'POST' });
+export const getRetention = () => request<RetentionSettings>('/assistant/impostazioni/conservazione');
+export const saveRetention = (r: RetentionSettings) =>
+  request<RetentionSettings>('/assistant/impostazioni/conservazione', { method: 'PUT', body: JSON.stringify(r) });
+
+/** Scarica un file del backend col nome indicato da Content-Disposition. */
+async function download(path: string, fallback: string): Promise<void> {
+  const session = loadSession(localStorage);
+  const headers = new Headers();
+  if (session) headers.set('Authorization', `Bearer ${session.token}`);
+  const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${path}`, { headers });
+  if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallback;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export const downloadDocument = (id: string, numero: number) => download(`${docPath(id, numero)}/rtf`, `documento-${numero}.rtf`);
+export const downloadMessageRtf = (id: string, messageId: string) =>
+  download(`${conv(id)}/messaggi/${encodeURIComponent(messageId)}/rtf`, 'risposta.rtf');
 export const listTokens = () => request<ApiTokensResponse>('/tokens');
 export const createToken = (name: string, days: number, contextProfile: ContextProfile | null = null) =>
   request<CreatedApiToken>('/tokens', { method: 'POST', body: JSON.stringify({ name, days, ...(contextProfile ? { contextProfile } : {}) }) });
