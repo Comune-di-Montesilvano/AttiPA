@@ -49,6 +49,10 @@ export interface AppConfiguration {
     maxSteps: number;
     /** Modello di embedding sullo stesso endpoint (/embeddings), es. bge-m3; vuoto = ricerca solo full-text. */
     embedModel: string;
+    /** Endpoint dell'embedding se diverso dalla chat (es. un secondo vLLM); vuoto = baseUrl. */
+    embedBaseUrl: string;
+    /** Bearer dell'endpoint di embedding; vuota = apiKey. */
+    embedApiKey: string;
   };
   /** Servizio interno che scarica le leggi vigenti da Normattiva. */
   normattivaGatewayUrl: string;
@@ -101,6 +105,8 @@ export default (): AppConfiguration => ({
     timeoutMs: Number(process.env['LLM_TIMEOUT_MS'] || 120_000),
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
     embedModel: process.env['LLM_EMBED_MODEL'] || '',
+    embedBaseUrl: process.env['LLM_EMBED_BASE_URL'] || '',
+    embedApiKey: process.env['LLM_EMBED_API_KEY'] || '',
   },
   normattivaGatewayUrl: process.env['NORMATTIVA_GATEWAY_URL'] || 'http://normattiva-gateway:8000',
   norme: {

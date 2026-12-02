@@ -4,7 +4,7 @@ import type { AppConfiguration } from '../config/configuration.js';
 import { LlmService } from './llm.service.js';
 
 type Llm = AppConfiguration['llm'];
-const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6, embedModel: '' };
+const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6, embedModel: '', embedBaseUrl: '', embedApiKey: '' };
 const service = (llm: Partial<Llm> = {}) => new LlmService({ get: () => ({ ...base, ...llm }) } as unknown as ConfigService<AppConfiguration, true>);
 const models = (ids: string[]) => vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: ids.map((id) => ({ id })) })));
 
@@ -51,6 +51,22 @@ describe('LlmService.embed', () => {
     const res = await service({ embedModel: 'bge-m3' }).embed(texts);
     expect(res).toHaveLength(70);
     expect(fetchMock.mock.calls.map(([, init]) => (JSON.parse((init as RequestInit).body as string) as { input: string[] }).input.length)).toEqual([32, 32, 6]);
+  });
+
+  it('LLM_EMBED_BASE_URL: embedding su un endpoint proprio, chiave propria o quella della chat', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const { input } = JSON.parse(init.body as string) as { input: string[] };
+      return new Response(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [index] })) }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const call = () => fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    await service({ embedModel: 'bge-m3', embedBaseUrl: 'http://spark:18766/v1/', embedApiKey: 'emb' }).embed(['a']);
+    expect(call()[0]).toBe('http://spark:18766/v1/embeddings');
+    expect((call()[1].headers as Record<string, string>)['Authorization']).toBe('Bearer emb');
+    await service({ embedModel: 'bge-m3', embedBaseUrl: 'http://spark:18766/v1' }).embed(['a']);
+    expect((call()[1].headers as Record<string, string>)['Authorization']).toBe('Bearer segreta');
+    await service({ embedModel: 'bge-m3' }).embed(['a']);
+    expect(call()[0]).toBe('http://ollama:11434/v1/embeddings');
   });
 
   it('senza LLM_EMBED_MODEL: errore chiaro, nessuna chiamata', async () => {
