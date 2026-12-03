@@ -158,6 +158,22 @@ describe.skipIf(!process.env.DATABASE_URL)('documenti delle conversazioni', () =
     expect(next.numero).toBe(6);
   });
 
+  const chatId = async () => {
+    const res = await anna('/assistant/conversazioni', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'chat' }) });
+    return ((await res.json()) as ConversationDetail).id;
+  };
+
+  it('chat: allegato sempre in sola lettura, anche se chiesto revisionare', async () => {
+    const id = await chatId();
+    const res = await upload(id, { tipo: 'altro', tipoLibero: 'Modello determina.rtf', azione: 'revisionare' }, MODELLO);
+    expect(res.status).toBe(201);
+    expect((await res.json()) as ConversationDocumentInfo).toMatchObject({ numero: 1, azione: 'parere' });
+    const t = await toolset(id);
+    expect(t.definitions.map((d) => d.name)).toEqual(['documento_elenco', 'documento_leggi', 'documento_cerca']);
+    const out = await t.run('documento_sostituisci', { n: 1, testo: 'x' }, CONTEXT_PRESETS.piccolo);
+    expect(JSON.parse(out.text)).toEqual({ error: 'documento in sola lettura (parere)' });
+  });
+
   it('strumenti: leggi entro maxChars con «continua da», cerca su tutti i documenti', async () => {
     const id = await conversation();
     await upload(id, { tipo: 'determina', azione: 'scrivere' }, MODELLO);

@@ -53,6 +53,7 @@ describe('Inventario sicurezza route', () => {
       DELETE /assistant/conversazioni/:id | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id | auth | roles=- | guards=-
       PATCH /assistant/conversazioni/:id | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/atto | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/documenti | auth | roles=- | guards=-
       DELETE /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-
       PUT /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-

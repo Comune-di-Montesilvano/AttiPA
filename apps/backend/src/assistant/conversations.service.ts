@@ -1,13 +1,15 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
+import { CHAT_TITLE_PLACEHOLDER } from '@attipa/shared-types';
 import type {
   ConversationDetail,
   ConversationDocumentInfo,
   ConversationMessage,
   ConversationSummary,
   Intervista,
+  TipoConversazione,
 } from '@attipa/shared-types';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
@@ -15,6 +17,12 @@ import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 
 export const MAX_PINNED = 20;
+
+/** Intervista ripulita: `tipoLibero` solo per «altro». */
+const cleanInterview = (i: Intervista): Intervista => ({
+  azione: i.azione,
+  documenti: i.documenti.map((d) => (d.tipo === 'altro' && d.tipoLibero ? { tipo: d.tipo, tipoLibero: d.tipoLibero } : { tipo: d.tipo })),
+});
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -27,6 +35,7 @@ export function initialTitle(intervista: Intervista): string {
 
 const summary = (c: Conversation): ConversationSummary => ({
   id: c.id,
+  tipo: c.tipo,
   titolo: c.titolo,
   fissata: c.fissata,
   ultimaAttivita: c.ultimaAttivita.toISOString(),
@@ -65,18 +74,42 @@ export class ConversationsService {
     return this.ds.getRepository(Conversation);
   }
 
-  async list(owner: string): Promise<ConversationSummary[]> {
-    const rows = await this.repo.find({ where: { proprietario: owner }, order: { fissata: 'DESC', ultimaAttivita: 'DESC' } });
+  async list(owner: string, tipo?: TipoConversazione): Promise<ConversationSummary[]> {
+    const rows = await this.repo.find({ where: { proprietario: owner, ...(tipo ? { tipo } : {}) }, order: { fissata: 'DESC', ultimaAttivita: 'DESC' } });
     return rows.map(summary);
   }
 
   async create(owner: string, intervista: Intervista): Promise<ConversationDetail> {
-    const clean: Intervista = {
-      azione: intervista.azione,
-      documenti: intervista.documenti.map((d) => (d.tipo === 'altro' && d.tipoLibero ? { tipo: d.tipo, tipoLibero: d.tipoLibero } : { tipo: d.tipo })),
-    };
-    const c = this.repo.create({ id: randomUUID(), proprietario: owner, titolo: initialTitle(clean), intervista: clean, ultimaAttivita: new Date() });
+    const clean = cleanInterview(intervista);
+    const c = this.repo.create({ id: randomUUID(), proprietario: owner, tipo: 'atto', titolo: initialTitle(clean), intervista: clean, ultimaAttivita: new Date() });
     await this.repo.insert(c);
+    return this.get(owner, c.id);
+  }
+
+  /** Chat classica: niente intervista; il titolo lo propone il modello dopo la prima risposta. */
+  async createChat(owner: string): Promise<ConversationDetail> {
+    const c = this.repo.create({ id: randomUUID(), proprietario: owner, tipo: 'chat', titolo: CHAT_TITLE_PLACEHOLDER, intervista: null, ultimaAttivita: new Date() });
+    await this.repo.insert(c);
+    return this.get(owner, c.id);
+  }
+
+  /**
+   * Una chat diventa un atto. I documenti già caricati (in ordine di numero) prendono tipo e attività dalle prime
+   * voci dell'intervista; le altre voci sono documenti ancora da caricare.
+   */
+  async toAct(owner: string, id: string, intervista: Intervista): Promise<ConversationDetail> {
+    const c = await this.entity(owner, id);
+    if (c.tipo !== 'chat') throw new ConflictException('la conversazione è già un atto');
+    const clean = cleanInterview(intervista);
+    await this.ds.transaction(async (m) => {
+      const docs = await m.getRepository(ConversationDocument).find({ where: { conversazione: c.id }, order: { numero: 'ASC' } });
+      if (clean.documenti.length < docs.length) throw new BadRequestException('indica tutti i documenti già caricati');
+      for (const [i, d] of docs.entries()) {
+        const v = clean.documenti[i]!;
+        await m.getRepository(ConversationDocument).update(d.id, { tipo: v.tipo, tipoLibero: v.tipoLibero ?? null, azione: clean.azione, revisioneApprovata: false });
+      }
+      await m.getRepository(Conversation).update(c.id, { tipo: 'atto', intervista: clean, titolo: initialTitle(clean), ultimaAttivita: new Date() });
+    });
     return this.get(owner, c.id);
   }
 

@@ -75,6 +75,53 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
     expect(got.id).toBe(c.id);
   });
 
+  const chat = async (who = anna) => {
+    const res = await who('/assistant/conversazioni', { method: 'POST', body: JSON.stringify({ tipo: 'chat' }) });
+    expect(res.status).toBe(201);
+    return (await res.json()) as ConversationDetail;
+  };
+  const ids = async (q: string) => ((await (await anna(`/assistant/conversazioni${q}`)).json()) as ConversationSummary[]).map((x) => x.id);
+
+  it("chat: creata senza intervista, titolo provvisorio, solo nell'elenco chat", async () => {
+    const c = await chat();
+    expect(c).toMatchObject({ tipo: 'chat', intervista: null, titolo: 'Nuova conversazione', messaggi: [], documenti: [] });
+    const a = await create();
+    expect(a.tipo).toBe('atto');
+    expect(await ids('?tipo=chat')).toContain(c.id);
+    expect(await ids('?tipo=chat')).not.toContain(a.id);
+    expect(await ids('?tipo=atto')).toContain(a.id);
+    expect(await ids('?tipo=atto')).not.toContain(c.id);
+    expect(await ids('')).toEqual(expect.arrayContaining([a.id, c.id]));
+    expect((await anna('/assistant/conversazioni', { method: 'POST', body: JSON.stringify({}) })).status).toBe(400);
+    expect((await anna('/assistant/conversazioni?tipo=altro')).status).toBe(400);
+  });
+
+  it('trasforma in atto: documenti già caricati prendono tipo e attività, messaggi restano', async () => {
+    const c = await chat();
+    const ds = app.get(DataSource);
+    await ds.query('UPDATE conversations SET documenti_creati = 1 WHERE id = $1', [c.id]);
+    await ds.getRepository(ConversationDocument).insert({
+      id: randomUUID(), conversazione: c.id, numero: 1, tipo: 'altro', tipoLibero: 'verbale.pdf', azione: 'parere', formato: 'markdown',
+      originale: Buffer.from('Testo'), markdown: 'Testo', paragrafi: [{ n: 1, testo: 'Testo', modificabile: true }], nomeFile: 'verbale.pdf',
+    });
+    await ds.getRepository(ConversationMessageRow).insert({ id: randomUUID(), conversazione: c.id, ordine: 1, ruolo: 'user', contenuto: 'domanda' });
+    const toAct = (id: string, body: unknown, who = anna) => who(`/assistant/conversazioni/${id}/atto`, { method: 'POST', body: JSON.stringify({ intervista: body }) });
+    const few = await toAct(c.id, { azione: 'revisionare', documenti: [] });
+    expect(few.status).toBe(400);
+    expect(((await few.json()) as { message: string }).message).toBe('indica tutti i documenti già caricati');
+    expect((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).toMatchObject({ tipo: 'chat' });
+    expect((await toAct(c.id, intervista, bruno)).status).toBe(404);
+    const res = await toAct(c.id, { azione: 'revisionare', documenti: [{ tipo: 'determina' }, { tipo: 'capitolato' }] });
+    expect(res.status).toBe(201);
+    const d = (await res.json()) as ConversationDetail;
+    expect(d).toMatchObject({ tipo: 'atto', titolo: 'Determina + Capitolato', intervista: { azione: 'revisionare' } });
+    expect(d.documenti[0]).toMatchObject({ numero: 1, tipo: 'determina', tipoLibero: null, azione: 'revisionare' });
+    expect(d.messaggi.map((m) => m.contenuto)).toEqual(['domanda']);
+    const again = await toAct(c.id, intervista);
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { message: string }).message).toBe('la conversazione è già un atto');
+  });
+
   it('solo il proprietario: altri operatori e admin → 404', async () => {
     const c = await create();
     for (const who of [bruno, admin]) {

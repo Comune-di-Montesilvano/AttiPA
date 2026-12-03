@@ -672,8 +672,15 @@ export interface Intervista {
   documenti: IntervistaDocumento[];
 }
 
+/** `chat`: chat classica (allegati in sola lettura); `atto`: conversazione nata dall'intervista. */
+export type TipoConversazione = 'chat' | 'atto';
+
+/** Titolo di una chat prima che il modello ne proponga uno. */
+export const CHAT_TITLE_PLACEHOLDER = 'Nuova conversazione';
+
 export interface ConversationSummary {
   id: string;
+  tipo: TipoConversazione;
   titolo: string;
   fissata: boolean;
   ultimaAttivita: string;
@@ -711,7 +718,8 @@ export interface ConversationMessage {
 }
 
 export interface ConversationDetail extends ConversationSummary {
-  intervista: Intervista;
+  /** null per le chat. */
+  intervista: Intervista | null;
   messaggi: ConversationMessage[];
   documenti: ConversationDocumentInfo[];
 }
