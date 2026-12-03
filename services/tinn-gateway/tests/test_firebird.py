@@ -53,3 +53,13 @@ def test_parametro_piu_lungo_del_campo(tinn_db):
 def test_limite_righe(tinn_db):
     res = db.run('prova', {'ANNO': '2025', 'SETTORE': '%'}, limit=1)
     assert len(res['rows']) == 1 and res['truncated'] is False
+
+
+def test_pattern_similar_to_non_valido(tinn_db):
+    """Un testo di ricerca malformato è un errore dell'input (400), non del DB."""
+    queries = os.path.join(db.QUERIES_DIR, 'simile.sql')
+    with open(queries, 'w', encoding='utf-8') as f:
+        f.write("-- prova\nSELECT DESCR FROM T WHERE DESCR SIMILAR TO '%(' || CAST('{TESTO}' AS VARCHAR(200)) || ')%'\n")
+    assert len(db.run('simile', {'TESTO': 'ALTRO|CAFF'})['rows']) == 2
+    with pytest.raises(db.QueryError, match='testo di ricerca non valido'):
+        db.run('simile', {'TESTO': 'TELEV('})

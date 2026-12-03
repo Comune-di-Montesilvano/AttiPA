@@ -121,13 +121,16 @@ def run(name, params, limit=1000):
             cur = tr.cursor()
             try:
                 cur.execute(sql, values)
+                columns = [d[0] for d in cur.description]
+                rows = [[to_json(v) for v in row] for row in cur.fetchmany(limit + 1)]
             except DatabaseError as e:
+                # Errori dell'input anche in lettura (il pattern di SIMILAR TO si valuta sulle righe).
                 # Parametro più lungo della colonna confrontata: errore dell'input, non del DB.
                 if 'string right truncation' in str(e):
                     raise QueryError('valore di un parametro più lungo del campo') from e
+                if 'Invalid SIMILAR TO pattern' in str(e):
+                    raise QueryError('testo di ricerca non valido: solo lettere, spazi e | tra le alternative') from e
                 raise
-            columns = [d[0] for d in cur.description]
-            rows = [[to_json(v) for v in row] for row in cur.fetchmany(limit + 1)]
         finally:
             tr.rollback()
     return {'columns': columns, 'rows': rows[:limit], 'truncated': len(rows) > limit}
