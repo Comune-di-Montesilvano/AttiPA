@@ -320,6 +320,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
           <Title order={4}>{LABELS[mode].list}</Title>
           <Button
             size="xs"
+            disabled={busy}
             onClick={() => {
               setDetail(null);
               setNotes([]);
@@ -337,7 +338,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
           )}
           {list?.map((c) => (
             <Group key={c.id} gap={4} wrap="nowrap" justify="space-between">
-              <UnstyledButton onClick={() => void open(c.id)} style={{ fontWeight: detail?.id === c.id ? 700 : 400, flex: 1, minWidth: 0 }}>
+              <UnstyledButton disabled={busy} onClick={() => void open(c.id)} style={{ fontWeight: detail?.id === c.id ? 700 : 400, flex: 1, minWidth: 0 }}>
                 <Text size="sm" truncate>
                   {c.titolo}
                 </Text>

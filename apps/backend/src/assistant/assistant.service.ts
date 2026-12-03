@@ -277,15 +277,19 @@ export class AssistantService {
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
     let shown = false;
-    const live = (): { onDelta?: (t: string) => void } =>
-      emit
-        ? {
-            onDelta: (t) => {
-              shown = true;
-              emit({ tipo: 'testo', delta: t });
-            },
-          }
-        : {};
+    // Una tool call scritta come testo (`<tool_call>…`) non va a schermo: da lì in poi la chiamata tace.
+    const live = (): { onDelta?: (t: string) => void } => {
+      if (!emit) return {};
+      let acc = '';
+      return {
+        onDelta: (t) => {
+          acc += t;
+          if (acc.includes('<tool_call>') || '<tool_call>'.startsWith(acc.trimStart()) || !t) return;
+          shown = true;
+          emit({ tipo: 'testo', delta: t });
+        },
+      };
+    };
     const restart = () => {
       if (emit && shown) emit({ tipo: 'ricomincia' });
       shown = false;
@@ -306,7 +310,10 @@ export class AssistantService {
           // (tutto nel ragionamento) resta la bozza.
           restart();
           const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true), ...live() });
-          return this.done(visible(final.content) || res.content, steps, modifiche, username);
+          const answer = visible(final.content);
+          if (!answer) restart();
+          if (!answer && emit && res.content) emit({ tipo: 'testo', delta: res.content });
+          return this.done(answer || res.content, steps, modifiche, username);
         }
         restart();
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });

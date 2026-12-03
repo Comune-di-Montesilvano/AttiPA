@@ -175,4 +175,13 @@ describe('risposta in streaming', () => {
     expect(stepText({ tipo: 'passo', strumento: 'tinn_info', parametri: {} })).toBe('tinn_info');
     expect(stepText({ tipo: 'passo', strumento: 'x', parametri: { T: 'a'.repeat(200) } }).length).toBeLessThanOrEqual(124);
   });
+
+  it('CRLF ok; stream troncato → «Risposta interrotta»', async () => {
+    browser();
+    const sse = (t: string) => new Response(t, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse('data: {"tipo":"fine","messaggio":{"id":"m"}}CRCR'.replace(/CR/g, '\r\n'))));
+    await expect(sendMessageStream('a', 'x', () => undefined)).resolves.toMatchObject({ id: 'm' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse('data: {"tipo":"testo","de')));
+    await expect(sendMessageStream('a', 'x', () => undefined)).rejects.toThrow('Risposta interrotta');
+  });
 });

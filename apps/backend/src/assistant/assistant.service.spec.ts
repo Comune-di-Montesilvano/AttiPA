@@ -472,4 +472,25 @@ describe('eventi in streaming', () => {
       { tipo: 'testo', delta: 'finale' },
     ]);
   });
+
+  it('finale vuota: la bozza ritirata torna a schermo; tool call scritta come testo non va a schermo', async () => {
+    const events: unknown[] = [];
+    const chatFn = vi.fn(async (req: ChatRequest) => {
+      const plan = [
+        { content: '', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 1 } }] },
+        { content: 'bozza', toolCalls: [] },
+        { content: '<tool_call>{"name":"x"}</tool_call>', toolCalls: [] },
+      ][chatFn.mock.calls.length - 1]!;
+      if (plan.content) for (const part of plan.content.match(/.{1,6}/g)!) req.onDelta?.(part);
+      return plan;
+    });
+    const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
+    expect(res.reply).toBe('bozza');
+    const shown = events.reduce<string>((t, e) => {
+      const ev = e as { tipo: string; delta?: string };
+      return ev.tipo === 'ricomincia' ? '' : ev.tipo === 'testo' ? t + ev.delta : t;
+    }, '');
+    expect(shown).toBe('bozza');
+  });
 });

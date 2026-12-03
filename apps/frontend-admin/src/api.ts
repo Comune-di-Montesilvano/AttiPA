@@ -145,13 +145,14 @@ export async function sendMessageStream(id: string, testo: string, onEvent: (e: 
     const { value, done: end } = await reader.read();
     if (value) buffer += decoder.decode(value, { stream: true });
     let i: number;
+    buffer = buffer.replace(/\r\n/g, '\n');
     while ((i = buffer.indexOf('\n\n')) >= 0) {
       handle(buffer.slice(0, i));
       buffer = buffer.slice(i + 2);
     }
     if (end) break;
   }
-  handle(buffer + decoder.decode());
+  // Un blocco finale senza riga vuota è uno stream troncato: si ignora (→ «Risposta interrotta»).
   if (!done) throw new Error('Risposta interrotta');
   return done;
 }
