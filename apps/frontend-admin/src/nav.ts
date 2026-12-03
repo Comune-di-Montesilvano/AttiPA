@@ -9,7 +9,8 @@ export interface NavItem {
 export function navItems(role: OperatorRole): NavItem[] {
   const items = [
     { path: '/', label: 'Home' },
-    { path: '/assistente', label: 'Assistente' },
+    { path: '/assistente', label: 'Conversazioni' },
+    { path: '/atti', label: 'I tuoi atti' },
     { path: '/fonti', label: "Fonti dell'ente" },
     { path: '/norme', label: 'Norme' },
     { path: '/catalogo-leggi', label: 'Catalogo leggi' },

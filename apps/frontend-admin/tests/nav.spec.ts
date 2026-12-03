@@ -3,7 +3,7 @@ import { navItems } from '../src/nav';
 
 describe('navItems', () => {
   it('stesse pagine per operatori e admin; impostazioni dell\'assistente solo per admin', () => {
-    const paths = ['/', '/assistente', '/fonti', '/norme', '/catalogo-leggi', '/incarichi', '/ente', '/token'];
+    const paths = ['/', '/assistente', '/atti', '/fonti', '/norme', '/catalogo-leggi', '/incarichi', '/ente', '/token'];
     expect(navItems('user').map((i) => i.path)).toEqual(paths);
     expect(navItems('admin').map((i) => i.path)).toEqual([...paths, '/impostazioni-assistente']);
   });
@@ -11,7 +11,8 @@ describe('navItems', () => {
   it('etichette in italiano', () => {
     expect(navItems('admin').map((i) => i.label)).toEqual([
       'Home',
-      'Assistente',
+      'Conversazioni',
+      'I tuoi atti',
       "Fonti dell'ente",
       'Norme',
       'Catalogo leggi',

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
-import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus } from '@attipa/shared-types';
+import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
 import {
   ApiError,
   addDocument,
   approveDocument,
+  convertToAct,
+  createChat,
   createConversation,
   deleteConversation,
   downloadDocument,
@@ -22,7 +25,7 @@ import {
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { changeLine, sortConversations, tipoLabel } from './conversation-format';
+import { FILE_ACCEPT, MAX_FILE_BYTES, changeLine, chatAttachment, sortConversations, tipoLabel } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
 
@@ -67,7 +70,17 @@ function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDo
   );
 }
 
-export function Assistant() {
+const LABELS: Record<TipoConversazione, { title: string; list: string; empty: string }> = {
+  chat: { title: 'Conversazioni', list: 'Le mie conversazioni', empty: 'Nessuna conversazione.' },
+  atto: { title: 'I tuoi atti', list: 'I miei atti', empty: 'Nessun atto.' },
+};
+
+/** Chat classica (`chat`) o atti con l'intervista (`atto`): stessa pagina, elenchi separati. */
+export function Assistant({ mode }: { mode: TipoConversazione }) {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [converting, setConverting] = useState(false);
+  const attachInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<LlmStatus | null>(null);
   const [list, setList] = useState<ConversationSummary[] | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -81,7 +94,7 @@ export function Assistant() {
 
   const reloadList = useCallback(
     () =>
-      listConversations()
+      listConversations(mode)
         .then((l) => {
           setList(sortConversations(l));
           return l;
@@ -90,28 +103,82 @@ export function Assistant() {
           setError(errorText(e));
           return [] as ConversationSummary[];
         }),
-    [],
+    [mode],
   );
 
   useEffect(() => {
     getLlmStatus()
       .then(setStatus)
       .catch(() => setStatus(null));
-    void reloadList().then((l) => l.length === 0 && setInterview(true));
+    const wanted = params.get('c');
+    void reloadList().then((l) => {
+      if (wanted && l.some((c) => c.id === wanted)) void open(wanted);
+      else if (mode === 'atto' && l.length === 0) setInterview(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadList]);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [detail?.messaggi.length, busy]);
 
-  const open = async (id: string) => {
+  async function open(id: string) {
     setError(null);
     setNotes([]);
     setInterview(false);
+    setConverting(false);
     try {
       setDetail(await getConversation(id));
     } catch (e) {
       setError(errorText(e));
+    }
+  }
+
+  /** Chat aperta o, se non c'è ancora, creata adesso (primo messaggio o primo allegato). */
+  const ensureChat = async (): Promise<ConversationDetail> => {
+    if (detail) return detail;
+    const c = await createChat();
+    setDetail(c);
+    return c;
+  };
+
+  const attach = async (file: File) => {
+    if (file.size > MAX_FILE_BYTES) {
+      setError('File oltre 20 MB.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await ensureChat();
+      await addDocument(c.id, chatAttachment(file));
+      setDetail(await getConversation(c.id));
+      await reloadList();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Trasforma la chat aperta in atto: documenti già caricati riassegnati, nuovi caricati, poi «I tuoi atti». */
+  const convert = async (r: InterviewResult) => {
+    if (!detail) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await convertToAct(detail.id, {
+        azione: r.azione,
+        documenti: r.documenti.map((d) => (d.tipo === 'altro' ? { tipo: d.tipo, tipoLibero: d.tipoLibero } : { tipo: d.tipo })),
+      });
+      for (const d of r.documenti.filter((x) => !x.uploaded)) {
+        await addDocument(detail.id, { tipo: d.tipo, ...(d.tipo === 'altro' ? { tipoLibero: d.tipoLibero } : {}), azione: r.azione, file: d.file });
+      }
+      void navigate(`/atti?c=${detail.id}`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -161,20 +228,29 @@ export function Assistant() {
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const text = input.trim();
-    if (!text || busy || !detail) return;
-    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], creato: new Date().toISOString() };
-    setDetail({ ...detail, messaggi: [...detail.messaggi, pending] });
+    if (!text || busy || (!detail && mode !== 'chat')) return;
     setInput('');
     setBusy(true);
     setError(null);
+    let current: ConversationDetail;
     try {
-      await sendMessage(detail.id, text);
+      current = await ensureChat();
+    } catch (err) {
+      setError(errorText(err));
+      setInput(text);
+      setBusy(false);
+      return;
+    }
+    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], creato: new Date().toISOString() };
+    setDetail({ ...current, messaggi: [...current.messaggi, pending] });
+    try {
+      await sendMessage(current.id, text);
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? BUSY_409 : errorText(err));
       setInput(text);
     } finally {
       try {
-        setDetail(await getConversation(detail.id));
+        setDetail(await getConversation(current.id));
         await reloadList();
       } catch {
         // resta la vista corrente
@@ -227,13 +303,14 @@ export function Assistant() {
     <Grid>
       <Grid.Col span={{ base: 12, md: 3 }}>
         <Stack gap="xs">
-          <Title order={4}>Le mie conversazioni</Title>
+          <Title order={4}>{LABELS[mode].list}</Title>
           <Button
             size="xs"
             onClick={() => {
               setDetail(null);
               setNotes([]);
-              setInterview(true);
+              setConverting(false);
+              setInterview(mode === 'atto');
             }}
           >
             Nuova
@@ -241,7 +318,7 @@ export function Assistant() {
           {list === null && <Loader size="sm" />}
           {list?.length === 0 && (
             <Text size="sm" c="dimmed">
-              Nessuna conversazione.
+              {LABELS[mode].empty}
             </Text>
           )}
           {list?.map((c) => (
@@ -279,7 +356,7 @@ export function Assistant() {
 
       <Grid.Col span={{ base: 12, md: 9 }}>
         <section>
-          <Title order={2}>Assistente</Title>
+          <Title order={2}>{LABELS[mode].title}</Title>
           {status && <p style={{ color: status.error ? '#a33' : '#666', fontSize: '0.9rem' }}>{describeLlmStatus(status)}</p>}
           <ErrorAlert error={error} />
           {notes.length > 0 && (
@@ -290,15 +367,37 @@ export function Assistant() {
             </Alert>
           )}
           {interview && <Intervista busy={busy} onStart={(r) => void start(r)} />}
-          {!interview && !detail && <Text c="dimmed">Scegli una conversazione o iniziane una nuova.</Text>}
-          {detail && actions && (
+          {mode === 'atto' && !interview && !detail && <Text c="dimmed">Scegli un atto o iniziane uno nuovo.</Text>}
+          {converting && detail && (
+            <Intervista
+              busy={busy}
+              title="Trasforma in atto"
+              existing={detail.documenti.map((d) => ({ tipo: d.tipo, tipoLibero: d.tipoLibero ?? '' }))}
+              onStart={(r) => void convert(r)}
+              onCancel={() => setConverting(false)}
+            />
+          )}
+          {!converting && (detail || mode === 'chat') && !interview && (
             <Stack>
-              <Title order={3}>{detail.titolo}</Title>
-              {(detail.documenti.length > 0 || detail.intervista.documenti.length > 0) && (
-                <DocumentiBar documenti={detail.documenti} azione={detail.intervista.azione} busy={busy} actions={actions} />
+              <Group justify="space-between">
+                <Title order={3}>{detail?.titolo ?? 'Nuova conversazione'}</Title>
+                {detail?.tipo === 'chat' && (
+                  <Button size="xs" variant="light" disabled={busy} onClick={() => setConverting(true)}>
+                    Trasforma in atto
+                  </Button>
+                )}
+              </Group>
+              {detail && actions && (detail.documenti.length > 0 || (detail.intervista?.documenti.length ?? 0) > 0) && (
+                <DocumentiBar
+                  documenti={detail.documenti}
+                  azione={detail.intervista?.azione ?? 'parere'}
+                  busy={busy}
+                  actions={actions}
+                  chat={detail.tipo === 'chat'}
+                />
               )}
               <Paper p={0}>
-                {detail.messaggi.map((m) => (
+                {detail?.messaggi.map((m) => (
                   <Message key={m.id} m={m} canDownload={replyDownload} onDownload={() => void run(() => downloadMessageRtf(detail.id, m.id))} />
                 ))}
               </Paper>
@@ -320,6 +419,25 @@ export function Assistant() {
                   <Button type="submit" disabled={busy || !input.trim()}>
                     Invia
                   </Button>
+                  {mode === 'chat' && (
+                    <>
+                      <Button variant="default" disabled={busy} onClick={() => attachInput.current?.click()}>
+                        Allega
+                      </Button>
+                      <input
+                        ref={attachInput}
+                        type="file"
+                        accept={FILE_ACCEPT}
+                        hidden
+                        aria-label="Allegato"
+                        onChange={(e) => {
+                          const f = e.currentTarget.files?.[0];
+                          e.currentTarget.value = '';
+                          if (f) void attach(f);
+                        }}
+                      />
+                    </>
+                  )}
                 </Group>
               </form>
             </Stack>

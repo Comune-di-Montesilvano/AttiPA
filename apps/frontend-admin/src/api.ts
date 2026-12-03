@@ -32,6 +32,7 @@ import type {
   Intervista,
   RetentionSettings,
   TipoAtto,
+  TipoConversazione,
   AttivitaAtto,
   NormaQueued,
   NormaSyncStarted,
@@ -98,7 +99,10 @@ const fileForm = (fields: Record<string, string | undefined>, file?: File | null
   return f;
 };
 
-export const listConversations = () => request<ConversationSummary[]>('/assistant/conversazioni');
+export const listConversations = (tipo: TipoConversazione) => request<ConversationSummary[]>(`/assistant/conversazioni?tipo=${tipo}`);
+export const createChat = () => request<ConversationDetail>('/assistant/conversazioni', { method: 'POST', body: JSON.stringify({ tipo: 'chat' }) });
+export const convertToAct = (id: string, intervista: Intervista) =>
+  request<ConversationDetail>(`${conv(id)}/atto`, { method: 'POST', body: JSON.stringify({ intervista }) });
 export const createConversation = (intervista: Intervista) =>
   request<ConversationDetail>('/assistant/conversazioni', { method: 'POST', body: JSON.stringify({ intervista }) });
 export const getConversation = (id: string) => request<ConversationDetail>(conv(id));

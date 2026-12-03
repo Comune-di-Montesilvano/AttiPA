@@ -24,6 +24,8 @@ export interface InterviewDocument {
   tipo: TipoAtto | null;
   tipoLibero: string;
   file: { name: string; size: number } | null;
+  /** Già caricato nella chat da trasformare in atto: il file c'è già. */
+  uploaded?: boolean;
 }
 
 export interface InterviewState {
@@ -41,13 +43,21 @@ export function interviewErrors(s: InterviewState): string[] {
     const n = `Documento ${i + 1}`;
     if (!d.tipo) errors.push(`${n}: scegli il tipo.`);
     else if (d.tipo === 'altro' && !d.tipoLibero.trim()) errors.push(`${n}: scrivi che documento è.`);
-    if (!d.file && s.azione === 'revisionare') errors.push(`${n}: per la revisione carica il file.`);
-    if (!d.file && s.azione === 'parere') errors.push(`${n}: per il parere carica il file.`);
+    if (!d.file && !d.uploaded && s.azione === 'revisionare') errors.push(`${n}: per la revisione carica il file.`);
+    if (!d.file && !d.uploaded && s.azione === 'parere') errors.push(`${n}: per il parere carica il file.`);
     if (d.file && !/\.(rtf|docx|pdf)$/i.test(d.file.name)) errors.push(`${n}: formato non ammesso (RTF, DOCX o PDF).`);
     else if (d.file && d.file.size > MAX_FILE_BYTES) errors.push(`${n}: file oltre 20 MB.`);
   });
   return errors;
 }
+
+/** Allegato di una chat: solo contesto, in sola lettura, col nome del file. */
+export const chatAttachment = (file: File): { tipo: 'altro'; tipoLibero: string; azione: 'parere'; file: File } => ({
+  tipo: 'altro',
+  tipoLibero: file.name.slice(0, 80),
+  azione: 'parere',
+  file,
+});
 
 export const tipoLabel = (tipo: TipoAtto, tipoLibero?: string | null): string =>
   tipo === 'altro' ? tipoLibero?.trim() || 'Documento' : (TIPI_ATTO.find((t) => t.value === tipo)?.label ?? tipo);
