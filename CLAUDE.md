@@ -58,8 +58,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   Capitolo di una spesa: `tinn_cerca_capitoli` (radici `TELEVIS|ATTREZZ` su descrizione del capitolo e del PdC).
 - **Ragionamento** (`LLM_THINKING`, `chat_template_kwargs.enable_thinking` di vLLM/Qwen3; sul server dell'ente
   una domanda breve passa da ≈ 21 s a ≈ 4,5 s senza): `auto` (default) = passi senza ragionamento; la bozza
-  finale si riscrive con ragionamento, senza strumenti, se atto, «Ragiona» dell'operatore (`ragiona` nel POST
-  dei messaggi), norme/fonti usate o strumenti di più famiglie (`needsReasoning`). Atto con documenti
+  finale si riscrive con ragionamento, senza strumenti, se atto, norme/fonti usate o strumenti di più famiglie
+  (`needsReasoning`); nessun comando dell'operatore: decide solo il backend. Atto con documenti
   modificabili: ragiona a ogni passo (le modifiche si fanno lì), senza chiamata in più. Titolo e riassunto mai.
   `off` = mai; `server` = parametro non inviato.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente

@@ -49,7 +49,7 @@ Cause: (1) nessuno strumento per cercare un capitolo per descrizione o piano dei
 - Prompt: per «quale capitolo usare» prima `cerca_capitoli` con parole della spesa e/o PdC; `disponibilita_capitoli`
   solo per elenchi di un settore. Se manca un dato che restringe davvero (settore), chiederlo **prima** di cercare.
 
-### B. Ragionamento quando serve (utente: «va scatenato quando serve», automatico + interruttore)
+### B. Ragionamento quando serve (utente: «va scatenato quando serve»; solo automatico: nessuna proprietà `ragiona` né interruttore)
 
 - Passi che scelgono gli strumenti: **senza ragionamento**.
 - Risposta finale: quando il modello smette di chiamare strumenti, se serve giudizio il backend scarta la bozza e
@@ -58,8 +58,6 @@ Cause: (1) nessuno strumento per cercare un capitolo per descrizione o piano dei
   - conversazione `atto` (scrivere, revisionare, parere);
   - nel giro sono stati usati strumenti di norme o fonti (`norme_*`, `normattiva_*`, `fonti_*`);
   - nel giro sono stati usati strumenti di almeno due famiglie diverse (tinn, norme, fonti, documento).
-- **Interruttore «Ragiona»** accanto a «Invia»: forza la chiamata finale con ragionamento per quel messaggio
-  (`POST …/messaggi {testo, ragiona?: boolean}`).
 - Passi finiti (`LLM_MAX_STEPS`): la chiamata finale forzata segue la stessa regola.
 - Titolo della chat e riassunto: sempre senza ragionamento.
 - `LLM_THINKING` = `auto` (default, regola sopra) | `off` (mai ragionamento) | `server` (nessun parametro: decide il

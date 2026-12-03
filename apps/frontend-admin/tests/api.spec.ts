@@ -11,7 +11,6 @@ import {
   login,
   loginErrorMessage,
   revokeToken,
-  sendMessage,
 } from '../src/api';
 import { saveSession } from '../src/session';
 
@@ -93,18 +92,6 @@ describe('richieste al backend', () => {
     expect(JSON.parse(calls[1]![1].body as string)).toEqual({ tipo: 'chat' });
     expect(calls[2]![0]).toBe('/api/assistant/conversazioni/abc/atto');
     expect(JSON.parse(calls[2]![1].body as string)).toEqual({ intervista });
-  });
-
-  it('messaggio: «Ragiona» nel corpo, spento se non indicato', async () => {
-    browser();
-    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json(200, {})));
-    vi.stubGlobal('fetch', fetchMock);
-    await sendMessage('abc', 'ciao', true);
-    await sendMessage('abc', 'ciao');
-    const calls = fetchMock.mock.calls as [string, RequestInit][];
-    expect(calls[0]![0]).toBe('/api/assistant/conversazioni/abc/messaggi');
-    expect(JSON.parse(calls[0]![1].body as string)).toEqual({ testo: 'ciao', ragiona: true });
-    expect(JSON.parse(calls[1]![1].body as string)).toEqual({ testo: 'ciao', ragiona: false });
   });
 
   it('revoca token: DELETE con id codificato, 204 senza corpo', async () => {

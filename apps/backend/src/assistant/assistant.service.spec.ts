@@ -227,9 +227,9 @@ describe('ragionamento quando serve', () => {
     expect(thinkingOf(requests)).toEqual([false, false]);
   });
 
-  it('«Ragiona»: la bozza è scartata, chiamata finale senza strumenti e con ragionamento', async () => {
+  it('atto senza documenti modificabili: la bozza è scartata, chiamata finale senza strumenti e con ragionamento', async () => {
     const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('Risposta ragionata')]);
-    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
     expect(res.reply).toBe('Risposta ragionata');
     expect(thinkingOf(requests)).toEqual([false, false, true]);
     expect(requests[2]!.tools).toBeUndefined();
@@ -255,17 +255,17 @@ describe('ragionamento quando serve', () => {
 
   it('LLM_THINKING=off: mai; server: parametro mai inviato', async () => {
     const off = fakeLlm([text('bozza')], 6, 'off');
-    expect((await new AssistantService(off.llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true })).reply).toBe('bozza');
+    expect((await new AssistantService(off.llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true })).reply).toBe('bozza');
     expect(thinkingOf(off.requests)).toEqual([false]);
     const server = fakeLlm([text('bozza')], 6, 'server');
-    await new AssistantService(server.llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    await new AssistantService(server.llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]).not.toHaveProperty('thinking');
   });
 
   it('chiamata finale ragionata: istruzione di rispondere ora; vuota → resta la bozza', async () => {
     const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('  ')]);
-    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
     expect(requests[2]!.messages.at(-1)).toEqual({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
     expect(res.reply).toBe('bozza');
   });
@@ -277,13 +277,12 @@ describe('ragionamento quando serve', () => {
   });
 
   it('needsReasoning', () => {
-    expect(needsReasoning({ ragiona: false, atto: false, tools: [] })).toBe(false);
-    expect(needsReasoning({ ragiona: false, atto: false, tools: ['tinn_info', 'tinn_cerca_capitoli'] })).toBe(false);
-    expect(needsReasoning({ ragiona: true, atto: false, tools: [] })).toBe(true);
-    expect(needsReasoning({ ragiona: false, atto: true, tools: [] })).toBe(true);
-    expect(needsReasoning({ ragiona: false, atto: false, tools: ['normattiva_scarica'] })).toBe(true);
-    expect(needsReasoning({ ragiona: false, atto: false, tools: ['fonti_vigenti'] })).toBe(true);
-    expect(needsReasoning({ ragiona: false, atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: [] })).toBe(false);
+    expect(needsReasoning({ atto: false, tools: ['tinn_info', 'tinn_cerca_capitoli'] })).toBe(false);
+    expect(needsReasoning({ atto: true, tools: [] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['normattiva_scarica'] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['fonti_vigenti'] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
   });
 });
 

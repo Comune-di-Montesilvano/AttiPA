@@ -109,9 +109,8 @@ export const getConversation = (id: string) => request<ConversationDetail>(conv(
 export const updateConversation = (id: string, p: { titolo?: string; fissata?: boolean }) =>
   request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
 export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
-/** `ragiona`: risposta finale con il ragionamento del modello (più lenta). */
-export const sendMessage = (id: string, testo: string, ragiona = false) =>
-  request<ConversationMessage>(`${conv(id)}/messaggi`, { method: 'POST', body: JSON.stringify({ testo, ragiona }) });
+export const sendMessage = (id: string, testo: string) =>
+  request<ConversationMessage>(`${conv(id)}/messaggi`, { method: 'POST', body: JSON.stringify({ testo }) });
 export const addDocument = (id: string, d: { tipo: TipoAtto; tipoLibero?: string; azione: AttivitaAtto; file?: File | null }) =>
   request<ConversationDocumentInfo>(`${conv(id)}/documenti`, {
     method: 'POST',

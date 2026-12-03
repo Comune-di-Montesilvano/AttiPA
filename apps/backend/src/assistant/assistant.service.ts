@@ -25,8 +25,6 @@ export interface ChatOptions {
   context?: string;
   /** Strumenti documento_* della conversazione. */
   documents?: DocumentToolset | null;
-  /** «Ragiona» dell'operatore: risposta finale sempre ragionata. */
-  ragiona?: boolean;
   /** Conversazione di tipo atto. */
   atto?: boolean;
   /** Documenti modificabili (scrivere/revisionare): le modifiche si fanno nei passi, che allora ragionano. */
@@ -74,11 +72,11 @@ const family = (tool: string) => {
 };
 
 /**
- * La risposta finale merita il ragionamento: «Ragiona», atto, norme o fonti (interpretazione) o dati da più
+ * La risposta finale merita il ragionamento: atto, norme o fonti (interpretazione) o dati da più
  * famiglie di strumenti. Una semplice ricerca Tinn resta veloce.
  */
-export function needsReasoning(o: { ragiona: boolean; atto: boolean; tools: string[] }): boolean {
-  if (o.ragiona || o.atto) return true;
+export function needsReasoning(o: { atto: boolean; tools: string[] }): boolean {
+  if (o.atto) return true;
   const families = new Set(o.tools.map(family));
   return families.has('norme') || families.has('fonti') || families.size >= 2;
 }
@@ -106,7 +104,7 @@ export class AssistantService {
    * Messaggio dell'operatore in una sua conversazione: salvato, mandato al modello con la storia recente (i più
    * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione.
    */
-  async send(owner: string, convId: string, text: string, now: Date = new Date(), opts: { ragiona?: boolean } = {}): Promise<ConversationMessage> {
+  async send(owner: string, convId: string, text: string, now: Date = new Date()): Promise<ConversationMessage> {
     const conv = await this.conversations.entity(owner, convId);
     // Lucchetto: un invio rimasto appeso (processo caduto) scade dopo 15 minuti.
     const locked = (await this.ds.query(
@@ -143,7 +141,6 @@ export class AssistantService {
           context,
           documents: docs.length ? await this.documents.tools(conv) : null,
           atto: conv.tipo === 'atto',
-          ragiona: opts.ragiona === true,
           edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
         },
       );
@@ -246,7 +243,7 @@ export class AssistantService {
     const stepThinking = mode === 'auto' && Boolean(options.edits);
     const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
     const finalNeeded = () =>
-      mode === 'auto' && !stepThinking && needsReasoning({ ragiona: Boolean(options.ragiona), atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
+      mode === 'auto' && !stepThinking && needsReasoning({ atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
 
     // Primo messaggio del passo corrente: i risultati da lì in poi non si accorciano.
     let stepStart = messages.length;
