@@ -12,6 +12,7 @@ import { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
+import type { AssistantMessage } from '@attipa/shared-types';
 import { AssistantService as Svc, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
@@ -492,5 +493,25 @@ describe('eventi in streaming', () => {
       return ev.tipo === 'ricomincia' ? '' : ev.tipo === 'testo' ? t + ev.delta : t;
     }, '');
     expect(shown).toBe('bozza');
+  });
+});
+
+describe('giro successivo di una chat', () => {
+  it('dopo una risposta precedente: ragiona già nel passo, nessuna chiamata in più', async () => {
+    const history: AssistantMessage[] = [
+      { role: 'user', content: 'domanda' },
+      { role: 'assistant', content: 'risposta lunga con tabella' },
+      { role: 'user', content: 'ecco i dati che chiedevi' },
+    ];
+    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('risposta nuova')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(history, 'mrossi', now);
+    expect(res.reply).toBe('risposta nuova');
+    expect(requests.map((r) => r.thinking)).toEqual([true, true]);
+  });
+
+  it('prima domanda senza strumenti: una sola chiamata', async () => {
+    const { llm, requests } = fakeLlm([text('ciao')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(requests).toHaveLength(1);
   });
 });

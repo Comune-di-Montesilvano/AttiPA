@@ -93,6 +93,10 @@ def capitoli_db(tinn_db):
         cur.execute("INSERT INTO GFVASTN1 VALUES (2026, 2026, 'S', 100, 0, 500)")
         cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2026, 100, 0, 200, 0, 0, 'N', 7, 2026, 1)")
         cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2026, 100, 0, 999, 0, 0, 'A', 7, 2026, 2)")
+        # Pluriennale: riga 2027 del bilancio 2026 (approvato) e bozza del bilancio 2027, diverse.
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2026, 2027, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 800)")
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2027, 2027, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 300)")
+        cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2027, 100, 0, 100, 0, 0, 'N', 7, 2026, 3)")
         cur.execute("INSERT INTO GFANCON1 VALUES (7, 'DITTA PROVA')")
         cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 1, '2.02.01.05.999', 'Attrezzature n.a.c.')")
         cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 2, '1.03.02.09.008', 'Manutenzione strade')")
@@ -100,14 +104,20 @@ def capitoli_db(tinn_db):
     return tinn_db
 
 
-def cerca(testo):
-    res = db.run('cerca_capitoli', {'ANNO': '2026', 'TESTO': testo, 'TITOLO': '%', 'SETTORE': '%', 'PDC': '%'})
+def cerca(testo, anno='2026'):
+    res = db.run('cerca_capitoli', {'ESERCIZIO': '2026', 'ANNO': anno, 'TESTO': testo, 'TITOLO': '%', 'SETTORE': '%', 'PDC': '%'})
     return {r[res['columns'].index('CAP')]: dict(zip(res['columns'], r)) for r in res['rows']}
 
 
 def test_cerca_capitoli_calcoli(capitoli_db):
     tv = cerca('TELEVIS')['100/0']
     assert (tv['ASSESTATO'], tv['IMPEGNATO'], tv['DISPONIBILE'], tv['N_IMP'], tv['ULTIMO_CREDITORE']) == (1500, 200, 1300, 1, 'DITTA PROVA')
+
+
+def test_cerca_capitoli_anno_successivo_dal_pluriennale(capitoli_db):
+    """ANNO 2027 con ESERCIZIO 2026: pluriennale approvato, non la bozza del bilancio 2027."""
+    tv = cerca('TELEVIS', '2027')['100/0']
+    assert (tv['ASSESTATO'], tv['IMPEGNATO'], tv['DISPONIBILE'], tv['ULTIMO_CREDITORE']) == (800, 100, 700, 'DITTA PROVA')
 
 
 def test_cerca_capitoli_alternative_vuote_e_spazi(capitoli_db):

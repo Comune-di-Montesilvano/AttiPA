@@ -341,6 +341,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const n = requests.length;
       expect((await send(c.id, 'E nel 2026?')).status).toBe(201);
       expect(requests.length - n).toBe(1);
+      expect(requests.at(-1)!.thinking).toBe(true);
     });
 
     it("chat: titolo di riserva se il modello fallisce; titolo dell'operatore mai toccato", async () => {
@@ -428,13 +429,13 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const c = await longConversation();
       await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
       try {
-        replies = [text('bozza'), text('Ok.'), text('Riassunto: importo 40.000,00 €.')];
+        replies = [text('Ok.'), text('Riassunto: importo 40.000,00 €.')];
         const before = requests.length;
         expect((await send(c.id, 'continuiamo')).status).toBe(201);
         const row = await savedSummary(c.id);
         expect(row.riassunto).toBe('Riassunto: importo 40.000,00 €.');
         expect(row.riassuntoFinoA).toBeGreaterThan(0);
-        const [main, , summary] = requests.slice(before);
+        const [main, summary] = requests.slice(before);
         // Il giro che innesca il riassunto manda la storia intera (il server l'ha già letta nel giro prima).
         expect(main!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
         expect(summary!.tools).toBeUndefined();

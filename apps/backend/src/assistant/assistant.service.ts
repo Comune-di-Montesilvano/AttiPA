@@ -273,7 +273,9 @@ export class AssistantService {
     const modifiche: DocumentChange[] = [];
     const mode = this.llm.thinking;
     // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
-    const stepThinking = mode === 'auto' && Boolean(options.edits);
+    // Ragiona a ogni passo negli atti con documenti modificabili e nei giri successivi di una conversazione: senza
+    // ragionamento il modello ricopia la risposta precedente invece di aggiornarla, e chiede conferma invece di cercare.
+    const stepThinking = mode === 'auto' && (Boolean(options.edits) || history.some((m) => m.role === 'assistant'));
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
     let shown = false;

@@ -1,6 +1,6 @@
 -- Cerca i capitoli di spesa adatti a una spesa: parole nella descrizione del capitolo o del suo conto (PdC),
 -- con disponibile, impegni dell'anno e ultimo creditore (anno o anno prima). Al più 30, per disponibile.
--- Parametri: ANNO; TESTO = radici separate da | (es. TELEVIS|ATTREZZ|ARRED; solo lettere e spazi; % = tutti);
+-- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (> ESERCIZIO = pluriennale); TESTO = radici separate da | (es. TELEVIS|ATTREZZ|ARRED; solo lettere e spazi; % = tutti);
 --            TITOLO (1, 2, %); SETTORE (01..07, %); PDC (prefisso, es. 2.02.01.05%, % = tutti).
 -- Calcoli come disponibilita_capitoli: assestato = PREV_COMP_RES + variazioni, impegnato = impegni non annullati.
 -- VINCOLATO = 'S': «CAP. E», PNRR o CUP nella descrizione intera (fondi vincolati, anche oltre i 120 caratteri mostrati).
@@ -23,7 +23,7 @@ SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE FROM (
               AND I.ARTICOLO = B.ARTICOLO AND I.ANNULLATO IS DISTINCT FROM 'A'
             ORDER BY I.ANNO_CREA DESC, I.NUMERAZIONE DESC),
          (SELECT FIRST 1 SUBSTRING(A.RAGIONE_SOC FROM 1 FOR 40) FROM GFIMDEN1 I JOIN GFANCON1 A ON A.CODICE = I.CREDITORE
-            WHERE I.ESERCIZIO = B.ESERCIZIO - 1 AND I.ANNO = B.ANNO - 1 AND I.CAPITOLO = B.CAPITOLO
+            WHERE I.ESERCIZIO = B.ANNO - 1 AND I.ANNO = B.ANNO - 1 AND I.CAPITOLO = B.CAPITOLO
               AND I.ARTICOLO = B.ARTICOLO AND I.ANNULLATO IS DISTINCT FROM 'A'
             ORDER BY I.ANNO_CREA DESC, I.NUMERAZIONE DESC)) AS ULTIMO_CREDITORE
   FROM GFBIPRN1 B
@@ -32,7 +32,7 @@ SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE FROM (
                 UPPER(TRIM(CAST('{TESTO}' AS VARCHAR(200)))), ' |', '|'), ' |', '|'), '| ', '|'), '| ', '|'),
                 '||', '|'), '||', '|')) AS T FROM RDB$DATABASE) Q
   LEFT JOIN GFPIANOCONTI P ON P.ESERCIZIO = B.ESERCIZIO AND P.TIPO = 'S' AND P.AC_IDPDC = B.AC_IDPDC
-  WHERE B.TIPO = 'S' AND B.ESERCIZIO = {ANNO} AND B.ANNO = {ANNO}
+  WHERE B.TIPO = 'S' AND B.ESERCIZIO = {ESERCIZIO} AND B.ANNO = {ANNO}
     AND B.TITOLO LIKE '{TITOLO}' AND TRIM(B.CENTRO_RESP) LIKE '{SETTORE}' AND COALESCE(P.COD_PDC, '') LIKE '{PDC}'
     AND (UPPER(B.DESCRIZIONE) SIMILAR TO '%(' || Q.T || ')%' OR UPPER(COALESCE(P.DES_PDC, '')) SIMILAR TO '%(' || Q.T || ')%')
 ) X
