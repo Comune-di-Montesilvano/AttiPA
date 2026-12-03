@@ -263,6 +263,13 @@ describe('ragionamento quando serve', () => {
     expect(server.requests[0]).not.toHaveProperty('thinking');
   });
 
+  it('chiamata finale ragionata: istruzione di rispondere ora; vuota → resta la bozza', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('  ')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    expect(requests[2]!.messages.at(-1)).toEqual({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
+    expect(res.reply).toBe('bozza');
+  });
+
   it('passi finiti: chiamata finale ragionata se serve', async () => {
     const { llm, requests } = fakeLlm([tinnCall, call('fonti_vigenti', {}, 'c2'), text('Finale')], 2);
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
@@ -297,6 +304,25 @@ describe('trimToolResults', () => {
     expect(out[3]!.content).toBe('b'.repeat(8_000));
     expect(out[4]!.content).toBe('c'.repeat(20_000));
     expect(m[2]!.content).toBe('a'.repeat(20_000));
+  });
+
+  it('documenti letti e articoli di legge non si accorciano; prima i risultati Tinn', () => {
+    const asst = (ids: [string, string][]) => ({ role: 'assistant' as const, content: '', toolCalls: ids.map(([id, name]) => ({ id, name, arguments: {} })) });
+    const m = [
+      ...head,
+      asst([['d', 'documento_leggi'], ['n', 'norme_articolo'], ['q', 'norme_cerca'], ['t', 'tinn_storia_capitolo']]),
+      tool('d', 15_000),
+      tool('n', 15_000),
+      tool('q', 6_000),
+      tool('t', 6_000),
+      asst([['c', 'tinn_info']]),
+      tool('c', 100),
+    ];
+    const out = trimToolResults(m, 9, 30_000);
+    expect(out[3]!.content).toBe('d'.repeat(15_000));
+    expect(out[4]!.content).toBe('n'.repeat(15_000));
+    expect(out[6]!.content).toContain('risultato accorciato');
+    expect(out[5]!.content).toContain('risultato accorciato');
   });
 
   it('passo corrente da solo oltre il budget: i vecchi accorciati tutti, il corrente intero', () => {

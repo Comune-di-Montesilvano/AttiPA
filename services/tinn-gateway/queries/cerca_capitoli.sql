@@ -1,11 +1,15 @@
 -- Cerca i capitoli di spesa adatti a una spesa: parole nella descrizione del capitolo o del suo conto (PdC),
 -- con disponibile, impegni dell'anno e ultimo creditore (anno o anno prima). Al più 30, per disponibile.
--- Parametri: ANNO; TESTO = radici in maiuscolo separate da | (es. TELEVIS|ATTREZZ|ARRED; % = tutti);
+-- Parametri: ANNO; TESTO = radici separate da | (es. TELEVIS|ATTREZZ|ARRED; solo lettere e spazi; % = tutti);
 --            TITOLO (1, 2, %); SETTORE (01..07, %); PDC (prefisso, es. 2.02.01.05%, % = tutti).
 -- Calcoli come disponibilita_capitoli: assestato = PREV_COMP_RES + variazioni, impegnato = impegni non annullati.
+-- VINCOLATO = 'S': «CAP. E», PNRR o CUP nella descrizione intera (fondi vincolati, anche oltre i 120 caratteri mostrati).
 SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE FROM (
   SELECT TRIM(B.CENTRO_RESP) AS SETT, B.TITOLO AS TIT, B.CAPITOLO || '/' || B.ARTICOLO AS CAP,
          SUBSTRING(B.DESCRIZIONE FROM 1 FOR 120) AS DESCRIZIONE, P.COD_PDC AS PDC,
+         CASE WHEN UPPER(B.DESCRIZIONE) LIKE '%CAP. E%' OR UPPER(B.DESCRIZIONE) LIKE '%CAP.E%'
+                OR UPPER(B.DESCRIZIONE) LIKE '%PNRR%' OR UPPER(B.DESCRIZIONE) LIKE '%CUP %'
+                OR UPPER(B.DESCRIZIONE) LIKE '%CUP:%' THEN 'S' END AS VINCOLATO,
          B.PREV_COMP_RES + COALESCE((SELECT SUM(V.IMPORTO) FROM GFVASTN1 V
             WHERE V.ESERCIZIO = B.ESERCIZIO AND V.ANNO = B.ANNO AND V.TIPO = 'S'
               AND V.CAPITOLO = B.CAPITOLO AND V.ARTICOLO = B.ARTICOLO), 0) AS ASSESTATO,
@@ -23,11 +27,14 @@ SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE FROM (
               AND I.ARTICOLO = B.ARTICOLO AND I.ANNULLATO IS DISTINCT FROM 'A'
             ORDER BY I.ANNO_CREA DESC, I.NUMERAZIONE DESC)) AS ULTIMO_CREDITORE
   FROM GFBIPRN1 B
+  -- Testo ripulito: niente spazi intorno a |, niente alternative vuote (che troverebbero tutti i capitoli).
+  CROSS JOIN (SELECT TRIM(BOTH '|' FROM REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+                UPPER(TRIM(CAST('{TESTO}' AS VARCHAR(200)))), ' |', '|'), ' |', '|'), '| ', '|'), '| ', '|'),
+                '||', '|'), '||', '|')) AS T FROM RDB$DATABASE) Q
   LEFT JOIN GFPIANOCONTI P ON P.ESERCIZIO = B.ESERCIZIO AND P.TIPO = 'S' AND P.AC_IDPDC = B.AC_IDPDC
   WHERE B.TIPO = 'S' AND B.ESERCIZIO = {ANNO} AND B.ANNO = {ANNO}
     AND B.TITOLO LIKE '{TITOLO}' AND TRIM(B.CENTRO_RESP) LIKE '{SETTORE}' AND COALESCE(P.COD_PDC, '') LIKE '{PDC}'
-    AND (UPPER(B.DESCRIZIONE) SIMILAR TO '%(' || UPPER(CAST('{TESTO}' AS VARCHAR(200))) || ')%'
-      OR UPPER(COALESCE(P.DES_PDC, '')) SIMILAR TO '%(' || UPPER(CAST('{TESTO}' AS VARCHAR(200))) || ')%')
+    AND (UPPER(B.DESCRIZIONE) SIMILAR TO '%(' || Q.T || ')%' OR UPPER(COALESCE(P.DES_PDC, '')) SIMILAR TO '%(' || Q.T || ')%')
 ) X
 WHERE X.ASSESTATO <> 0
 ORDER BY X.ASSESTATO - X.IMPEGNATO DESC

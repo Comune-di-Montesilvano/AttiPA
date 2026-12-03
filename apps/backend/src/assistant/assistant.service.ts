@@ -38,16 +38,28 @@ export const TOOL_RESULTS_BUDGET = 30_000;
 const TRIMMED_HEAD = 800;
 const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
 
+const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
+
+/** Risultati da non accorciare: il modello ci lavora sopra (riscrive paragrafi, cita articoli). */
+const KEEP_WHOLE = new Set(['documento_leggi', 'norme_articolo']);
+
 /**
- * Risultati degli strumenti entro il budget: quelli prima di `keepFrom` (passi già fatti) si accorciano dal più
- * vecchio; quelli del passo corrente restano interi. Numero, ordine e id dei messaggi invariati.
+ * Risultati degli strumenti entro il budget: quelli prima di `keepFrom` (passi già fatti) si accorciano, prima i
+ * Tinn poi gli altri, dal più vecchio; quelli del passo corrente, i documenti letti e gli articoli restano interi.
+ * Numero, ordine e id dei messaggi invariati.
  */
 export function trimToolResults(messages: ChatMessage[], keepFrom: number, budget = TOOL_RESULTS_BUDGET): ChatMessage[] {
   const out = messages.map((m) => ({ ...m }));
+  const names = new Map<string, string>();
+  for (const m of out) if (m.role === 'assistant') for (const c of m.toolCalls ?? []) names.set(c.id, c.name);
   let total = out.reduce((n, m) => n + (m.role === 'tool' ? m.content.length : 0), 0);
-  for (let i = 0; i < keepFrom && total > budget; i++) {
-    const m = out[i]!;
-    if (m.role !== 'tool' || m.content.length <= TRIMMED_HEAD + TRIMMED_NOTE.length) continue;
+  const candidates = out
+    .map((m, i) => ({ m, i, name: m.role === 'tool' ? (names.get(m.toolCallId) ?? '') : '' }))
+    .filter(({ m, i, name }) => i < keepFrom && m.role === 'tool' && !KEEP_WHOLE.has(name))
+    .sort((a, b) => Number(!a.name.startsWith('tinn_')) - Number(!b.name.startsWith('tinn_')) || a.i - b.i);
+  for (const { m } of candidates) {
+    if (total <= budget) break;
+    if (m.content.length <= TRIMMED_HEAD + TRIMMED_NOTE.length) continue;
     const short = m.content.slice(0, TRIMMED_HEAD) + TRIMMED_NOTE;
     total -= m.content.length - short.length;
     m.content = short;
@@ -244,9 +256,10 @@ export class AssistantService {
         const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking) });
         if (res.toolCalls.length === 0) {
           if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
-          // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti.
-          const final = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(true) });
-          return this.done(final.content, steps, modifiche, username);
+          // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
+          // (tutto nel ragionamento) resta la bozza.
+          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], ...think(true) });
+          return this.done(final.content.trim() ? final.content : res.content, steps, modifiche, username);
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
@@ -263,7 +276,7 @@ export class AssistantService {
         }
       }
       // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
-      messages.push({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
+      messages.push(ANSWER_NOW);
       const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
       return this.done(last.content, steps, modifiche, username);
     } catch (e) {
