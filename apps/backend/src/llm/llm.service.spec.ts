@@ -4,7 +4,7 @@ import type { AppConfiguration } from '../config/configuration.js';
 import { LlmService } from './llm.service.js';
 
 type Llm = AppConfiguration['llm'];
-const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6, embedModel: '', embedBaseUrl: '', embedApiKey: '' };
+const base: Llm = { provider: 'openai-compatible', baseUrl: 'http://ollama:11434/v1', model: 'qwen3', apiKey: 'segreta', timeoutMs: 1000, maxSteps: 6, embedModel: '', embedBaseUrl: '', embedApiKey: '', thinking: 'auto' };
 const service = (llm: Partial<Llm> = {}) => new LlmService({ get: () => ({ ...base, ...llm }) } as unknown as ConfigService<AppConfiguration, true>);
 const models = (ids: string[]) => vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: ids.map((id) => ({ id })) })));
 

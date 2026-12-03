@@ -14,4 +14,7 @@ describe('SendMessageDto', () => {
     expect(valid({ testo: 'x', ruolo: 'system' })).toBe(false);
     expect(valid({})).toBe(false);
   });
+  it('nessun «ragiona»: il ragionamento lo decide il backend', () => {
+    expect(valid({ testo: 'x', ragiona: true })).toBe(false);
+  });
 });

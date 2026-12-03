@@ -49,7 +49,8 @@ describe('strumenti Tinn', () => {
 
     const many = JSON.parse(resultForModel({ columns: ['A'], rows: Array.from({ length: 300 }, (_, i) => [i]), truncated: true }));
     expect(many.shown).toBe(MAX_ROWS_TO_MODEL);
-    expect(many.note).toContain('mostrate 100 righe di 300+');
+    expect(many.note).toContain('mostrate 40 righe di 300+');
+    expect([MAX_ROWS_TO_MODEL, MAX_CHARS_TO_MODEL]).toEqual([40, 6_000]);
 
     const wide = resultForModel({ columns: ['T'], rows: Array.from({ length: 100 }, () => ['x'.repeat(1000)]), truncated: false });
     expect(wide.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);

@@ -12,7 +12,7 @@ import { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
-import { AssistantService as Svc } from './assistant.service.js';
+import { AssistantService as Svc, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -36,7 +36,7 @@ class AssistantService extends Svc {
 const queries = [{ name: 'storia_capitolo', description: 'Storia', params: [{ name: 'CAPITOLO', type: 'number' as const }] }];
 
 /** Modello finto: risponde in sequenza con i risultati dati e registra le richieste. */
-function fakeLlm(results: ChatResult[], maxSteps = 6) {
+function fakeLlm(results: ChatResult[], maxSteps = 6, thinking: 'auto' | 'off' | 'server' = 'auto') {
   const requests: ChatRequest[] = [];
   const chat = vi.fn(async (req: ChatRequest) => {
     requests.push(structuredClone(req));
@@ -44,7 +44,7 @@ function fakeLlm(results: ChatResult[], maxSteps = 6) {
     if (!next) throw new Error('nessuna risposta preparata');
     return next;
   });
-  return { llm: { chat, maxSteps } as unknown as LlmService, requests, chat };
+  return { llm: { chat, maxSteps, thinking } as unknown as LlmService, requests, chat };
 }
 
 function fakeTinn(overrides: Partial<Record<keyof TinnService, unknown>> = {}) {
@@ -62,6 +62,14 @@ const text = (content: string): ChatResult => ({ content, toolCalls: [] });
 const call = (name: string, args: Record<string, unknown>, id = 'c1'): ChatResult => ({ content: '', toolCalls: [{ id, name, arguments: args }] });
 
 describe('AssistantService', () => {
+  it('prompt: capitolo di una spesa con tinn_cerca_capitoli, settore chiesto prima', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain('tinn_cerca_capitoli');
+    expect(system).toContain('chiedilo prima di cercare');
+  });
+
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
     const { llm, requests } = fakeLlm([text('Ciao')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
@@ -78,7 +86,7 @@ describe('AssistantService', () => {
 
   it('strumento norme: ricerca eseguita, risultato al modello', async () => {
     const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
-    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'incentivi tecnici' }), text('Nessuna norma trovata.')]);
+    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'incentivi tecnici' }), text('bozza'), text('Nessuna norma trovata.')]);
     const res = await new AssistantService(llm, fakeTinn(), { search }).chat(ask, 'u', now);
     expect(search).toHaveBeenCalledWith('incentivi tecnici', { limit: 5, perDocument: 2, meaningOnly: 2, scopes: ['corpo'] });
     expect(res.steps).toEqual([{ tool: 'norme_cerca', params: { domanda: 'incentivi tecnici' }, rows: 0 }]);
@@ -205,5 +213,135 @@ describe('titolo e allegati della chat', () => {
     expect(out).toContain('Allegati (sola lettura');
     expect(out).toContain('1. verbale.pdf');
     expect(attachmentLines([])).toBe('');
+  });
+});
+
+describe('ragionamento quando serve', () => {
+  const tinnCall = call('tinn_storia_capitolo', { CAPITOLO: 10565 });
+  const thinkingOf = (r: ChatRequest[]) => r.map((x) => x.thinking);
+
+  it('domanda Tinn semplice: nessun ragionamento, nessuna chiamata in più', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('Disponibile 1.500,50 €')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Disponibile 1.500,50 €');
+    expect(thinkingOf(requests)).toEqual([false, false]);
+  });
+
+  it('atto senza documenti modificabili: la bozza è scartata, chiamata finale senza strumenti e con ragionamento', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('Risposta ragionata')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(res.reply).toBe('Risposta ragionata');
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+    expect(requests[2]!.tools).toBeUndefined();
+    expect(requests[2]!.messages.map((m) => m.content)).not.toContain('bozza');
+  });
+
+  it('norme usate: risposta finale ragionata', async () => {
+    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'affidamento diretto' }), text('bozza'), text('Finale')]);
+    const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
+    const res = await new AssistantService(llm, fakeTinn(), { search }).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Finale');
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+  });
+
+  it('atto con documenti modificabili: ragiona a ogni passo, senza chiamata in più', async () => {
+    const run = vi.fn().mockResolvedValue({ text: 'ok', step: { tool: 'documento_modifica', params: {} } });
+    const documents = { definitions: [{ name: 'documento_modifica', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
+    const { llm, requests } = fakeLlm([call('documento_modifica', {}), text('Fatto')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, edits: true, documents });
+    expect(res.reply).toBe('Fatto');
+    expect(thinkingOf(requests)).toEqual([true, true]);
+  });
+
+  it('LLM_THINKING=off: mai; server: parametro mai inviato', async () => {
+    const off = fakeLlm([text('bozza')], 6, 'off');
+    expect((await new AssistantService(off.llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true })).reply).toBe('bozza');
+    expect(thinkingOf(off.requests)).toEqual([false]);
+    const server = fakeLlm([text('bozza')], 6, 'server');
+    await new AssistantService(server.llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]).not.toHaveProperty('thinking');
+  });
+
+  it('chiamata finale ragionata: istruzione di rispondere ora; vuota → resta la bozza', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('  ')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(requests[2]!.messages.at(-1)).toEqual({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
+    expect(res.reply).toBe('bozza');
+  });
+
+  it('passi finiti: chiamata finale ragionata se serve', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, call('fonti_vigenti', {}, 'c2'), text('Finale')], 2);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+  });
+
+  it('needsReasoning', () => {
+    expect(needsReasoning({ atto: false, tools: [] })).toBe(false);
+    expect(needsReasoning({ atto: false, tools: ['tinn_info', 'tinn_cerca_capitoli'] })).toBe(false);
+    expect(needsReasoning({ atto: true, tools: [] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['normattiva_scarica'] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['fonti_vigenti'] })).toBe(true);
+    expect(needsReasoning({ atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
+  });
+});
+
+describe('trimToolResults', () => {
+  const tool = (id: string, n: number) => ({ role: 'tool' as const, toolCallId: id, content: id.repeat(n) });
+  const head = [{ role: 'system' as const, content: 's' }, { role: 'user' as const, content: 'u' }];
+
+  it('sotto il budget: invariato', () => {
+    const m = [...head, tool('a', 100), tool('b', 100)];
+    expect(trimToolResults(m, 3, 1000)).toEqual(m);
+  });
+
+  it('oltre il budget: accorcia i più vecchi, mai quelli del passo corrente; id e ordine invariati', () => {
+    const m = [...head, tool('a', 20_000), tool('b', 8_000), tool('c', 20_000)];
+    const out = trimToolResults(m, 4, 30_000);
+    expect(out.map((x) => (x as { toolCallId?: string }).toolCallId)).toEqual([undefined, undefined, 'a', 'b', 'c']);
+    expect(out[2]!.content).toMatch(/^a{800}… \[risultato accorciato: richiama lo strumento con filtri più stretti\]$/);
+    expect(out[3]!.content).toBe('b'.repeat(8_000));
+    expect(out[4]!.content).toBe('c'.repeat(20_000));
+    expect(m[2]!.content).toBe('a'.repeat(20_000));
+  });
+
+  it('documenti letti e articoli di legge non si accorciano; prima i risultati Tinn', () => {
+    const asst = (ids: [string, string][]) => ({ role: 'assistant' as const, content: '', toolCalls: ids.map(([id, name]) => ({ id, name, arguments: {} })) });
+    const m = [
+      ...head,
+      asst([['d', 'documento_leggi'], ['n', 'norme_articolo'], ['q', 'norme_cerca'], ['t', 'tinn_storia_capitolo']]),
+      tool('d', 15_000),
+      tool('n', 15_000),
+      tool('q', 6_000),
+      tool('t', 6_000),
+      asst([['c', 'tinn_info']]),
+      tool('c', 100),
+    ];
+    const out = trimToolResults(m, 9, 30_000);
+    expect(out[3]!.content).toBe('d'.repeat(15_000));
+    expect(out[4]!.content).toBe('n'.repeat(15_000));
+    expect(out[6]!.content).toContain('risultato accorciato');
+    expect(out[5]!.content).toContain('risultato accorciato');
+  });
+
+  it('passo corrente da solo oltre il budget: i vecchi accorciati tutti, il corrente intero', () => {
+    const m = [...head, tool('a', 5_000), tool('b', 40_000)];
+    const out = trimToolResults(m, 3, 30_000);
+    expect(out[2]!.content.length).toBeLessThan(900);
+    expect(out[3]!.content.length).toBe(40_000);
+  });
+});
+
+describe('contesto tra i passi', () => {
+  it('i risultati vecchi oltre il budget arrivano accorciati alla chiamata successiva', async () => {
+    const big = { columns: ['T'], rows: Array.from({ length: 40 }, () => ['x'.repeat(140)]), truncated: false };
+    const tinn = fakeTinn({ runQuery: vi.fn().mockResolvedValue(big) });
+    const steps = Array.from({ length: 7 }, (_, i) => call('tinn_storia_capitolo', { CAPITOLO: i }, `c${i}`));
+    const { llm, requests } = fakeLlm([...steps, text('fine')], 8);
+    await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
+    const last = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+    expect(last.reduce((n, c) => n + c.length, 0)).toBeLessThanOrEqual(30_000 + 6_000);
+    expect(last[0]).toContain('risultato accorciato');
+    expect(last.at(-1)).not.toContain('risultato accorciato');
   });
 });

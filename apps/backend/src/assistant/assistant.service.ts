@@ -25,6 +25,60 @@ export interface ChatOptions {
   context?: string;
   /** Strumenti documento_* della conversazione. */
   documents?: DocumentToolset | null;
+  /** Conversazione di tipo atto. */
+  atto?: boolean;
+  /** Documenti modificabili (scrivere/revisionare): le modifiche si fanno nei passi, che allora ragionano. */
+  edits?: boolean;
+}
+
+/** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
+export const TOOL_RESULTS_BUDGET = 30_000;
+const TRIMMED_HEAD = 800;
+const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
+
+const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
+
+/** Risultati da non accorciare: il modello ci lavora sopra (riscrive paragrafi, cita articoli). */
+const KEEP_WHOLE = new Set(['documento_leggi', 'norme_articolo']);
+
+/**
+ * Risultati degli strumenti entro il budget: quelli prima di `keepFrom` (passi già fatti) si accorciano, prima i
+ * Tinn poi gli altri, dal più vecchio; quelli del passo corrente, i documenti letti e gli articoli restano interi.
+ * Numero, ordine e id dei messaggi invariati.
+ */
+export function trimToolResults(messages: ChatMessage[], keepFrom: number, budget = TOOL_RESULTS_BUDGET): ChatMessage[] {
+  const out = messages.map((m) => ({ ...m }));
+  const names = new Map<string, string>();
+  for (const m of out) if (m.role === 'assistant') for (const c of m.toolCalls ?? []) names.set(c.id, c.name);
+  let total = out.reduce((n, m) => n + (m.role === 'tool' ? m.content.length : 0), 0);
+  const candidates = out
+    .map((m, i) => ({ m, i, name: m.role === 'tool' ? (names.get(m.toolCallId) ?? '') : '' }))
+    .filter(({ m, i, name }) => i < keepFrom && m.role === 'tool' && !KEEP_WHOLE.has(name))
+    .sort((a, b) => Number(!a.name.startsWith('tinn_')) - Number(!b.name.startsWith('tinn_')) || a.i - b.i);
+  for (const { m } of candidates) {
+    if (total <= budget) break;
+    if (m.content.length <= TRIMMED_HEAD + TRIMMED_NOTE.length) continue;
+    const short = m.content.slice(0, TRIMMED_HEAD) + TRIMMED_NOTE;
+    total -= m.content.length - short.length;
+    m.content = short;
+  }
+  return out;
+}
+
+/** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
+const family = (tool: string) => {
+  const f = tool.split('_')[0]!;
+  return f === 'normattiva' ? 'norme' : f;
+};
+
+/**
+ * La risposta finale merita il ragionamento: atto, norme o fonti (interpretazione) o dati da più
+ * famiglie di strumenti. Una semplice ricerca Tinn resta veloce.
+ */
+export function needsReasoning(o: { atto: boolean; tools: string[] }): boolean {
+  if (o.atto) return true;
+  const families = new Set(o.tools.map(family));
+  return families.has('norme') || families.has('fonti') || families.size >= 2;
 }
 
 export interface ChatOutcome {
@@ -83,7 +137,12 @@ export class AssistantService {
         recent.map((m) => ({ role: m.ruolo, content: m.contenuto })),
         owner,
         now,
-        { context, documents: docs.length ? await this.documents.tools(conv) : null },
+        {
+          context,
+          documents: docs.length ? await this.documents.tools(conv) : null,
+          atto: conv.tipo === 'atto',
+          edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
+        },
       );
 
       const reply = this.ds.getRepository(ConversationMessageRow).create({
@@ -117,6 +176,11 @@ export class AssistantService {
     }
   }
 
+  /** Chiamate di servizio (titolo, riassunto): mai ragionamento, salvo LLM_THINKING=server. */
+  private noThinking(): { thinking?: boolean } {
+    return this.llm.thinking === 'server' ? {} : { thinking: false };
+  }
+
   /** Titolo di una chat dalla sua prima domanda, mai sopra un titolo dato dall'operatore. Gli errori non fanno fallire l'invio. */
   private async nameChat(id: string): Promise<void> {
     const first = await this.ds
@@ -131,6 +195,7 @@ export class AssistantService {
           { role: 'system', content: TITLE_PROMPT },
           { role: 'user', content: question.slice(0, 1000) },
         ],
+        ...this.noThinking(),
       });
       title = cleanTitle(res.content);
     } catch {
@@ -151,6 +216,7 @@ export class AssistantService {
           { role: 'system', content: SUMMARY_PROMPT },
           { role: 'user', content: (previous ? `Riassunto precedente: ${previous}\n\n` : '') + transcript },
         ],
+        ...this.noThinking(),
       });
       return res.content.trim().slice(0, SUMMARY_MAX);
     } catch (e) {
@@ -172,12 +238,28 @@ export class AssistantService {
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
+    const mode = this.llm.thinking;
+    // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
+    const stepThinking = mode === 'auto' && Boolean(options.edits);
+    const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
+    const finalNeeded = () =>
+      mode === 'auto' && !stepThinking && needsReasoning({ atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
+
+    // Primo messaggio del passo corrente: i risultati da lì in poi non si accorciano.
+    let stepStart = messages.length;
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages, tools });
-        if (res.toolCalls.length === 0) return this.done(res.content, steps, modifiche, username);
+        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking) });
+        if (res.toolCalls.length === 0) {
+          if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
+          // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
+          // (tutto nel ragionamento) resta la bozza.
+          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], ...think(true) });
+          return this.done(final.content.trim() ? final.content : res.content, steps, modifiche, username);
+        }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
+        stepStart = messages.length;
         for (const call of res.toolCalls) {
           let out;
           if (docTools && call.name.startsWith('documento_')) {
@@ -191,8 +273,8 @@ export class AssistantService {
         }
       }
       // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
-      messages.push({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
-      const last = await this.llm.chat({ messages });
+      messages.push(ANSWER_NOW);
+      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
       return this.done(last.content, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);

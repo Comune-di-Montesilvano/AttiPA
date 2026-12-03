@@ -46,3 +46,9 @@ def test_to_json():
     assert db.to_json(75.65000000000001) == 75.65
     assert db.to_json(b'CAFF\xc8   ') == 'CAFFÈ'
     assert db.to_json('ABC   ') == 'ABC'
+
+
+def test_cerca_capitoli_parametri():
+    queries = {q['name']: q for q in db.list_queries()}
+    params = {p['name']: p['type'] for p in queries['cerca_capitoli']['params']}
+    assert params == {'ANNO': 'number', 'TITOLO': 'string', 'SETTORE': 'string', 'PDC': 'string', 'TESTO': 'string'}

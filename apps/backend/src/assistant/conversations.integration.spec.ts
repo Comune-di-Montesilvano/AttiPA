@@ -238,7 +238,8 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
     it('messaggio → risposta salvata con gli strumenti; ultima attività aggiornata', async () => {
       const c = await create();
       await app.get(DataSource).getRepository(Conversation).update(c.id, { ultimaAttivita: new Date('2026-01-01T00:00:00Z') });
-      replies = [call('norme_elenco', {}), text('Servono oggetto e importo.')];
+      // Atto: dopo la bozza, risposta finale ragionata senza strumenti.
+      replies = [call('norme_elenco', {}), text('bozza'), text('Servono oggetto e importo.')];
       const res = await send(c.id, 'Scriviamo la determina');
       expect(res.status).toBe(201);
       const m = (await res.json()) as ConversationMessage;
@@ -247,7 +248,9 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const system = requests.at(-1)!.messages[0]!.content;
       expect(system).toContain('Pratica: Determina + Capitolato.');
       expect(system).toContain('Documenti: nessuno.');
-      expect(requests.at(-1)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
+      expect(requests.at(-2)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
+      expect(requests.at(-1)).toMatchObject({ thinking: true });
+      expect(requests.at(-1)!.tools).toBeUndefined();
       const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
       expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([
         ['user', 'Scriviamo la determina'],
@@ -273,7 +276,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const c = await create();
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      replies = [async () => (await gate, { content: 'primo', toolCalls: [] })];
+      replies = [async () => (await gate, { content: 'bozza', toolCalls: [] }), text('primo')];
       const first = send(c.id, 'uno');
       await new Promise((r) => setTimeout(r, 300));
       const second = await send(c.id, 'due');
@@ -281,12 +284,12 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(((await second.json()) as { message: string }).message).toBe("l'assistente sta già rispondendo in questa conversazione");
       release();
       expect((await first).status).toBe(201);
-      replies = [text('terzo')];
+      replies = [text('bozza'), text('terzo')];
       expect((await send(c.id, 'tre')).status).toBe(201);
       // Il modello che fallisce sblocca comunque la conversazione.
       replies = [];
       expect((await send(c.id, 'quattro')).status).toBe(500);
-      replies = [text('cinque')];
+      replies = [text('bozza'), text('cinque')];
       expect((await send(c.id, 'cinque')).status).toBe(201);
     });
 
@@ -375,10 +378,10 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
 
     it('atto: nessuna chiamata per il titolo', async () => {
       const c = await create();
-      replies = [text('Ok.')];
+      replies = [text('bozza'), text('Ok.')];
       const n = requests.length;
       expect((await send(c.id, 'inizia')).status).toBe(201);
-      expect(requests.length - n).toBe(1);
+      expect(requests.slice(n).map((r) => r.thinking)).toEqual([false, true]);
       expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Determina + Capitolato');
     });
 
@@ -391,11 +394,12 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       }
       await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
       try {
-        replies = [text('Riassunto: importo 40.000,00 €.'), text('Ok.')];
+        replies = [text('Riassunto: importo 40.000,00 €.'), text('bozza'), text('Ok.')];
         const before = requests.length;
         expect((await send(c.id, 'continuiamo')).status).toBe(201);
         const [summary, main] = requests.slice(before);
         expect(summary!.tools).toBeUndefined();
+        expect(summary!.thinking).toBe(false);
         expect(summary!.messages[0]!.content).toContain('Riassumi in al più 1.500 caratteri');
         expect(summary!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
         const sys = main!.messages[0]!.content;

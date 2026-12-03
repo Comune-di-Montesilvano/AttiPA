@@ -1,3 +1,4 @@
+import type { ThinkingMode } from '../llm/llm.types.js';
 export interface AppConfiguration {
   nodeEnv: string;
   port: number;
@@ -47,6 +48,8 @@ export interface AppConfiguration {
     timeoutMs: number;
     /** Chiamate al modello per una risposta dell'assistente (strumenti compresi). */
     maxSteps: number;
+    /** Ragionamento del modello: `auto` quando serve, `off` mai, `server` parametro non inviato. */
+    thinking: ThinkingMode;
     /** Modello di embedding sullo stesso endpoint (/embeddings), es. bge-m3; vuoto = ricerca solo full-text. */
     embedModel: string;
     /** Endpoint dell'embedding se diverso dalla chat (es. un secondo vLLM); vuoto = baseUrl. */
@@ -104,6 +107,7 @@ export default (): AppConfiguration => ({
     apiKey: process.env['LLM_API_KEY'] || '',
     timeoutMs: Number(process.env['LLM_TIMEOUT_MS'] || 120_000),
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
+    thinking: (['auto', 'off', 'server'] as const).find((m) => m === process.env['LLM_THINKING']) ?? 'auto',
     embedModel: process.env['LLM_EMBED_MODEL'] || '',
     embedBaseUrl: process.env['LLM_EMBED_BASE_URL'] || '',
     embedApiKey: process.env['LLM_EMBED_API_KEY'] || '',

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LlmStatus } from '@attipa/shared-types';
 import type { AppConfiguration } from '../config/configuration.js';
-import { LlmError, type ChatRequest, type ChatResult, type LlmProvider } from './llm.types.js';
+import { LlmError, type ChatRequest, type ChatResult, type LlmProvider, type ThinkingMode } from './llm.types.js';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
 
 /** Testi per chiamata a /embeddings. */
@@ -51,6 +51,10 @@ export class LlmService {
 
   get maxSteps(): number {
     return this.cfg.maxSteps;
+  }
+
+  get thinking(): ThinkingMode {
+    return this.cfg.thinking;
   }
 
   /** Errore di configurazione, null se il provider è utilizzabile. */

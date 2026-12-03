@@ -8,7 +8,8 @@ import {
   type VigentiResponse,
 } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
-import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
+/** Caratteri massimi di fonti_vigenti per il modello (propri: i risultati Tinn hanno un limite più basso). */
+export const FONTI_MAX_CHARS = 15_000;
 import { ROLE_LABELS, UNLINKED_PREFIX } from './checklist.js';
 
 export const FONTI_VIGENTI = 'fonti_vigenti';
@@ -42,7 +43,7 @@ const roleRank = (role: AppointmentRole): number => {
   return RUOLI_PER_STRUTTURA.includes(role) ? 100 : 200;
 };
 
-/** Risultato di fonti_vigenti per il modello, in JSON entro MAX_CHARS_TO_MODEL (taglia dalla coda). */
+/** Risultato di fonti_vigenti per il modello, in JSON entro FONTI_MAX_CHARS (taglia dalla coda). */
 export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse, area?: FonteArea): string {
   let fonti = v.fonti.map((f) => ({
     nome: f.nome,
@@ -87,7 +88,7 @@ export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse, area?:
       ...(cut ? { nota: area ? CUT_NOTE_AREA : CUT_NOTE } : {}),
     });
   let text = body();
-  while (text.length > MAX_CHARS_TO_MODEL) {
+  while (text.length > FONTI_MAX_CHARS) {
     cut = true;
     if (fonti.length || incarichi.length) {
       if (fonti.length >= incarichi.length) fonti = fonti.slice(0, -1);

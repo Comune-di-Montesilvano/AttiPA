@@ -5,8 +5,8 @@ export const TINN_INFO_TOOL = 'tinn_info';
 const QUERY_PREFIX = 'tinn_';
 
 /** Righe e caratteri massimi passati al modello per un risultato (contesto dei modelli locali). */
-export const MAX_ROWS_TO_MODEL = 100;
-export const MAX_CHARS_TO_MODEL = 15_000;
+export const MAX_ROWS_TO_MODEL = 40;
+export const MAX_CHARS_TO_MODEL = 6_000;
 
 export function toolNameForQuery(query: string): string {
   return `${QUERY_PREFIX}${query}`;

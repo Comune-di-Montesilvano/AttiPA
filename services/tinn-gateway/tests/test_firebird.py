@@ -53,3 +53,72 @@ def test_parametro_piu_lungo_del_campo(tinn_db):
 def test_limite_righe(tinn_db):
     res = db.run('prova', {'ANNO': '2025', 'SETTORE': '%'}, limit=1)
     assert len(res['rows']) == 1 and res['truncated'] is False
+
+
+def test_pattern_similar_to_non_valido(tinn_db):
+    """Un testo di ricerca malformato è un errore dell'input (400), non del DB."""
+    queries = os.path.join(db.QUERIES_DIR, 'simile.sql')
+    with open(queries, 'w', encoding='utf-8') as f:
+        f.write("-- prova\nSELECT DESCR FROM T WHERE DESCR SIMILAR TO '%(' || CAST('{TESTO}' AS VARCHAR(200)) || ')%'\n")
+    assert len(db.run('simile', {'TESTO': 'ALTRO|CAFF'})['rows']) == 2
+    with pytest.raises(db.QueryError, match='testo di ricerca non valido'):
+        db.run('simile', {'TESTO': 'TELEV('})
+
+
+@pytest.fixture
+def capitoli_db(tinn_db):
+    """Schema minimo di Tinn per cerca_capitoli, dati fittizi."""
+    from firebird.driver import connect
+
+    import shutil
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'queries', 'cerca_capitoli.sql')
+    shutil.copy(src, os.path.join(db.QUERIES_DIR, 'cerca_capitoli.sql'))
+    lunga = 'ACQUISTO ARREDI PER SCUOLE ' + 'X' * 110 + ' CAP. E 40000'
+    with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
+        for ddl in [
+            'CREATE TABLE GFBIPRN1 (ESERCIZIO INTEGER, ANNO INTEGER, TIPO CHAR(1), CAPITOLO INTEGER, ARTICOLO INTEGER,'
+            ' DESCRIZIONE VARCHAR(250), CENTRO_RESP CHAR(5), TITOLO CHAR(2), AC_IDPDC INTEGER, PREV_COMP_RES DOUBLE PRECISION)',
+            'CREATE TABLE GFVASTN1 (ESERCIZIO INTEGER, ANNO INTEGER, TIPO CHAR(1), CAPITOLO INTEGER, ARTICOLO INTEGER, IMPORTO DOUBLE PRECISION)',
+            'CREATE TABLE GFIMDEN1 (ESERCIZIO INTEGER, ANNO INTEGER, CAPITOLO INTEGER, ARTICOLO INTEGER, IMPORTO DOUBLE PRECISION,'
+            ' V_VAR_P DOUBLE PRECISION, V_VAR_N DOUBLE PRECISION, ANNULLATO CHAR(1), CREDITORE INTEGER, ANNO_CREA INTEGER, NUMERAZIONE INTEGER)',
+            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80))',
+            'CREATE TABLE GFPIANOCONTI (ESERCIZIO INTEGER, TIPO CHAR(1), AC_IDPDC INTEGER, COD_PDC VARCHAR(20), DES_PDC VARCHAR(120))',
+        ]:
+            con.execute_immediate(ddl)
+        con.commit()
+        cur = con.cursor()
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2026, 2026, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 1000)")
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2026, 2026, 'S', 200, 0, ?, '02', '2', 1, 5000)", (lunga,))
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2026, 2026, 'S', 300, 0, 'MANUTENZIONE STRADE', '05', '1', 2, 9000)")
+        cur.execute("INSERT INTO GFVASTN1 VALUES (2026, 2026, 'S', 100, 0, 500)")
+        cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2026, 100, 0, 200, 0, 0, 'N', 7, 2026, 1)")
+        cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2026, 100, 0, 999, 0, 0, 'A', 7, 2026, 2)")
+        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'DITTA PROVA')")
+        cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 1, '2.02.01.05.999', 'Attrezzature n.a.c.')")
+        cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 2, '1.03.02.09.008', 'Manutenzione strade')")
+        con.commit()
+    return tinn_db
+
+
+def cerca(testo):
+    res = db.run('cerca_capitoli', {'ANNO': '2026', 'TESTO': testo, 'TITOLO': '%', 'SETTORE': '%', 'PDC': '%'})
+    return {r[res['columns'].index('CAP')]: dict(zip(res['columns'], r)) for r in res['rows']}
+
+
+def test_cerca_capitoli_calcoli(capitoli_db):
+    tv = cerca('TELEVIS')['100/0']
+    assert (tv['ASSESTATO'], tv['IMPEGNATO'], tv['DISPONIBILE'], tv['N_IMP'], tv['ULTIMO_CREDITORE']) == (1500, 200, 1300, 1, 'DITTA PROVA')
+
+
+def test_cerca_capitoli_alternative_vuote_e_spazi(capitoli_db):
+    """Un | in coda, doppio o con spazi non deve trovare tutti i capitoli."""
+    assert set(cerca('TELEVIS|')) == {'100/0'}
+    assert set(cerca('TELEVIS||ARRED')) == {'100/0', '200/0'}
+    assert set(cerca(' televis | arred ')) == {'100/0', '200/0'}
+    assert set(cerca('%')) == {'100/0', '200/0', '300/0'}
+
+
+def test_cerca_capitoli_vincolo_oltre_la_descrizione_troncata(capitoli_db):
+    caps = cerca('ARRED|TELEVIS')
+    assert caps['200/0']['VINCOLATO'] == 'S'
+    assert caps['100/0']['VINCOLATO'] is None

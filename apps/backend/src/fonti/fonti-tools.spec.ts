@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChecklistItem, ChecklistResponse, FonteVigente, IncaricoVigente, VigentiResponse } from '@attipa/shared-types';
-import { MAX_CHARS_TO_MODEL } from '../tools/tinn-tools.js';
 import type { FontiService } from './fonti.service.js';
-import { FONTI_TOOLS, vigentiForModel } from './fonti-tools.js';
+import { FONTI_MAX_CHARS, FONTI_TOOLS, vigentiForModel } from './fonti-tools.js';
 import { FontiToolsService } from './fonti-tools.service.js';
 
 const fonte = (over: Partial<FonteVigente> = {}): FonteVigente => ({
@@ -91,7 +90,7 @@ describe('fonti_vigenti: definizione e formato', () => {
       items: Array.from({ length: 400 }, (_, i) => voce({ nome: `Voce obbligatoria con un nome piuttosto lungo numero ${i}`, stato: 'mancante', avvisi: ['un avviso abbastanza lungo da pesare'] })),
     });
     const text = vigentiForModel(vig(), c);
-    expect(text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    expect(text.length).toBeLessThanOrEqual(FONTI_MAX_CHARS);
     const body = JSON.parse(text);
     expect(JSON.stringify(body.avvisi ?? [])).not.toMatch(/non collegato/);
     expect(body.nota).toBeDefined();
@@ -110,7 +109,7 @@ describe('fonti_vigenti: definizione e formato', () => {
   it('molte fonti: resta entro il limite e chiede di filtrare per area', () => {
     const fonti = Array.from({ length: 200 }, (_, i) => fonte({ key: `k${i}`, nome: `Fonte numero ${i}` }));
     const text = vigentiForModel(vig({ fonti }), chk());
-    expect(text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    expect(text.length).toBeLessThanOrEqual(FONTI_MAX_CHARS);
     const body = JSON.parse(text);
     expect(body.fonti.length).toBeLessThan(200);
     expect(body.nota).toMatch(/area/);
@@ -172,5 +171,11 @@ describe('FontiToolsService', () => {
   it('nome sconosciuto → errore', async () => {
     const out = await tools().svc.run('fonti_altro', {});
     expect(JSON.parse(out.text)).toEqual({ error: 'strumento inesistente: fonti_altro' });
+  });
+});
+
+describe('limite di fonti_vigenti', () => {
+  it('proprio, non quello dei risultati Tinn', () => {
+    expect(FONTI_MAX_CHARS).toBe(15_000);
   });
 });
