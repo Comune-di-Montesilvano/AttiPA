@@ -161,6 +161,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       messages: req.messages.map(toWire),
       temperature: 0.1,
       stream: true,
+      ...(req.thinking !== undefined ? { chat_template_kwargs: { enable_thinking: req.thinking } } : {}),
       ...(req.tools?.length
         ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }
         : {}),

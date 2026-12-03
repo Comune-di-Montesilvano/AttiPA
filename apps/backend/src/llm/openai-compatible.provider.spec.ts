@@ -24,6 +24,19 @@ describe('OpenAiCompatibleProvider', () => {
     expect((init.headers as Record<string, string>)['Authorization']).toBeUndefined();
   });
 
+  it('ragionamento: chat_template_kwargs solo se thinking è indicato', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new OpenAiCompatibleProvider(opts);
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], thinking: false });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], thinking: true });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }] });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as [string, RequestInit])[1].body as string));
+    expect(bodies[0].chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(bodies[1].chat_template_kwargs).toEqual({ enable_thinking: true });
+    expect(bodies[2]).not.toHaveProperty('chat_template_kwargs');
+  });
+
   it('tool call con argomenti stringa JSON (OpenAI) o oggetto (Ollama)', async () => {
     vi.stubGlobal(
       'fetch',

@@ -12,7 +12,7 @@ import { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
-import { AssistantService as Svc } from './assistant.service.js';
+import { AssistantService as Svc, needsReasoning } from './assistant.service.js';
 import { attachmentLines, interviewLines } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -36,7 +36,7 @@ class AssistantService extends Svc {
 const queries = [{ name: 'storia_capitolo', description: 'Storia', params: [{ name: 'CAPITOLO', type: 'number' as const }] }];
 
 /** Modello finto: risponde in sequenza con i risultati dati e registra le richieste. */
-function fakeLlm(results: ChatResult[], maxSteps = 6) {
+function fakeLlm(results: ChatResult[], maxSteps = 6, thinking: 'auto' | 'off' | 'server' = 'auto') {
   const requests: ChatRequest[] = [];
   const chat = vi.fn(async (req: ChatRequest) => {
     requests.push(structuredClone(req));
@@ -44,7 +44,7 @@ function fakeLlm(results: ChatResult[], maxSteps = 6) {
     if (!next) throw new Error('nessuna risposta preparata');
     return next;
   });
-  return { llm: { chat, maxSteps } as unknown as LlmService, requests, chat };
+  return { llm: { chat, maxSteps, thinking } as unknown as LlmService, requests, chat };
 }
 
 function fakeTinn(overrides: Partial<Record<keyof TinnService, unknown>> = {}) {
@@ -86,7 +86,7 @@ describe('AssistantService', () => {
 
   it('strumento norme: ricerca eseguita, risultato al modello', async () => {
     const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
-    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'incentivi tecnici' }), text('Nessuna norma trovata.')]);
+    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'incentivi tecnici' }), text('bozza'), text('Nessuna norma trovata.')]);
     const res = await new AssistantService(llm, fakeTinn(), { search }).chat(ask, 'u', now);
     expect(search).toHaveBeenCalledWith('incentivi tecnici', { limit: 5, perDocument: 2, meaningOnly: 2, scopes: ['corpo'] });
     expect(res.steps).toEqual([{ tool: 'norme_cerca', params: { domanda: 'incentivi tecnici' }, rows: 0 }]);
@@ -213,5 +213,69 @@ describe('titolo e allegati della chat', () => {
     expect(out).toContain('Allegati (sola lettura');
     expect(out).toContain('1. verbale.pdf');
     expect(attachmentLines([])).toBe('');
+  });
+});
+
+describe('ragionamento quando serve', () => {
+  const tinnCall = call('tinn_storia_capitolo', { CAPITOLO: 10565 });
+  const thinkingOf = (r: ChatRequest[]) => r.map((x) => x.thinking);
+
+  it('domanda Tinn semplice: nessun ragionamento, nessuna chiamata in più', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('Disponibile 1.500,50 €')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Disponibile 1.500,50 €');
+    expect(thinkingOf(requests)).toEqual([false, false]);
+  });
+
+  it('«Ragiona»: la bozza è scartata, chiamata finale senza strumenti e con ragionamento', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('Risposta ragionata')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    expect(res.reply).toBe('Risposta ragionata');
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+    expect(requests[2]!.tools).toBeUndefined();
+    expect(requests[2]!.messages.map((m) => m.content)).not.toContain('bozza');
+  });
+
+  it('norme usate: risposta finale ragionata', async () => {
+    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'affidamento diretto' }), text('bozza'), text('Finale')]);
+    const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
+    const res = await new AssistantService(llm, fakeTinn(), { search }).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Finale');
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+  });
+
+  it('atto con documenti modificabili: ragiona a ogni passo, senza chiamata in più', async () => {
+    const run = vi.fn().mockResolvedValue({ text: 'ok', step: { tool: 'documento_modifica', params: {} } });
+    const documents = { definitions: [{ name: 'documento_modifica', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
+    const { llm, requests } = fakeLlm([call('documento_modifica', {}), text('Fatto')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, edits: true, documents });
+    expect(res.reply).toBe('Fatto');
+    expect(thinkingOf(requests)).toEqual([true, true]);
+  });
+
+  it('LLM_THINKING=off: mai; server: parametro mai inviato', async () => {
+    const off = fakeLlm([text('bozza')], 6, 'off');
+    expect((await new AssistantService(off.llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true })).reply).toBe('bozza');
+    expect(thinkingOf(off.requests)).toEqual([false]);
+    const server = fakeLlm([text('bozza')], 6, 'server');
+    await new AssistantService(server.llm, fakeTinn()).chat(ask, 'mrossi', now, { ragiona: true });
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]).not.toHaveProperty('thinking');
+  });
+
+  it('passi finiti: chiamata finale ragionata se serve', async () => {
+    const { llm, requests } = fakeLlm([tinnCall, call('fonti_vigenti', {}, 'c2'), text('Finale')], 2);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(thinkingOf(requests)).toEqual([false, false, true]);
+  });
+
+  it('needsReasoning', () => {
+    expect(needsReasoning({ ragiona: false, atto: false, tools: [] })).toBe(false);
+    expect(needsReasoning({ ragiona: false, atto: false, tools: ['tinn_info', 'tinn_cerca_capitoli'] })).toBe(false);
+    expect(needsReasoning({ ragiona: true, atto: false, tools: [] })).toBe(true);
+    expect(needsReasoning({ ragiona: false, atto: true, tools: [] })).toBe(true);
+    expect(needsReasoning({ ragiona: false, atto: false, tools: ['normattiva_scarica'] })).toBe(true);
+    expect(needsReasoning({ ragiona: false, atto: false, tools: ['fonti_vigenti'] })).toBe(true);
+    expect(needsReasoning({ ragiona: false, atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
   });
 });

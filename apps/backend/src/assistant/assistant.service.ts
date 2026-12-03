@@ -25,6 +25,28 @@ export interface ChatOptions {
   context?: string;
   /** Strumenti documento_* della conversazione. */
   documents?: DocumentToolset | null;
+  /** «Ragiona» dell'operatore: risposta finale sempre ragionata. */
+  ragiona?: boolean;
+  /** Conversazione di tipo atto. */
+  atto?: boolean;
+  /** Documenti modificabili (scrivere/revisionare): le modifiche si fanno nei passi, che allora ragionano. */
+  edits?: boolean;
+}
+
+/** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
+const family = (tool: string) => {
+  const f = tool.split('_')[0]!;
+  return f === 'normattiva' ? 'norme' : f;
+};
+
+/**
+ * La risposta finale merita il ragionamento: «Ragiona», atto, norme o fonti (interpretazione) o dati da più
+ * famiglie di strumenti. Una semplice ricerca Tinn resta veloce.
+ */
+export function needsReasoning(o: { ragiona: boolean; atto: boolean; tools: string[] }): boolean {
+  if (o.ragiona || o.atto) return true;
+  const families = new Set(o.tools.map(family));
+  return families.has('norme') || families.has('fonti') || families.size >= 2;
 }
 
 export interface ChatOutcome {
@@ -83,7 +105,12 @@ export class AssistantService {
         recent.map((m) => ({ role: m.ruolo, content: m.contenuto })),
         owner,
         now,
-        { context, documents: docs.length ? await this.documents.tools(conv) : null },
+        {
+          context,
+          documents: docs.length ? await this.documents.tools(conv) : null,
+          atto: conv.tipo === 'atto',
+          edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
+        },
       );
 
       const reply = this.ds.getRepository(ConversationMessageRow).create({
@@ -117,6 +144,11 @@ export class AssistantService {
     }
   }
 
+  /** Chiamate di servizio (titolo, riassunto): mai ragionamento, salvo LLM_THINKING=server. */
+  private noThinking(): { thinking?: boolean } {
+    return this.llm.thinking === 'server' ? {} : { thinking: false };
+  }
+
   /** Titolo di una chat dalla sua prima domanda, mai sopra un titolo dato dall'operatore. Gli errori non fanno fallire l'invio. */
   private async nameChat(id: string): Promise<void> {
     const first = await this.ds
@@ -131,6 +163,7 @@ export class AssistantService {
           { role: 'system', content: TITLE_PROMPT },
           { role: 'user', content: question.slice(0, 1000) },
         ],
+        ...this.noThinking(),
       });
       title = cleanTitle(res.content);
     } catch {
@@ -151,6 +184,7 @@ export class AssistantService {
           { role: 'system', content: SUMMARY_PROMPT },
           { role: 'user', content: (previous ? `Riassunto precedente: ${previous}\n\n` : '') + transcript },
         ],
+        ...this.noThinking(),
       });
       return res.content.trim().slice(0, SUMMARY_MAX);
     } catch (e) {
@@ -172,11 +206,22 @@ export class AssistantService {
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
+    const mode = this.llm.thinking;
+    // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
+    const stepThinking = mode === 'auto' && Boolean(options.edits);
+    const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
+    const finalNeeded = () =>
+      mode === 'auto' && !stepThinking && needsReasoning({ ragiona: Boolean(options.ragiona), atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages, tools });
-        if (res.toolCalls.length === 0) return this.done(res.content, steps, modifiche, username);
+        const res = await this.llm.chat({ messages, tools, ...think(stepThinking) });
+        if (res.toolCalls.length === 0) {
+          if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
+          // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti.
+          const final = await this.llm.chat({ messages, ...think(true) });
+          return this.done(final.content, steps, modifiche, username);
+        }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         for (const call of res.toolCalls) {
           let out;
@@ -192,7 +237,7 @@ export class AssistantService {
       }
       // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
       messages.push({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
-      const last = await this.llm.chat({ messages });
+      const last = await this.llm.chat({ messages, ...think(stepThinking || finalNeeded()) });
       return this.done(last.content, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);

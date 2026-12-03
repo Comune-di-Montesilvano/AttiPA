@@ -34,7 +34,12 @@ export interface ToolDefinition {
 export interface ChatRequest {
   messages: ChatMessage[];
   tools?: ToolDefinition[];
+  /** Ragionamento del modello (Qwen3 su vLLM): indicato = chiesto o escluso; assente = decide il server. */
+  thinking?: boolean;
 }
+
+/** LLM_THINKING: `auto` ragiona quando serve, `off` mai, `server` non invia il parametro. */
+export type ThinkingMode = 'auto' | 'off' | 'server';
 
 export interface ChatResult {
   content: string;
