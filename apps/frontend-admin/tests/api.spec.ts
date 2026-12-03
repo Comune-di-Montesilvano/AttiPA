@@ -169,11 +169,11 @@ describe('risposta in streaming', () => {
   });
 
   it('passo leggibile: strumento e parametri in breve', () => {
-    expect(stepText({ tipo: 'passo', strumento: 'tinn_cerca_capitoli', parametri: { ANNO: 2026, TESTO: 'TELEVIS|ATTREZZ' } })).toBe(
+    expect(stepText({ strumento: 'tinn_cerca_capitoli', parametri: { ANNO: 2026, TESTO: 'TELEVIS|ATTREZZ' } })).toBe(
       'tinn_cerca_capitoli: ANNO=2026, TESTO=TELEVIS|ATTREZZ',
     );
-    expect(stepText({ tipo: 'passo', strumento: 'tinn_info', parametri: {} })).toBe('tinn_info');
-    expect(stepText({ tipo: 'passo', strumento: 'x', parametri: { T: 'a'.repeat(200) } }).length).toBeLessThanOrEqual(124);
+    expect(stepText({ strumento: 'tinn_info', parametri: {} })).toBe('tinn_info');
+    expect(stepText({ strumento: 'x', parametri: { T: 'a'.repeat(200) } }).length).toBeLessThanOrEqual(124);
   });
 
   it('CRLF ok; stream troncato → «Risposta interrotta»', async () => {
