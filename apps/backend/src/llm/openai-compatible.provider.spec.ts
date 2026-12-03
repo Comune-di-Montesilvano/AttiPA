@@ -147,6 +147,16 @@ describe('OpenAiCompatibleProvider', () => {
     });
   });
 
+  it('streaming SSE: ogni frammento di testo va a onDelta', async () => {
+    const events = [{ choices: [{ delta: { content: 'Ciao ' } }] }, { choices: [{ delta: { content: 'mondo' } }] }];
+    const sse = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
+    const deltas: string[] = [];
+    const res = await new OpenAiCompatibleProvider(opts).chat({ messages: [], onDelta: (d) => deltas.push(d) });
+    expect(res.content).toBe('Ciao mondo');
+    expect(deltas).toEqual(['Ciao ', 'mondo']);
+  });
+
   it('streaming SSE: frammento illeggibile → errore', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {rotto\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
     await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow('non leggibile');

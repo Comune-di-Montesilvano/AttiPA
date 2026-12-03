@@ -2,7 +2,7 @@ import { ConflictException, Injectable, Logger, ServiceUnavailableException } fr
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, MoreThan } from 'typeorm';
-import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStep, type ConversationMessage, type DocumentChange } from '@attipa/shared-types';
+import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmError, type ChatMessage } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
@@ -29,6 +29,8 @@ export interface ChatOptions {
   atto?: boolean;
   /** Documenti modificabili (scrivere/revisionare): le modifiche si fanno nei passi, che allora ragionano. */
   edits?: boolean;
+  /** Eventi per la risposta in streaming: passi, frammenti di testo, «ricomincia» quando la bozza si riscrive. */
+  onEvent?: (e: AssistantStreamEvent) => void;
 }
 
 /** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
@@ -107,7 +109,13 @@ export class AssistantService {
    * Messaggio dell'operatore in una sua conversazione: salvato, mandato al modello con la storia recente (i più
    * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione.
    */
-  async send(owner: string, convId: string, text: string, now: Date = new Date()): Promise<ConversationMessage> {
+  async send(
+    owner: string,
+    convId: string,
+    text: string,
+    now: Date = new Date(),
+    onEvent?: (e: AssistantStreamEvent) => void,
+  ): Promise<ConversationMessage> {
     const conv = await this.conversations.entity(owner, convId);
     // Lucchetto: un invio rimasto appeso (processo caduto) scade dopo 15 minuti.
     const locked = (await this.ds.query(
@@ -145,6 +153,7 @@ export class AssistantService {
           documents: docs.length ? await this.documents.tools(conv) : null,
           atto: conv.tipo === 'atto',
           edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
+          onEvent,
         },
       );
 
@@ -265,6 +274,22 @@ export class AssistantService {
     const mode = this.llm.thinking;
     // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
     const stepThinking = mode === 'auto' && Boolean(options.edits);
+    // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
+    const emit = options.onEvent;
+    let shown = false;
+    const live = (): { onDelta?: (t: string) => void } =>
+      emit
+        ? {
+            onDelta: (t) => {
+              shown = true;
+              emit({ tipo: 'testo', delta: t });
+            },
+          }
+        : {};
+    const restart = () => {
+      if (emit && shown) emit({ tipo: 'ricomincia' });
+      shown = false;
+    };
     const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
     const finalNeeded = () =>
       mode === 'auto' && !stepThinking && needsReasoning({ atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
@@ -274,14 +299,17 @@ export class AssistantService {
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking) });
+        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking), ...live() });
         if (res.toolCalls.length === 0) {
           if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
           // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
           // (tutto nel ragionamento) resta la bozza.
-          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true) });
+          restart();
+          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true), ...live() });
           return this.done(visible(final.content) || res.content, steps, modifiche, username);
         }
+        restart();
+        for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
         const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
@@ -305,12 +333,13 @@ export class AssistantService {
       }
       // Passi finiti: ultima chiamata con gli strumenti non usabili, il modello risponde con quello che ha.
       messages.push(ANSWER_NOW);
-      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()) });
+      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()), ...live() });
       let reply = visible(last.content);
       if (!reply) {
         // Il modello voleva altri strumenti (vLLM con tool_choice none restituisce testo vuoto): ultima chiamata
         // senza strumenti, l'inizio della richiesta cambia ma succede di rado.
-        const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
+        restart();
+        const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()), ...live() });
         reply = visible(plain.content);
       }
       return this.done(reply, steps, modifiche, username);

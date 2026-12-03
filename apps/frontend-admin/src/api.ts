@@ -27,6 +27,7 @@ import type {
   CatalogResponse,
   ConversationDetail,
   ConversationDocumentInfo,
+  AssistantStreamEvent,
   ConversationMessage,
   ConversationSummary,
   Intervista,
@@ -109,8 +110,61 @@ export const getConversation = (id: string) => request<ConversationDetail>(conv(
 export const updateConversation = (id: string, p: { titolo?: string; fissata?: boolean }) =>
   request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
 export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
-export const sendMessage = (id: string, testo: string) =>
-  request<ConversationMessage>(`${conv(id)}/messaggi`, { method: 'POST', body: JSON.stringify({ testo }) });
+/**
+ * Messaggio con risposta in streaming (SSE su POST): `onEvent` riceve passi, testo, «ricomincia»; restituisce il
+ * messaggio salvato. Errori prima dello stream (409…) come `request`; evento `errore` → Error.
+ */
+export async function sendMessageStream(id: string, testo: string, onEvent: (e: AssistantStreamEvent) => void): Promise<ConversationMessage> {
+  const session = loadSession(localStorage);
+  const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
+  if (session) headers.set('Authorization', `Bearer ${session.token}`);
+  const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${conv(id)}/messaggi/stream`, { method: 'POST', headers, body: JSON.stringify({ testo }) });
+  if (res.status === 401 && session) {
+    clearSession(localStorage);
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+  if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  if (!res.body) throw new Error('Risposta vuota');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done: ConversationMessage | null = null;
+  const handle = (block: string) => {
+    const data = block
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .join('');
+    if (!data) return;
+    const e = JSON.parse(data) as AssistantStreamEvent;
+    if (e.tipo === 'fine') done = e.messaggio;
+    else if (e.tipo === 'errore') throw new Error(e.messaggio);
+    else onEvent(e);
+  };
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf('\n\n')) >= 0) {
+      handle(buffer.slice(0, i));
+      buffer = buffer.slice(i + 2);
+    }
+    if (end) break;
+  }
+  handle(buffer + decoder.decode());
+  if (!done) throw new Error('Risposta interrotta');
+  return done;
+}
+
+/** Passo in corso, leggibile: «strumento: PARAM=valore, …», al più 120 caratteri. */
+export function stepText(e: { strumento: string; parametri: Record<string, unknown> }): string {
+  const params = Object.entries(e.parametri)
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(', ');
+  const t = params ? `${e.strumento}: ${params}` : e.strumento;
+  return t.length > 120 ? `${t.slice(0, 119)}…` : t;
+}
+
 export const addDocument = (id: string, d: { tipo: TipoAtto; tipoLibero?: string; azione: AttivitaAtto; file?: File | null }) =>
   request<ConversationDocumentInfo>(`${conv(id)}/documenti`, {
     method: 'POST',

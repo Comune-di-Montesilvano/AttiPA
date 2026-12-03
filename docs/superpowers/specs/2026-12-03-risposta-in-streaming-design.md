@@ -1,6 +1,6 @@
-# Assistente: risposta che compare mentre si scrive (BOZZA, da completare)
+# Assistente: risposta che compare mentre si scrive
 
-Stato: bozza del 2026-12-03, da discutere con l'utente prima del piano. Ultimo punto della lista di
+Stato: implementato il 2026-12-03 (l'utente: «proviamo a farlo»); decisioni sotto prese dal costruttore. Ultimo punto della lista di
 ottimizzazioni (#41, #42).
 
 ## Perché
@@ -31,11 +31,14 @@ Il tempo totale non cambia, ma vedere subito i passi e le prime parole cambia la
 - Il messaggio si salva come oggi a fine giro; se il client si scollega il giro continua e la risposta resta salvata.
 - La rotta JSON attuale resta (MCP, test, client vecchi).
 
-## Domande per l'utente
+## Decisioni (del costruttore, da rivedere)
 
-1. Bozza scartata: meglio non mostrarla (attesa più lunga negli atti) o mostrarla e poi sostituirla?
-2. Passi visibili: basta il nome leggibile dello strumento, o anche i parametri (es. le parole cercate)?
-3. Pulsante «Interrompi» durante la risposta: serve ora?
+1. Bozza: si mostra mentre si scrive; se viene scartata (risposta ragionata o testo prima di una tool call) arriva
+   `ricomincia` e il testo riparte da capo.
+2. Passi: nome dello strumento con i parametri in breve (al più 120 caratteri).
+3. Niente pulsante «Interrompi» per ora.
+
+Misura sul server dell'ente (domanda della TV): primo passo 3,8 s, primo testo 9,2 s, totale 36 s, 135 frammenti.
 
 ## Vincoli
 

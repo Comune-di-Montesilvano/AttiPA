@@ -228,7 +228,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
 
     beforeAll(() => {
       vi.spyOn(app.get(LlmService), 'chat').mockImplementation(async (req: ChatRequest) => {
-        requests.push(structuredClone(req));
+        requests.push(structuredClone({ ...req, onDelta: undefined }));
         const next = replies.shift();
         if (!next) throw new Error('nessuna risposta preparata');
         return next(req);
@@ -374,6 +374,31 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       replies = [text('Risposta.'), text('Titolo dopo errore')];
       expect((await send(c.id, 'seconda')).status).toBe(201);
       expect(await titled(c.id)).toBe('Titolo dopo errore');
+    });
+
+    it('streaming: eventi SSE (passo, testo, fine) e messaggio salvato come nella rotta JSON', async () => {
+      const c = await chat();
+      await app.get(DataSource).getRepository(Conversation).update(c.id, { titolo: 'Fissato' });
+      replies = [call('tinn_info', {}), (req) => (req.onDelta?.('Risposta.'), { content: 'Risposta.', toolCalls: [] })];
+      const res = await anna(`/assistant/conversazioni/${c.id}/messaggi/stream`, { method: 'POST', body: JSON.stringify({ testo: 'data backup?' }) });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const events = (await res.text())
+        .split('\n\n')
+        .filter((b) => b.startsWith('data: '))
+        .map((b) => JSON.parse(b.slice(6)) as { tipo: string; messaggio?: ConversationMessage });
+      expect(events.map((e) => e.tipo)).toEqual(['passo', 'testo', 'fine']);
+      expect(events[2]!.messaggio).toMatchObject({ ruolo: 'assistant', contenuto: 'Risposta.' });
+      const detail = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(detail.messaggi.at(-1)).toMatchObject({ contenuto: 'Risposta.' });
+    });
+
+    it('streaming: conversazione occupata → 409 prima dello stream', async () => {
+      const c = await chat();
+      await app.get(DataSource).query('UPDATE conversations SET in_corso_dal = now() WHERE id = $1', [c.id]);
+      const res = await anna(`/assistant/conversazioni/${c.id}/messaggi/stream`, { method: 'POST', body: JSON.stringify({ testo: 'x' }) });
+      expect(res.status).toBe(409);
+      await app.get(DataSource).query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [c.id]);
     });
 
     it('atto: nessuna chiamata per il titolo', async () => {

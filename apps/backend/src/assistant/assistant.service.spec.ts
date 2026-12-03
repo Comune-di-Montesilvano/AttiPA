@@ -449,3 +449,27 @@ describe('chiamata finale che vorrebbe ancora strumenti', () => {
     expect(requests[2]!.tools).toBeUndefined();
   });
 });
+
+describe('eventi in streaming', () => {
+  it('passi con parametri, testo a pezzi, ricomincia quando la bozza viene riscritta', async () => {
+    const events: unknown[] = [];
+    const chatFn = vi.fn(async (req: ChatRequest) => {
+      const plan = [
+        { content: '', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 10565 } }] },
+        { content: 'bozza', toolCalls: [] },
+        { content: 'finale', toolCalls: [] },
+      ][chatFn.mock.calls.length - 1]!;
+      if (plan.content) req.onDelta?.(plan.content);
+      return plan;
+    });
+    const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
+    expect(res.reply).toBe('finale');
+    expect(events).toEqual([
+      { tipo: 'passo', strumento: 'tinn_storia_capitolo', parametri: { CAPITOLO: 10565 } },
+      { tipo: 'testo', delta: 'bozza' },
+      { tipo: 'ricomincia' },
+      { tipo: 'testo', delta: 'finale' },
+    ]);
+  });
+});

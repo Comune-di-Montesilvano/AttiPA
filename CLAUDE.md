@@ -80,6 +80,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   le conversazioni del giorno (data, data del backup Tinn da `info()`, regole), poi un messaggio `user` «Contesto
   della conversazione» (`interviewLines`/`attachmentLines` + riassunto), poi la storia; chiamate finali con gli
   stessi strumenti e `tool_choice: "none"`. Strumenti dello stesso passo in parallelo (`documento_*` in fila).
+  `POST …/:id/messaggi/stream`: stesso giro in SSE (`AssistantStreamEvent`: `passo` con parametri, `testo` a frammenti,
+  `ricomincia` quando la bozza mostrata viene scartata, `fine` col messaggio salvato, `errore`); 409/404 prima dello
+  stream restano HTTP; header `X-Accel-Buffering: no`. Il frontend usa questa rotta (`sendMessageStream`).
   Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000) i messaggi più vecchi vanno in un riassunto
   (≤ 1.500 caratteri, senza strumenti, `riassunto_fino_a`) fatto **dopo** la risposta, in background (salvato solo
   se `riassunto_fino_a` è invariato); quel giro manda la storia intera, salvo oltre il doppio del limite.

@@ -63,7 +63,7 @@ interface StreamChunk {
  * Server-Sent Events di Chat Completions: testo e tool call arrivano a pezzi (`delta`); gli
  * argomenti di una tool call sono frammenti di stringa da concatenare, per `index`.
  */
-async function readStream(res: Response): Promise<WireMessage> {
+async function readStream(res: Response, onDelta?: (text: string) => void): Promise<WireMessage> {
   let content = '';
   const calls = new Map<number, { id?: string; name: string; args: string; obj?: Record<string, unknown> }>();
   const decoder = new TextDecoder();
@@ -80,7 +80,10 @@ async function readStream(res: Response): Promise<WireMessage> {
     }
     const delta = chunk.choices?.[0]?.delta;
     if (!delta) return;
-    if (delta.content) content += delta.content;
+    if (delta.content) {
+      content += delta.content;
+      onDelta?.(delta.content);
+    }
     for (const [i, tc] of (delta.tool_calls ?? []).entries()) {
       const key = tc.index ?? i;
       const cur = calls.get(key) ?? { name: '', args: '' };
@@ -173,7 +176,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     try {
       // Alcuni server ignorano stream e rispondono con un JSON unico.
       message = (res.headers.get('content-type') ?? '').includes('text/event-stream')
-        ? await readStream(res)
+        ? await readStream(res, req.onDelta)
         : ((await res.json()) as { choices?: { message?: WireMessage }[] }).choices?.[0]?.message;
     } catch (e) {
       throw this.networkError(e);

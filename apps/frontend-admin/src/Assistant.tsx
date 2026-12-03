@@ -18,7 +18,8 @@ import {
   listConversations,
   removeDocument,
   replaceDocument,
-  sendMessage,
+  sendMessageStream,
+  stepText,
   undoDocument,
   updateConversation,
 } from './api';
@@ -88,6 +89,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [interview, setInterview] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  // Risposta in corso: passi e testo man mano che arrivano.
+  const [live, setLive] = useState<{ passi: string[]; testo: string }>({ passi: [], testo: '' });
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -243,7 +246,18 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], creato: new Date().toISOString() };
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
-      await sendMessage(current.id, text);
+      setLive({ passi: [], testo: '' });
+      await sendMessageStream(current.id, text, (ev) =>
+        setLive((l) =>
+          ev.tipo === 'passo'
+            ? { ...l, passi: [...l.passi, stepText(ev)] }
+            : ev.tipo === 'testo'
+              ? { ...l, testo: l.testo + ev.delta }
+              : ev.tipo === 'ricomincia'
+                ? { ...l, testo: '' }
+                : l,
+        ),
+      );
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? BUSY_409 : errorText(err));
       setInput(text);
@@ -254,6 +268,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       } catch {
         // resta la vista corrente
       }
+      setLive({ passi: [], testo: '' });
       setBusy(false);
     }
   };
@@ -400,7 +415,18 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   <Message key={m.id} m={m} canDownload={replyDownload} onDownload={() => void run(() => downloadMessageRtf(detail.id, m.id))} />
                 ))}
               </Paper>
-              {busy && <p aria-live="polite">L&apos;assistente sta lavorando… (con un modello locale può servire qualche minuto)</p>}
+              {busy && (
+                <div aria-live="polite">
+                  {live.passi.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: '1.25rem', opacity: 0.7, fontSize: '0.875rem' }}>
+                      {live.passi.map((p, i) => (
+                        <li key={i}>{p}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
+                </div>
+              )}
               <div ref={end} />
               <form onSubmit={(e) => void send(e)} style={{ display: 'grid', gap: '0.5rem' }}>
                 <Textarea
