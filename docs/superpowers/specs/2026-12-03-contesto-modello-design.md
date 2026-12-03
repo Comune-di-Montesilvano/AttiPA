@@ -49,12 +49,22 @@ Cause: (1) nessuno strumento per cercare un capitolo per descrizione o piano dei
 - Prompt: per «quale capitolo usare» prima `cerca_capitoli` con parole della spesa e/o PdC; `disponibilita_capitoli`
   solo per elenchi di un settore. Se manca un dato che restringe davvero (settore), chiederlo **prima** di cercare.
 
-### B. Ragionamento
+### B. Ragionamento quando serve (utente: «va scatenato quando serve», automatico + interruttore)
 
-- `LLM_THINKING` = `off` (default) | `on`. Con `off` il backend chiede al server di non ragionare
-  (`chat_template_kwargs: {enable_thinking: false}`, accettato da vLLM con Qwen3; ignorato dagli altri).
-- Chiamate di servizio (titolo della chat, riassunto) sempre senza ragionamento.
-- Scelta mia: un solo interruttore globale, niente regole per passo; si valuta con la misura.
+- Passi che scelgono gli strumenti: **senza ragionamento**.
+- Risposta finale: quando il modello smette di chiamare strumenti, se serve giudizio il backend scarta la bozza e
+  fa una chiamata finale **senza strumenti e con ragionamento** sui dati raccolti. Altrimenti la bozza è la risposta.
+- Serve giudizio (regola automatica) se almeno una:
+  - conversazione `atto` (scrivere, revisionare, parere);
+  - nel giro sono stati usati strumenti di norme o fonti (`norme_*`, `normattiva_*`, `fonti_*`);
+  - nel giro sono stati usati strumenti di almeno due famiglie diverse (tinn, norme, fonti, documento).
+- **Interruttore «Ragiona»** accanto a «Invia»: forza la chiamata finale con ragionamento per quel messaggio
+  (`POST …/messaggi {testo, ragiona?: boolean}`).
+- Passi finiti (`LLM_MAX_STEPS`): la chiamata finale forzata segue la stessa regola.
+- Titolo della chat e riassunto: sempre senza ragionamento.
+- `LLM_THINKING` = `auto` (default, regola sopra) | `off` (mai ragionamento) | `server` (nessun parametro: decide il
+  server, per server che non lo supportano). Parametro inviato: `chat_template_kwargs: {enable_thinking: bool}`
+  (vLLM con Qwen3).
 
 ### C. Contesto tra i passi
 
