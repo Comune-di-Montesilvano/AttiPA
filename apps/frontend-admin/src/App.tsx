@@ -54,7 +54,8 @@ export function App() {
       <Routes>
         <Route element={<Layout session={session} version={version} onLogout={logout} />}>
           <Route index element={<Home />} />
-          <Route path="assistente" element={<Assistant />} />
+          <Route path="assistente" element={<Assistant key="chat" mode="chat" />} />
+          <Route path="atti" element={<Assistant key="atto" mode="atto" />} />
           <Route path="fonti" element={<Fonti />} />
           <Route path="fonti/:id" element={<FonteDettaglio />} />
           <Route path="norme" element={<Norme />} />

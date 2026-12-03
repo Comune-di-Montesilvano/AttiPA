@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, SESSION_EXPIRED_EVENT, apiBase, formatDateTime, getTinnInfo, login, loginErrorMessage, revokeToken } from '../src/api';
+import {
+  ApiError,
+  SESSION_EXPIRED_EVENT,
+  apiBase,
+  convertToAct,
+  createChat,
+  formatDateTime,
+  getTinnInfo,
+  listConversations,
+  login,
+  loginErrorMessage,
+  revokeToken,
+} from '../src/api';
 import { saveSession } from '../src/session';
 
 describe('apiBase', () => {
@@ -63,6 +75,23 @@ describe('richieste al backend', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/tinn/info');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok');
+  });
+
+  it('conversazioni: elenco per tipo, nuova chat, trasforma in atto', async () => {
+    browser();
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json(200, [])));
+    vi.stubGlobal('fetch', fetchMock);
+    await listConversations('chat');
+    await createChat();
+    const intervista = { azione: 'revisionare' as const, documenti: [{ tipo: 'determina' as const }] };
+    await convertToAct('abc', intervista);
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls[0]![0]).toBe('/api/assistant/conversazioni?tipo=chat');
+    expect(calls[1]![0]).toBe('/api/assistant/conversazioni');
+    expect(calls[1]![1].method).toBe('POST');
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual({ tipo: 'chat' });
+    expect(calls[2]![0]).toBe('/api/assistant/conversazioni/abc/atto');
+    expect(JSON.parse(calls[2]![1].body as string)).toEqual({ intervista });
   });
 
   it('revoca token: DELETE con id codificato, 204 senza corpo', async () => {

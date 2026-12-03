@@ -9,9 +9,10 @@ import {
   IsOptional,
   IsString,
   Length,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import type { AttivitaAtto, TipoAtto } from '@attipa/shared-types';
+import type { AttivitaAtto, TipoAtto, TipoConversazione } from '@attipa/shared-types';
 
 export const AZIONI: AttivitaAtto[] = ['scrivere', 'revisionare', 'parere'];
 export const TIPI: TipoAtto[] = ['determina', 'delibera', 'ordinanza', 'regolamento', 'bando', 'capitolato', 'altro'];
@@ -38,11 +39,32 @@ export class IntervistaDto {
   documenti!: IntervistaDocumentoDto[];
 }
 
+const TIPI_CONVERSAZIONE: TipoConversazione[] = ['chat', 'atto'];
+
+/** `{tipo: 'chat'}` per una chat; altrimenti un atto con la sua intervista. */
 export class CreateConversationDto {
+  @IsOptional()
+  @IsIn(TIPI_CONVERSAZIONE)
+  tipo?: TipoConversazione;
+
+  @ValidateIf((o: CreateConversationDto) => o.tipo !== 'chat')
+  @IsDefined({ message: 'intervista mancante' })
+  @ValidateNested()
+  @Type(() => IntervistaDto)
+  intervista?: IntervistaDto;
+}
+
+export class ToActDto {
   @IsDefined()
   @ValidateNested()
   @Type(() => IntervistaDto)
   intervista!: IntervistaDto;
+}
+
+export class ListConversationsQuery {
+  @IsOptional()
+  @IsIn(TIPI_CONVERSAZIONE)
+  tipo?: TipoConversazione;
 }
 
 export class UpdateConversationDto {

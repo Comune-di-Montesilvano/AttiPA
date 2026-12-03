@@ -56,9 +56,15 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
   e nomi degli strumenti, mai domande o risultati.
 - **Conversazioni** (tabelle `conversations`, `conversation_messages`, `conversation_documents`, a cascata):
-  ognuna la vede **solo il proprietario** (altri, admin compreso → 404). `GET/POST /assistant/conversazioni`
-  (`{intervista:{azione: scrivere|revisionare|parere, documenti:[{tipo, tipoLibero?}]}}`, max 5 documenti, titolo
-  dai tipi uniti con « + »), `GET/PATCH/DELETE …/:id` (`titolo`, `fissata`, max 20 fissate → 409).
+  ognuna la vede **solo il proprietario** (altri, admin compreso → 404). `tipo` `chat` | `atto`: menu
+  «Conversazioni» (`/assistente`, chat classica, `intervista` null) e «I tuoi atti» (`/atti`, intervista).
+  `GET /assistant/conversazioni?tipo=chat|atto`; `POST` con `{tipo:'chat'}` oppure
+  `{intervista:{azione: scrivere|revisionare|parere, documenti:[{tipo, tipoLibero?}]}}` (atto, max 5 documenti, titolo
+  dai tipi uniti con « + »). Chat: allegati sempre `parere` (sola lettura, solo `documento_elenco|leggi|cerca`),
+  nel prompt l'elenco degli allegati al posto dell'intervista; titolo dal modello dopo la prima risposta (chiamata
+  senza strumenti, ≤ 60 caratteri, di riserva l'inizio della domanda; mai sopra un titolo dato dall'operatore).
+  `POST …/:id/atto {intervista}`: la chat diventa atto, messaggi conservati, i documenti già caricati prendono
+  tipo e attività dalle prime voci (meno voci → 400; già atto → 409). `GET/PATCH/DELETE …/:id` (`titolo`, `fissata`, max 20 fissate → 409).
   `POST …/:id/messaggi {testo}` (1–8000): lucchetto `in_corso_dal` (un invio alla volta → 409, scade dopo 15 min),
   messaggio e risposta salvati con `steps` e `modifiche`; prompt = regole + `interviewLines` (pratica, documenti,
   fonti da verificare per tipo) + riassunto. Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000)

@@ -64,6 +64,9 @@ const blocksToParagraphs = (blocks: string[]): RtfParagraph[] => blocks.map((tes
  * Documenti di una conversazione: modelli RTF dell'operatore (modificati a paragrafi da docgen, il resto del
  * file resta com'è) o bozze in Markdown. Ogni modifica va nel registro e si può annullare.
  */
+/** Strumenti che non modificano i documenti: gli unici offerti nella chat. */
+const READ_TOOLS = ['documento_elenco', 'documento_leggi', 'documento_cerca'];
+
 @Injectable()
 export class DocumentsService {
   constructor(
@@ -110,6 +113,8 @@ export class DocumentsService {
     p: { tipo: TipoAtto; tipoLibero?: string; azione: AttivitaAtto; file?: UploadedFileLike },
   ): Promise<ConversationDocumentInfo> {
     const conv = await this.conversations.entity(owner, convId);
+    // Nella chat gli allegati sono solo contesto: sempre in sola lettura.
+    if (conv.tipo === 'chat') p = { ...p, azione: 'parere' };
     if (p.azione !== 'scrivere' && !p.file) throw new BadRequestException(`per ${p.azione === 'parere' ? 'il parere' : 'la revisione'} serve il file del documento`);
     if (p.file && !['.rtf', '.docx', '.pdf'].includes(extensionOf(p.file.name))) throw new BadRequestException(FORMATS);
     if ((await this.repo.countBy({ conversazione: conv.id })) >= MAX_DOCUMENTS) {
@@ -210,9 +215,10 @@ export class DocumentsService {
     return this.docgen.markdownToRtf(m.contenuto);
   }
 
-  /** Strumenti documento_* per una conversazione (ogni chiamata rilegge lo stato dal DB). */
+  /** Strumenti documento_* per una conversazione (nella chat solo quelli di lettura) (ogni chiamata rilegge lo stato dal DB). */
   tools(conv: Conversation): Promise<DocumentToolset> {
-    return Promise.resolve({ definitions: DOCUMENT_TOOLS, run: (name, args, profile) => this.run(conv, name, args, profile) });
+    const definitions = conv.tipo === 'chat' ? DOCUMENT_TOOLS.filter((d) => READ_TOOLS.includes(d.name)) : DOCUMENT_TOOLS;
+    return Promise.resolve({ definitions, run: (name, args, profile) => this.run(conv, name, args, profile) });
   }
 
   private async run(conv: Conversation, name: string, args: Record<string, unknown>, profile: ContextProfile): Promise<DocumentToolOutcome> {

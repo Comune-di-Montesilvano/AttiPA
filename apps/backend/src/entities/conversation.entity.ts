@@ -1,8 +1,9 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
-import type { Intervista } from '@attipa/shared-types';
+import { Check, Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
+import type { Intervista, TipoConversazione } from '@attipa/shared-types';
 
 /** Conversazione salvata dell'assistente: la vede solo il proprietario. */
 @Entity('conversations')
+@Check('CHK_conversations_tipo', `"tipo" IN ('chat', 'atto')`)
 @Index('IDX_conversations_proprietario', ['proprietario', 'ultimaAttivita'])
 export class Conversation {
   @PrimaryColumn('uuid')
@@ -14,8 +15,12 @@ export class Conversation {
   @Column({ type: 'varchar', length: 200 })
   titolo!: string;
 
-  @Column({ type: 'jsonb' })
-  intervista!: Intervista;
+  @Column({ type: 'varchar', length: 10, default: 'atto' })
+  tipo!: TipoConversazione;
+
+  /** Risposte dell'intervista; null per le chat. */
+  @Column({ type: 'jsonb', nullable: true })
+  intervista!: Intervista | null;
 
   /** Fissata: esclusa dalla cancellazione automatica. */
   @Column({ type: 'boolean', default: false })

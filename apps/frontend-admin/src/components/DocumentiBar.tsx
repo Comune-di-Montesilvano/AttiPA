@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, FileInput, Group, Paper, Select, Stack, Text, TextInput } from '@mantine/core';
 import type { AttivitaAtto, ConversationDocumentInfo, TipoAtto } from '@attipa/shared-types';
-import { FILE_ACCEPT, MAX_DOCUMENTI, MAX_FILE_BYTES, TIPI_ATTO, documentLabel } from '../conversation-format';
+import { FILE_ACCEPT, MAX_DOCUMENTI, MAX_FILE_BYTES, TIPI_ATTO, attachmentLabel, documentLabel } from '../conversation-format';
 
 export interface DocumentActions {
   download(numero: number): Promise<void>;
@@ -18,11 +18,14 @@ export function DocumentiBar({
   azione,
   busy,
   actions,
+  chat = false,
 }: {
   documenti: ConversationDocumentInfo[];
   azione: AttivitaAtto;
   busy: boolean;
   actions: DocumentActions;
+  /** Allegati di una chat: solo scaricare e togliere. */
+  chat?: boolean;
 }) {
   const [adding, setAdding] = useState(false);
   const [tipo, setTipo] = useState<TipoAtto | null>(null);
@@ -38,7 +41,7 @@ export function DocumentiBar({
     <Paper withBorder p="sm">
       <Stack gap="xs">
         <Text fw={600} size="sm">
-          Documenti
+          {chat ? 'Allegati (sola lettura)' : 'Documenti'}
         </Text>
         {documenti.length === 0 && (
           <Text size="sm" c="dimmed">
@@ -47,7 +50,7 @@ export function DocumentiBar({
         )}
         {documenti.map((d) => (
           <Group key={d.numero} justify="space-between" wrap="wrap" gap="xs">
-            <Text size="sm">{documentLabel(d)}</Text>
+            <Text size="sm">{chat ? attachmentLabel(d) : documentLabel(d)}</Text>
             <Group gap={4}>
               <Button size="compact-xs" variant="light" disabled={busy} onClick={() => void actions.download(d.numero)}>
                 Scarica RTF
@@ -67,17 +70,19 @@ export function DocumentiBar({
                   Annulla ultima modifica
                 </Button>
               )}
-              <Button
-                size="compact-xs"
-                variant="default"
-                disabled={busy}
-                onClick={() => {
-                  setReplacing(d.numero);
-                  replaceInput.current?.click();
-                }}
-              >
-                Sostituisci
-              </Button>
+              {!chat && (
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  disabled={busy}
+                  onClick={() => {
+                    setReplacing(d.numero);
+                    replaceInput.current?.click();
+                  }}
+                >
+                  Sostituisci
+                </Button>
+              )}
               {confirm === d.numero ? (
                 <Button
                   size="compact-xs"
@@ -110,7 +115,7 @@ export function DocumentiBar({
             if (f && replacing !== null) void actions.replace(replacing, f);
           }}
         />
-        {adding ? (
+        {chat ? null : adding ? (
           <Group align="flex-end" gap="xs">
             <Select size="xs" label="Tipo" data={TIPI_ATTO} value={tipo} onChange={(v) => setTipo((v as TipoAtto | null) ?? null)} w={180} />
             {tipo === 'altro' && <TextInput size="xs" label="Che documento è?" maxLength={80} value={tipoLibero} onChange={(e) => setTipoLibero(e.currentTarget.value)} />}

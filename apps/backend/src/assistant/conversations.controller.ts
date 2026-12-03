@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Request } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Request } from '@nestjs/common';
 import type { ConversationDetail, ConversationSummary, JwtOperatorPayload } from '@attipa/shared-types';
 import { ConversationsService } from './conversations.service.js';
-import { CreateConversationDto, UpdateConversationDto } from './dto/conversation.dto.js';
+import { CreateConversationDto, ListConversationsQuery, ToActDto, UpdateConversationDto } from './dto/conversation.dto.js';
 
 type Req = { user: JwtOperatorPayload };
 
@@ -11,13 +11,20 @@ export class ConversationsController {
   constructor(private readonly conversations: ConversationsService) {}
 
   @Get()
-  list(@Request() req: Req): Promise<ConversationSummary[]> {
-    return this.conversations.list(req.user.username);
+  list(@Query() q: ListConversationsQuery, @Request() req: Req): Promise<ConversationSummary[]> {
+    return this.conversations.list(req.user.username, q.tipo);
   }
 
   @Post()
   create(@Body() dto: CreateConversationDto, @Request() req: Req): Promise<ConversationDetail> {
-    return this.conversations.create(req.user.username, dto.intervista);
+    if (dto.tipo === 'chat') return this.conversations.createChat(req.user.username);
+    return this.conversations.create(req.user.username, dto.intervista!);
+  }
+
+  /** Una chat diventa un atto: messaggi conservati, documenti già caricati con tipo e attività dell'intervista. */
+  @Post(':id/atto')
+  toAct(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ToActDto, @Request() req: Req): Promise<ConversationDetail> {
+    return this.conversations.toAct(req.user.username, id, dto.intervista);
   }
 
   @Get(':id')

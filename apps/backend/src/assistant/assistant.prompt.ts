@@ -62,6 +62,20 @@ const docName = (d: ConversationDocumentInfo) => (d.tipo === 'altro' ? d.tipoLib
 const docSource = (d: ConversationDocumentInfo) =>
   d.formato === 'rtf' ? 'modello caricato' : d.nomeFile ? 'testo dal PDF' : 'bozza senza modello';
 
+/** Righe del prompt di una chat con allegati: solo contesto, in sola lettura. */
+export function attachmentLines(docs: ConversationDocumentInfo[]): string {
+  if (!docs.length) return '';
+  return (
+    'Allegati (sola lettura, strumenti documento_elenco, documento_leggi, documento_cerca): ' +
+    docs.map((d) => `${d.numero}. ${d.nomeFile ?? d.tipoLibero ?? d.tipo}`).join('; ') +
+    '.'
+  );
+}
+
+/** Prompt della chiamata che dà il titolo a una chat dalla prima domanda. */
+export const TITLE_PROMPT =
+  'Dai un titolo breve (al più 60 caratteri, senza virgolette né punto finale) alla domanda che segue. Rispondi solo con il titolo, in italiano.';
+
 /** Righe del prompt con l'intervista: pratica, documenti, regole di lavoro e fonti da verificare. */
 export function interviewLines(titolo: string, docs: ConversationDocumentInfo[]): string {
   const list = docs.length

@@ -15,6 +15,8 @@ export interface InterviewDocumentInput {
   tipo: TipoAtto;
   tipoLibero: string;
   file: File | null;
+  /** Già caricato: niente da caricare. */
+  uploaded: boolean;
 }
 
 export interface InterviewResult {
@@ -26,13 +28,32 @@ interface Draft {
   tipo: TipoAtto | null;
   tipoLibero: string;
   file: File | null;
+  /** Già caricato (chat da trasformare in atto): tipo modificabile, non si toglie, niente file. */
+  uploaded?: boolean;
 }
 
-/** Intervista iniziale: cosa fare, su quali documenti, con quale modello. */
-export function Intervista({ busy, onStart }: { busy: boolean; onStart: (r: InterviewResult) => void }) {
+/**
+ * Intervista: cosa fare, su quali documenti, con quale modello. Con `existing` (chat da trasformare in atto) i
+ * documenti già caricati compaiono per primi, già compilati.
+ */
+export function Intervista({
+  busy,
+  onStart,
+  existing,
+  title = 'Nuova conversazione',
+  onCancel,
+}: {
+  busy: boolean;
+  onStart: (r: InterviewResult) => void;
+  existing?: { tipo: TipoAtto; tipoLibero: string }[];
+  title?: string;
+  onCancel?: () => void;
+}) {
   const [step, setStep] = useState(0);
   const [azione, setAzione] = useState<AttivitaAtto | null>(null);
-  const [docs, setDocs] = useState<Draft[]>([{ tipo: null, tipoLibero: '', file: null }]);
+  const [docs, setDocs] = useState<Draft[]>(
+    existing?.length ? existing.map((e) => ({ ...e, file: null, uploaded: true })) : [{ tipo: null, tipoLibero: '', file: null }],
+  );
 
   const state: InterviewState = { azione, documenti: docs };
   const errors = interviewErrors(state);
@@ -41,12 +62,19 @@ export function Intervista({ busy, onStart }: { busy: boolean; onStart: (r: Inte
 
   const start = () => {
     if (!azione || errors.length) return;
-    onStart({ azione, documenti: docs.map((d) => ({ tipo: d.tipo!, tipoLibero: d.tipoLibero.trim(), file: d.file })) });
+    onStart({ azione, documenti: docs.map((d) => ({ tipo: d.tipo!, tipoLibero: d.tipoLibero.trim(), file: d.file, uploaded: !!d.uploaded })) });
   };
 
   return (
     <Stack maw={760}>
-      <Title order={3}>Nuova conversazione</Title>
+      <Group justify="space-between">
+        <Title order={3}>{title}</Title>
+        {onCancel && (
+          <Button variant="subtle" size="xs" onClick={onCancel}>
+            Annulla
+          </Button>
+        )}
+      </Group>
       <Stepper active={step} onStepClick={(s) => s < step && setStep(s)} size="sm">
         <Stepper.Step label="Attività" description="Cosa vuoi fare">
           <Radio.Group value={azione ?? ''} onChange={(v) => setAzione(v as AttivitaAtto)} label="Cosa vuoi fare?">
@@ -84,9 +112,15 @@ export function Intervista({ busy, onStart }: { busy: boolean; onStart: (r: Inte
                     onChange={(e) => setDoc(i, { tipoLibero: e.currentTarget.value })}
                   />
                 )}
-                <ActionIcon variant="subtle" color="red" aria-label={`Togli documento ${i + 1}`} onClick={() => setDocs(docs.filter((_, j) => j !== i))}>
-                  ✕
-                </ActionIcon>
+                {d.uploaded ? (
+                  <Text size="xs" c="dimmed">
+                    già caricato
+                  </Text>
+                ) : (
+                  <ActionIcon variant="subtle" color="red" aria-label={`Togli documento ${i + 1}`} onClick={() => setDocs(docs.filter((_, j) => j !== i))}>
+                    ✕
+                  </ActionIcon>
+                )}
               </Group>
             ))}
             <Group>
@@ -117,7 +151,12 @@ export function Intervista({ busy, onStart }: { busy: boolean; onStart: (r: Inte
         <Stepper.Step label="Modelli" description="Hai un modello?">
           <Stack>
             {docs.length === 0 && <Text size="sm">Nessun documento: l&apos;assistente risponde alla domanda.</Text>}
-            {docs.map((d, i) => (
+            {docs.map((d, i) =>
+              d.uploaded ? (
+                <Text key={i} size="sm">
+                  {i + 1}. {d.tipo ? tipoLabel(d.tipo, d.tipoLibero) : 'Documento'}: già caricato.
+                </Text>
+              ) : (
               <FileInput
                 key={i}
                 label={`${i + 1}. ${d.tipo ? tipoLabel(d.tipo, d.tipoLibero) : 'Documento'}: hai un modello?`}
@@ -132,7 +171,8 @@ export function Intervista({ busy, onStart }: { busy: boolean; onStart: (r: Inte
                 value={d.file}
                 onChange={(f) => setDoc(i, { file: f })}
               />
-            ))}
+              ),
+            )}
             {errors.length > 0 && (
               <Alert color="yellow" title="Da completare">
                 {errors.map((e) => (
