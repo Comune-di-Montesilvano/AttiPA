@@ -13,7 +13,8 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import { AssistantService as Svc } from './assistant.service.js';
-import { interviewLines } from './assistant.prompt.js';
+import { attachmentLines, interviewLines } from './assistant.prompt.js';
+import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
 import type { DocumentsService } from './documents.service.js';
 import type { DataSource } from 'typeorm';
@@ -175,5 +176,34 @@ describe('interviewLines', () => {
     ]);
     expect(out).toContain('(3) Avviso da scrivere, bozza senza modello, 0 paragrafi; (4) delibera per il parere, modello caricato, 5 paragrafi.');
     expect(out).toContain('per la delibera: statuto, DUP, bilancio.');
+  });
+});
+
+describe('titolo e allegati della chat', () => {
+  it('cleanTitle: toglie prefisso, virgolette, a capo; al più 60 caratteri a parola intera', () => {
+    expect(cleanTitle('Titolo: "Disponibilità capitolo 10565"\n')).toBe('Disponibilità capitolo 10565');
+    expect(cleanTitle('«Spese di pulizia 2027»')).toBe('Spese di pulizia 2027');
+    const long = cleanTitle('Verifica della disponibilità sul capitolo delle manutenzioni ordinarie degli edifici');
+    expect(long.length).toBeLessThanOrEqual(60);
+    expect('Verifica della disponibilità sul capitolo delle manutenzioni ordinarie degli edifici'.startsWith(long)).toBe(true);
+    expect(long.endsWith(' ')).toBe(false);
+    expect(cleanTitle('   ')).toBe('');
+  });
+
+  it('fallbackTitle: prima parte della domanda, a parola intera', () => {
+    const q = 'Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali per il 2027 e il 2028?';
+    const t = fallbackTitle(q);
+    expect(t.length).toBeLessThanOrEqual(60);
+    expect(q.startsWith(t)).toBe(true);
+    expect(q[t.length]).toBe(' ');
+    expect(fallbackTitle('  Breve\ndomanda  ')).toBe('Breve domanda');
+  });
+
+  it('attachmentLines: elenco degli allegati in sola lettura', () => {
+    const doc = { tipo: 'altro', tipoLibero: 'verbale.pdf', azione: 'parere', formato: 'markdown', modifiche: 0, revisioneApprovata: false } as const;
+    const out = attachmentLines([{ ...doc, numero: 1, nomeFile: 'verbale.pdf', paragrafi: 3 }]);
+    expect(out).toContain('Allegati (sola lettura');
+    expect(out).toContain('1. verbale.pdf');
+    expect(attachmentLines([])).toBe('');
   });
 });

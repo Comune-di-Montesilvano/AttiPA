@@ -2,7 +2,7 @@ import { ConflictException, Injectable, Logger, ServiceUnavailableException } fr
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, MoreThan } from 'typeorm';
-import type { AssistantMessage, AssistantStep, ConversationMessage, DocumentChange } from '@attipa/shared-types';
+import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStep, type ConversationMessage, type DocumentChange } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmError, type ChatMessage } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
@@ -10,8 +10,8 @@ import { ConversationMessageRow } from '../entities/conversation-message.entity.
 import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
-import { interviewLines, systemPrompt } from './assistant.prompt.js';
-import { ConversationsService, documentInfo } from './conversations.service.js';
+import { TITLE_PROMPT, attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
+import { ConversationsService, cleanTitle, documentInfo, fallbackTitle } from './conversations.service.js';
 import { DocumentsService, type DocumentToolset } from './documents.service.js';
 import { historyWindow } from './history.js';
 
@@ -75,7 +75,8 @@ export class AssistantService {
       }
 
       const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
-      const context = [interviewLines(conv.titolo, docs.map(documentInfo)), conv.riassunto ? `Riassunto della conversazione: ${conv.riassunto}` : '']
+      const infos = docs.map(documentInfo);
+      const context = [conv.tipo === 'chat' ? attachmentLines(infos) : interviewLines(conv.titolo, infos), conv.riassunto ? `Riassunto della conversazione: ${conv.riassunto}` : '']
         .filter(Boolean)
         .join('\n\n');
       const out = await this.chat(
@@ -95,6 +96,7 @@ export class AssistantService {
         modifiche: out.modifiche,
       });
       await repo.save(reply);
+      if (conv.tipo === 'chat' && ordine === 1) await this.nameChat(conv.id, text);
       await this.conversations.touch(conv.id);
       const saved = await repo.findOneByOrFail({ id: reply.id });
       return {
@@ -111,6 +113,26 @@ export class AssistantService {
       await this.ds.getRepository(ConversationDocument).update({ conversazione: conv.id, revisioneApprovata: true }, { revisioneApprovata: false });
       await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
     }
+  }
+
+  /** Titolo di una chat dalla prima domanda, mai sopra un titolo dato dall'operatore. Gli errori non fanno fallire l'invio. */
+  private async nameChat(id: string, question: string): Promise<void> {
+    let title = '';
+    try {
+      const res = await this.llm.chat({
+        messages: [
+          { role: 'system', content: TITLE_PROMPT },
+          { role: 'user', content: question.slice(0, 1000) },
+        ],
+      });
+      title = cleanTitle(res.content);
+    } catch {
+      // titolo di riserva
+    }
+    const generated = Boolean(title);
+    if (!title) title = fallbackTitle(question) || CHAT_TITLE_PLACEHOLDER;
+    await this.ds.getRepository(Conversation).update({ id, titolo: CHAT_TITLE_PLACEHOLDER }, { titolo: title });
+    this.logger.log(`titolo chat ${generated ? 'generato' : 'di riserva'}`);
   }
 
   /** Riassunto dei messaggi che escono dal contesto, a partire dal riassunto precedente. Senza strumenti. */

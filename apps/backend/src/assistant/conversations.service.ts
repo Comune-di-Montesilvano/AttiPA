@@ -18,6 +18,31 @@ import { ContextSettingsService } from '../tools/context-settings.service.js';
 
 export const MAX_PINNED = 20;
 
+const TITLE_MAX = 60;
+
+/** Al più `max` caratteri, tagliando all'ultimo spazio. */
+function cutWords(s: string, max = TITLE_MAX): string {
+  if (s.length <= max) return s;
+  const i = s.slice(0, max + 1).lastIndexOf(' ');
+  return (i > 0 ? s.slice(0, i) : s.slice(0, max)).trimEnd();
+}
+
+/** Titolo proposto dal modello, ripulito: prima riga, senza «Titolo:», virgolette, asterischi; '' se vuoto. */
+export function cleanTitle(raw: string): string {
+  const line = raw.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
+  const t = line
+    .replace(/^(titolo|title)\s*:\s*/i, '')
+    .replace(/^["'«“‘*\s]+|["'»”’*.\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cutWords(t);
+}
+
+/** Titolo di riserva: l'inizio della domanda. */
+export function fallbackTitle(question: string): string {
+  return cutWords(question.replace(/\s+/g, ' ').trim());
+}
+
 /** Intervista ripulita: `tipoLibero` solo per «altro». */
 const cleanInterview = (i: Intervista): Intervista => ({
   azione: i.azione,

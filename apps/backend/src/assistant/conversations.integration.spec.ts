@@ -13,7 +13,7 @@ import { ConversationDocument } from '../entities/conversation-document.entity.j
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
-import { ConversationsService } from './conversations.service.js';
+import { ConversationsService, fallbackTitle } from './conversations.service.js';
 
 /** App completa su Postgres temporaneo; due operatori fittizi (anna, bruno) e l'admin. */
 describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
@@ -313,6 +313,48 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const m = (await (await send(c.id, 'ancora')).json()) as ConversationMessage;
       expect(m.modifiche).toEqual([]);
       expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
+    });
+
+    it("chat: titolo dal modello dopo la prima risposta, una volta sola; prompt senza intervista", async () => {
+      const c = await chat();
+      await draft(c.id, 'revisionare');
+      replies = [text('Risposta.'), text('"Spese di pulizia 2027"')];
+      const before = requests.length;
+      expect((await send(c.id, 'Quanto abbiamo speso per le pulizie?')).status).toBe(201);
+      const [main, title] = requests.slice(before);
+      expect(main!.messages[0]!.content).not.toContain('Pratica:');
+      expect(main!.messages[0]!.content).toContain('Allegati (sola lettura');
+      expect(main!.tools!.filter((t) => t.name.startsWith('documento_')).map((t) => t.name)).toEqual(['documento_elenco', 'documento_leggi', 'documento_cerca']);
+      expect(title!.tools).toBeUndefined();
+      expect(title!.messages.at(-1)!.content).toBe('Quanto abbiamo speso per le pulizie?');
+      expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Spese di pulizia 2027');
+      replies = [text('Altro.')];
+      const n = requests.length;
+      expect((await send(c.id, 'E nel 2026?')).status).toBe(201);
+      expect(requests.length - n).toBe(1);
+    });
+
+    it("chat: titolo di riserva se il modello fallisce; titolo dell'operatore mai toccato", async () => {
+      const c = await chat();
+      replies = [text('Risposta.')];
+      expect((await send(c.id, 'Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali?')).status).toBe(201);
+      expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe(
+        fallbackTitle('Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali?'),
+      );
+      const r = await chat();
+      await anna(`/assistant/conversazioni/${r.id}`, { method: 'PATCH', body: JSON.stringify({ titolo: 'Pulizie' }) });
+      replies = [text('Risposta.'), text('Altro titolo')];
+      expect((await send(r.id, 'domanda')).status).toBe(201);
+      expect(((await (await anna(`/assistant/conversazioni/${r.id}`)).json()) as ConversationDetail).titolo).toBe('Pulizie');
+    });
+
+    it('atto: nessuna chiamata per il titolo', async () => {
+      const c = await create();
+      replies = [text('Ok.')];
+      const n = requests.length;
+      expect((await send(c.id, 'inizia')).status).toBe(201);
+      expect(requests.length - n).toBe(1);
+      expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Determina + Capitolato');
     });
 
     it('conversazione lunga col profilo piccolo: riassunto senza strumenti, poi solo i recenti', async () => {
