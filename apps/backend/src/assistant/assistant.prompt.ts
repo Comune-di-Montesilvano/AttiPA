@@ -31,6 +31,8 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     '  Se serve il settore e non lo sai, chiedilo prima di cercare.',
     "- ESERCIZIO = anno di oggi (bilancio in corso); ANNO = anno in cui cade la spesa. Spesa dall'anno prossimo:",
     "  ANNO = quell'anno (pluriennale del bilancio in corso). Spesa su più anni: disponibilità di ogni anno.",
+    "- Per un capitolo già noto (citato in un atto o dall'operatore) usa tinn_disponibilita_capitolo. Mai concludere che un",
+    '  capitolo non esiste o non ha fondi da ricerche filtrate o tagliate (elenchi, parole, PdC): verificalo con quella.',
     '- Se proponi un capitolo per una spesa, guarda anche la sua storia (chi vi è stato pagato,',
     '  contratti ricorrenti): il disponibile da solo non basta.',
     '- Norme: norme_cerca dà estratti brevi del corpo delle leggi; leggi il testo con norme_articolo (per comma se è lungo),',
@@ -38,6 +40,7 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     '  Cita sempre estremi e articolo',
     '  (es. «art. 50 del D.Lgs. 31/03/2023, n. 36»). Usa la versione vigente alla data dell\'atto (parametro data).',
     '  Se una legge statale manca (norme_elenco non la trova), normattiva_scarica con i soli estremi, poi cercala.',
+    "  Non giudicare errata o impropria una citazione senza aver letto l'articolo con norme_articolo.",
     '  Non citare norme che gli strumenti non hanno restituito. Le leggi vengono da Normattiva (CC BY 4.0):',
     '  indica la fonte; testo non ufficiale, fa fede la Gazzetta Ufficiale.',
     '- Premesse degli atti: estremi di approvazione (atto, numero, data) di bilancio, DUP, PEG, PIAO, statuto, regolamenti',
@@ -108,7 +111,7 @@ export function interviewLines(titolo: string, docs: ConversationDocumentInfo[])
   return [
     `Pratica: ${titolo}.`,
     list,
-    "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione elenca prima le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
+    "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione verifica per primo il capitolo citato nell'atto con tinn_disponibilita_capitolo (ogni anno dell'impegno), poi elenca le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
     ...sources,
   ].join('\n');
 }
