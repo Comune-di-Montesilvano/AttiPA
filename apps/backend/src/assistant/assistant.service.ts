@@ -230,10 +230,15 @@ export class AssistantService {
    * restituisce i risultati, finché il modello risponde in testo o finiscono i passi.
    */
   async chat(history: AssistantMessage[], username: string, now: Date = new Date(), options: ChatOptions = {}): Promise<ChatOutcome> {
-    const [toolset, profile] = await Promise.all([this.tools.toolset(), this.settings.profile()]);
+    const [toolset, profile, backup] = await Promise.all([this.tools.toolset(), this.settings.profile(), this.tools.backupDate()]);
     const today = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Rome' });
-    const system = [systemPrompt(today, toolset.tinnAvailable), options.context ?? ''].filter(Boolean).join('\n\n');
-    const messages: ChatMessage[] = [{ role: 'system', content: system }, ...history];
+    // Prompt di sistema uguale per tutte le conversazioni del giorno; il contesto della conversazione dopo, a parte:
+    // il server del modello riusa l'inizio identico delle richieste (prompt + strumenti).
+    const messages: ChatMessage[] = [
+      { role: 'system', content: systemPrompt(today, toolset.tinnAvailable, backup) },
+      ...(options.context ? [{ role: 'user' as const, content: `Contesto della conversazione (non è una domanda):\n${options.context}` }] : []),
+      ...history,
+    ];
     const docTools = options.documents ?? null;
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
     const steps: AssistantStep[] = [];

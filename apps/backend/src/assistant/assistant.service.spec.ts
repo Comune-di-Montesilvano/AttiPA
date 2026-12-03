@@ -345,3 +345,33 @@ describe('contesto tra i passi', () => {
     expect(last.at(-1)).not.toContain('risultato accorciato');
   });
 });
+
+describe('inizio delle richieste stabile', () => {
+  it('prompt di sistema uguale tra conversazioni; il contesto è un messaggio a parte subito dopo', async () => {
+    const a = fakeLlm([text('ok')]);
+    const b = fakeLlm([text('ok')]);
+    await new AssistantService(a.llm, fakeTinn()).chat(ask, 'mrossi', now, { context: 'Pratica: Determina.' });
+    await new AssistantService(b.llm, fakeTinn()).chat(ask, 'mrossi', now, { context: 'Allegati: 1. verbale.pdf.' });
+    expect(a.requests[0]!.messages[0]).toEqual(b.requests[0]!.messages[0]);
+    expect(a.requests[0]!.messages[1]).toEqual({ role: 'user', content: 'Contesto della conversazione (non è una domanda):\nPratica: Determina.' });
+    expect(a.requests[0]!.messages[2]).toEqual(ask[0]);
+  });
+
+  it('data del backup nel prompt; senza gateway resta la regola su tinn_info', async () => {
+    const ok = fakeLlm([text('ok')]);
+    await new AssistantService(ok.llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(ok.requests[0]!.messages[0]!.content).toContain('Backup Tinn in uso: 27/11/2026 04:01');
+    const down = fakeLlm([text('ok')]);
+    await new AssistantService(down.llm, fakeTinn({ info: vi.fn().mockRejectedValue(new Error('giù')) })).chat(ask, 'mrossi', now);
+    expect(down.requests[0]!.messages[0]!.content).not.toContain('Backup Tinn in uso');
+    expect(down.requests[0]!.messages[0]!.content).toContain('tinn_info');
+  });
+
+  it('regole: una sola ricerca di capitoli, al più 3 proposte', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain('una sola chiamata');
+    expect(system).toContain('al più 3 proposte');
+  });
+});

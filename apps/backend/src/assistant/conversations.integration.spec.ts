@@ -245,7 +245,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const m = (await res.json()) as ConversationMessage;
       expect(m).toMatchObject({ ruolo: 'assistant', contenuto: 'Servono oggetto e importo.', modifiche: [] });
       expect(m.steps.map((s) => s.tool)).toEqual(['norme_elenco']);
-      const system = requests.at(-1)!.messages[0]!.content;
+      const system = requests.at(-1)!.messages[1]!.content;
       expect(system).toContain('Pratica: Determina + Capitolato.');
       expect(system).toContain('Documenti: nessuno.');
       expect(requests.at(-2)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
@@ -331,8 +331,8 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const before = requests.length;
       expect((await send(c.id, 'Quanto abbiamo speso per le pulizie?')).status).toBe(201);
       const [main, title] = requests.slice(before);
-      expect(main!.messages[0]!.content).not.toContain('Pratica:');
-      expect(main!.messages[0]!.content).toContain('Allegati (sola lettura');
+      expect(main!.messages[1]!.content).not.toContain('Pratica:');
+      expect(main!.messages[1]!.content).toContain('Allegati (sola lettura');
       expect(main!.tools!.filter((t) => t.name.startsWith('documento_')).map((t) => t.name)).toEqual(['documento_elenco', 'documento_leggi', 'documento_cerca']);
       expect(title!.tools).toBeUndefined();
       expect(title!.messages.at(-1)!.content).toBe('Quanto abbiamo speso per le pulizie?');
@@ -402,7 +402,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         expect(summary!.thinking).toBe(false);
         expect(summary!.messages[0]!.content).toContain('Riassumi in al più 1.500 caratteri');
         expect(summary!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
-        const sys = main!.messages[0]!.content;
+        const sys = main!.messages[1]!.content;
         expect(sys).toContain('Riassunto della conversazione: Riassunto: importo 40.000,00 €.');
         const rest = main!.messages.slice(1).map((m) => m.content).join(' ');
         expect(rest).not.toContain('vecchio-1');
