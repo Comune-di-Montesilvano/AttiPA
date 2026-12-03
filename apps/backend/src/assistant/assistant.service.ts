@@ -33,6 +33,28 @@ export interface ChatOptions {
   edits?: boolean;
 }
 
+/** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
+export const TOOL_RESULTS_BUDGET = 30_000;
+const TRIMMED_HEAD = 800;
+const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
+
+/**
+ * Risultati degli strumenti entro il budget: quelli prima di `keepFrom` (passi già fatti) si accorciano dal più
+ * vecchio; quelli del passo corrente restano interi. Numero, ordine e id dei messaggi invariati.
+ */
+export function trimToolResults(messages: ChatMessage[], keepFrom: number, budget = TOOL_RESULTS_BUDGET): ChatMessage[] {
+  const out = messages.map((m) => ({ ...m }));
+  let total = out.reduce((n, m) => n + (m.role === 'tool' ? m.content.length : 0), 0);
+  for (let i = 0; i < keepFrom && total > budget; i++) {
+    const m = out[i]!;
+    if (m.role !== 'tool' || m.content.length <= TRIMMED_HEAD + TRIMMED_NOTE.length) continue;
+    const short = m.content.slice(0, TRIMMED_HEAD) + TRIMMED_NOTE;
+    total -= m.content.length - short.length;
+    m.content = short;
+  }
+  return out;
+}
+
 /** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
 const family = (tool: string) => {
   const f = tool.split('_')[0]!;
@@ -214,16 +236,20 @@ export class AssistantService {
     const finalNeeded = () =>
       mode === 'auto' && !stepThinking && needsReasoning({ ragiona: Boolean(options.ragiona), atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
 
+    // Primo messaggio del passo corrente: i risultati da lì in poi non si accorciano.
+    let stepStart = messages.length;
+
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages, tools, ...think(stepThinking) });
+        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking) });
         if (res.toolCalls.length === 0) {
           if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
           // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti.
-          const final = await this.llm.chat({ messages, ...think(true) });
+          const final = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(true) });
           return this.done(final.content, steps, modifiche, username);
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
+        stepStart = messages.length;
         for (const call of res.toolCalls) {
           let out;
           if (docTools && call.name.startsWith('documento_')) {
@@ -238,7 +264,7 @@ export class AssistantService {
       }
       // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
       messages.push({ role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' });
-      const last = await this.llm.chat({ messages, ...think(stepThinking || finalNeeded()) });
+      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
       return this.done(last.content, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);

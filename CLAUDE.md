@@ -52,7 +52,16 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   parametri tutti obbligatori, numeri passati come stringa convertiti), più `norme_cerca`,
   `norme_articolo`, `norme_indice` e `norme_elenco` (sezione Norme) e `fonti_vigenti` (sezione Fonti). Strumenti riuniti in `tools/ToolsService`. Errori degli strumenti
   restituiti al modello come testo; al massimo `LLM_MAX_STEPS` chiamate, poi una finale senza
-  strumenti. Al modello al più 100 righe / 15.000 caratteri per risultato, con nota sul taglio.
+  strumenti. Al modello al più 40 righe / 6.000 caratteri per risultato Tinn, con nota sul taglio; in una
+  richiesta al più 30.000 caratteri di risultati (`trimToolResults`: i passi già fatti si accorciano dal più
+  vecchio, il passo corrente resta intero). Commento in testa ai `.sql` breve: va al modello a ogni chiamata.
+  Capitolo di una spesa: `tinn_cerca_capitoli` (radici `TELEVIS|ATTREZZ` su descrizione del capitolo e del PdC).
+- **Ragionamento** (`LLM_THINKING`, `chat_template_kwargs.enable_thinking` di vLLM/Qwen3; sul server dell'ente
+  una domanda breve passa da ≈ 21 s a ≈ 4,5 s senza): `auto` (default) = passi senza ragionamento; la bozza
+  finale si riscrive con ragionamento, senza strumenti, se atto, «Ragiona» dell'operatore (`ragiona` nel POST
+  dei messaggi), norme/fonti usate o strumenti di più famiglie (`needsReasoning`). Atto con documenti
+  modificabili: ragiona a ogni passo (le modifiche si fanno lì), senza chiamata in più. Titolo e riassunto mai.
+  `off` = mai; `server` = parametro non inviato.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
   e nomi degli strumenti, mai domande o risultati.
 - **Conversazioni** (tabelle `conversations`, `conversation_messages`, `conversation_documents`, a cascata):

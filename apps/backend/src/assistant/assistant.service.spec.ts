@@ -12,7 +12,7 @@ import { FontiToolsService } from '../fonti/fonti-tools.service.js';
 import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
-import { AssistantService as Svc, needsReasoning } from './assistant.service.js';
+import { AssistantService as Svc, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -277,5 +277,46 @@ describe('ragionamento quando serve', () => {
     expect(needsReasoning({ ragiona: false, atto: false, tools: ['normattiva_scarica'] })).toBe(true);
     expect(needsReasoning({ ragiona: false, atto: false, tools: ['fonti_vigenti'] })).toBe(true);
     expect(needsReasoning({ ragiona: false, atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
+  });
+});
+
+describe('trimToolResults', () => {
+  const tool = (id: string, n: number) => ({ role: 'tool' as const, toolCallId: id, content: id.repeat(n) });
+  const head = [{ role: 'system' as const, content: 's' }, { role: 'user' as const, content: 'u' }];
+
+  it('sotto il budget: invariato', () => {
+    const m = [...head, tool('a', 100), tool('b', 100)];
+    expect(trimToolResults(m, 3, 1000)).toEqual(m);
+  });
+
+  it('oltre il budget: accorcia i più vecchi, mai quelli del passo corrente; id e ordine invariati', () => {
+    const m = [...head, tool('a', 20_000), tool('b', 8_000), tool('c', 20_000)];
+    const out = trimToolResults(m, 4, 30_000);
+    expect(out.map((x) => (x as { toolCallId?: string }).toolCallId)).toEqual([undefined, undefined, 'a', 'b', 'c']);
+    expect(out[2]!.content).toMatch(/^a{800}… \[risultato accorciato: richiama lo strumento con filtri più stretti\]$/);
+    expect(out[3]!.content).toBe('b'.repeat(8_000));
+    expect(out[4]!.content).toBe('c'.repeat(20_000));
+    expect(m[2]!.content).toBe('a'.repeat(20_000));
+  });
+
+  it('passo corrente da solo oltre il budget: i vecchi accorciati tutti, il corrente intero', () => {
+    const m = [...head, tool('a', 5_000), tool('b', 40_000)];
+    const out = trimToolResults(m, 3, 30_000);
+    expect(out[2]!.content.length).toBeLessThan(900);
+    expect(out[3]!.content.length).toBe(40_000);
+  });
+});
+
+describe('contesto tra i passi', () => {
+  it('i risultati vecchi oltre il budget arrivano accorciati alla chiamata successiva', async () => {
+    const big = { columns: ['T'], rows: Array.from({ length: 40 }, () => ['x'.repeat(140)]), truncated: false };
+    const tinn = fakeTinn({ runQuery: vi.fn().mockResolvedValue(big) });
+    const steps = Array.from({ length: 7 }, (_, i) => call('tinn_storia_capitolo', { CAPITOLO: i }, `c${i}`));
+    const { llm, requests } = fakeLlm([...steps, text('fine')], 8);
+    await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
+    const last = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+    expect(last.reduce((n, c) => n + c.length, 0)).toBeLessThanOrEqual(30_000 + 6_000);
+    expect(last[0]).toContain('risultato accorciato');
+    expect(last.at(-1)).not.toContain('risultato accorciato');
   });
 });
