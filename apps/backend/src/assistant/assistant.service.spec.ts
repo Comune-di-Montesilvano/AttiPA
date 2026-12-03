@@ -392,3 +392,44 @@ describe('chiamata finale con strumenti non usabili', () => {
     expect(res.reply).toBe('bozza');
   });
 });
+
+describe('strumenti in parallelo', () => {
+  it('query Tinn dello stesso passo partono insieme; risultati nell’ordine delle chiamate', async () => {
+    const pending: ((v: unknown) => void)[] = [];
+    const runQuery = vi.fn(() => new Promise((r) => pending.push(r)));
+    const two: ChatResult = { content: '', toolCalls: [
+      { id: 'a', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 1 } },
+      { id: 'b', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 2 } },
+    ] };
+    const { llm, requests } = fakeLlm([two, text('fine')]);
+    const done = new AssistantService(llm, fakeTinn({ runQuery })).chat(ask, 'mrossi', now);
+    await vi.waitFor(() => expect(runQuery).toHaveBeenCalledTimes(2));
+    pending[1]!({ columns: ['X'], rows: [['secondo']], truncated: false });
+    pending[0]!({ columns: ['X'], rows: [['primo']], truncated: false });
+    await done;
+    const tools = requests[1]!.messages.filter((m) => m.role === 'tool');
+    expect(tools.map((m) => (m as { toolCallId: string }).toolCallId)).toEqual(['a', 'b']);
+    expect(tools[0]!.content).toContain('primo');
+  });
+
+  it('con un documento_* nel passo: uno dopo l’altro', async () => {
+    let running = 0;
+    let max = 0;
+    const run = vi.fn(async () => {
+      running++;
+      max = Math.max(max, running);
+      await new Promise((r) => setTimeout(r, 10));
+      running--;
+      return { text: 'ok', step: { tool: 'documento_sostituisci', params: {} } };
+    });
+    const documents = { definitions: [{ name: 'documento_sostituisci', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
+    const two: ChatResult = { content: '', toolCalls: [
+      { id: 'a', name: 'documento_sostituisci', arguments: {} },
+      { id: 'b', name: 'documento_sostituisci', arguments: {} },
+    ] };
+    const { llm } = fakeLlm([two, text('fine')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents, edits: true, atto: true });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(max).toBe(1);
+  });
+});

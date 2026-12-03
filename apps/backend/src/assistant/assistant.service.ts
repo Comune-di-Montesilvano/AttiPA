@@ -265,14 +265,21 @@ export class AssistantService {
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
-        for (const call of res.toolCalls) {
-          let out;
-          if (docTools && call.name.startsWith('documento_')) {
-            out = await docTools.run(call.name, call.arguments, profile);
-            if (out.change) modifiche.push(out.change);
-          } else {
-            out = await this.tools.run(toolset, call.name, call.arguments, profile);
-          }
+        const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
+          docTools && call.name.startsWith('documento_')
+            ? docTools.run(call.name, call.arguments, profile)
+            : this.tools.run(toolset, call.name, call.arguments, profile);
+        // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).
+        let outs: Awaited<ReturnType<typeof runOne>>[];
+        if (res.toolCalls.some((c) => c.name.startsWith('documento_'))) {
+          outs = [];
+          for (const call of res.toolCalls) outs.push(await runOne(call));
+        } else {
+          outs = await Promise.all(res.toolCalls.map(runOne));
+        }
+        for (const [k, call] of res.toolCalls.entries()) {
+          const out = outs[k]!;
+          if (out.change) modifiche.push(out.change);
           steps.push(out.step);
           messages.push({ role: 'tool', toolCallId: call.id, content: out.text });
         }
