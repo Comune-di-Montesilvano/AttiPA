@@ -260,7 +260,7 @@ export class AssistantService {
           if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
           // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
           // (tutto nel ragionamento) resta la bozza.
-          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], ...think(true) });
+          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true) });
           return this.done(final.content.trim() ? final.content : res.content, steps, modifiche, username);
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
@@ -277,9 +277,9 @@ export class AssistantService {
           messages.push({ role: 'tool', toolCallId: call.id, content: out.text });
         }
       }
-      // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
+      // Passi finiti: ultima chiamata con gli strumenti non usabili, il modello risponde con quello che ha.
       messages.push(ANSWER_NOW);
-      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
+      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()) });
       return this.done(last.content, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);

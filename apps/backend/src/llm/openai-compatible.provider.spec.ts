@@ -37,6 +37,19 @@ describe('OpenAiCompatibleProvider', () => {
     expect(bodies[2]).not.toHaveProperty('chat_template_kwargs');
   });
 
+  it("tool_choice 'none' solo se indicato, con gli strumenti presenti", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new OpenAiCompatibleProvider(opts);
+    const tools = [{ name: 't', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }];
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], tools, toolChoice: 'none' });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], tools });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as [string, RequestInit])[1].body as string));
+    expect(bodies[0]).toMatchObject({ tool_choice: 'none' });
+    expect(bodies[0].tools).toHaveLength(1);
+    expect(bodies[1]).not.toHaveProperty('tool_choice');
+  });
+
   it('tool call con argomenti stringa JSON (OpenAI) o oggetto (Ollama)', async () => {
     vi.stubGlobal(
       'fetch',

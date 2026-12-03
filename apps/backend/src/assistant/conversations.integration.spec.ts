@@ -250,7 +250,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(system).toContain('Documenti: nessuno.');
       expect(requests.at(-2)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
       expect(requests.at(-1)).toMatchObject({ thinking: true });
-      expect(requests.at(-1)!.tools).toBeUndefined();
+      expect(requests.at(-1)!.toolChoice).toBe('none');
       const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
       expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([
         ['user', 'Scriviamo la determina'],

@@ -36,6 +36,8 @@ export interface ChatRequest {
   tools?: ToolDefinition[];
   /** Ragionamento del modello (Qwen3 su vLLM): indicato = chiesto o escluso; assente = decide il server. */
   thinking?: boolean;
+  /** 'none': strumenti presenti (inizio della richiesta invariato) ma il modello non può chiamarli. */
+  toolChoice?: 'none';
 }
 
 /** LLM_THINKING: `auto` ragiona quando serve, `off` mai, `server` non invia il parametro. */
