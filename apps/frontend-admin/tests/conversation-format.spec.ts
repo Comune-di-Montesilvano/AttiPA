@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationDocumentInfo, ConversationSummary } from '@attipa/shared-types';
-import { ATTIVITA, TIPI_ATTO, changeLine, chatAttachment, documentLabel, interviewErrors, sortConversations, type InterviewState } from '../src/conversation-format';
+import { ATTIVITA, TIPI_ATTO, attachmentLabel, changeLine, chatAttachment, documentLabel, interviewErrors, sortConversations, type InterviewState } from '../src/conversation-format';
 
 describe('scelte dell\'intervista', () => {
   it('tipi di atto e attività', () => {
@@ -86,6 +86,12 @@ describe('chat', () => {
     const f = { name: 'Verbale del 3 dicembre.pdf', size: 10 } as File;
     expect(chatAttachment(f)).toEqual({ tipo: 'altro', tipoLibero: 'Verbale del 3 dicembre.pdf', azione: 'parere', file: f });
     expect(chatAttachment({ name: 'x'.repeat(90) + '.pdf', size: 1 } as File).tipoLibero).toHaveLength(80);
+  });
+
+  it('attachmentLabel: numero e nome del file, senza tipo né attività', () => {
+    const d = { numero: 2, tipo: 'altro', tipoLibero: 'verbale.pdf', azione: 'parere', formato: 'markdown', nomeFile: 'verbale.pdf', paragrafi: 3, modifiche: 0, revisioneApprovata: false } as const;
+    expect(attachmentLabel(d)).toBe('2. verbale.pdf');
+    expect(attachmentLabel({ ...d, nomeFile: null })).toBe('2. verbale.pdf');
   });
 
   it('interviewErrors: un documento già caricato non chiede il file', () => {

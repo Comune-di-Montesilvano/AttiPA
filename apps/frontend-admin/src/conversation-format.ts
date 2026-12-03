@@ -59,6 +59,9 @@ export const chatAttachment = (file: File): { tipo: 'altro'; tipoLibero: string;
   file,
 });
 
+/** «2. verbale.pdf»: allegato di una chat. */
+export const attachmentLabel = (d: ConversationDocumentInfo): string => `${d.numero}. ${d.nomeFile ?? tipoLabel(d.tipo, d.tipoLibero)}`;
+
 export const tipoLabel = (tipo: TipoAtto, tipoLibero?: string | null): string =>
   tipo === 'altro' ? tipoLibero?.trim() || 'Documento' : (TIPI_ATTO.find((t) => t.value === tipo)?.label ?? tipo);
 

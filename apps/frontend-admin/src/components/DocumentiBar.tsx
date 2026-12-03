@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, FileInput, Group, Paper, Select, Stack, Text, TextInput } from '@mantine/core';
 import type { AttivitaAtto, ConversationDocumentInfo, TipoAtto } from '@attipa/shared-types';
-import { FILE_ACCEPT, MAX_DOCUMENTI, MAX_FILE_BYTES, TIPI_ATTO, documentLabel } from '../conversation-format';
+import { FILE_ACCEPT, MAX_DOCUMENTI, MAX_FILE_BYTES, TIPI_ATTO, attachmentLabel, documentLabel } from '../conversation-format';
 
 export interface DocumentActions {
   download(numero: number): Promise<void>;
@@ -50,7 +50,7 @@ export function DocumentiBar({
         )}
         {documenti.map((d) => (
           <Group key={d.numero} justify="space-between" wrap="wrap" gap="xs">
-            <Text size="sm">{documentLabel(d)}</Text>
+            <Text size="sm">{chat ? attachmentLabel(d) : documentLabel(d)}</Text>
             <Group gap={4}>
               <Button size="compact-xs" variant="light" disabled={busy} onClick={() => void actions.download(d.numero)}>
                 Scarica RTF
