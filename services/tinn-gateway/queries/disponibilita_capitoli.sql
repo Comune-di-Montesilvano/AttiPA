@@ -1,5 +1,5 @@
 -- Disponibilità dei capitoli di spesa in competenza per un anno.
--- Parametri: ANNO (es. 2026), TITOLO (1, 2, ... o % = tutti), SETTORE (01..07 o % = tutti),
+-- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (es. 2026; > ESERCIZIO = pluriennale), TITOLO (1, 2, ... o % = tutti), SETTORE (01..07 o % = tutti),
 --            MINIMO (disponibile minimo, 0 = tutti).
 -- assestato   = PREV_COMP_RES + variazioni GFVASTN1 (regola verificata)
 -- impegnato   = impegni non annullati di competenza (ESERCIZIO = ANNO), IMPORTO + V_VAR_P - V_VAR_N, tutte le SIGLA
@@ -18,7 +18,7 @@ SELECT X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE FROM (
             WHERE P.ESER_PRE_IMP = B.ESERCIZIO AND P.ANNO = B.ANNO AND P.TIPO = 'S'
               AND P.CAPITOLO = B.CAPITOLO AND P.ARTICOLO = B.ARTICOLO AND P.PI_NUMERAZIONE IS NULL), 0) AS PRENOTATO
   FROM GFBIPRN1 B
-  WHERE B.TIPO = 'S' AND B.ESERCIZIO = {ANNO} AND B.ANNO = {ANNO}
+  WHERE B.TIPO = 'S' AND B.ESERCIZIO = {ESERCIZIO} AND B.ANNO = {ANNO}
     AND B.TITOLO LIKE '{TITOLO}' AND TRIM(B.CENTRO_RESP) LIKE '{SETTORE}'
 ) X
 WHERE X.ASSESTATO - X.IMPEGNATO >= {MINIMO} AND X.ASSESTATO <> 0

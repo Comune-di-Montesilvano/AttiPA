@@ -60,7 +60,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   una domanda breve passa da ≈ 21 s a ≈ 4,5 s senza): `auto` (default) = passi senza ragionamento; la bozza
   finale si riscrive con ragionamento, senza strumenti, se atto, norme/fonti usate o strumenti di più famiglie
   (`needsReasoning`); nessun comando dell'operatore: decide solo il backend. Atto con documenti
-  modificabili: ragiona a ogni passo (le modifiche si fanno lì), senza chiamata in più. Titolo e riassunto mai.
+  modificabili e nei giri successivi di una conversazione (senza, il modello ricopiava la risposta precedente e chiedeva
+  conferma invece di cercare): ragiona a ogni passo, senza chiamata in più. Titolo e riassunto mai.
   `off` = mai; `server` = parametro non inviato.
   La risposta riporta gli strumenti usati (`steps`), mostrati all'operatore. Nel log solo utente
   e nomi degli strumenti, mai domande o risultati.
@@ -83,6 +84,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `POST …/:id/messaggi/stream`: stesso giro in SSE (`AssistantStreamEvent`: `passo` con parametri, `testo` a frammenti,
   `ricomincia` quando la bozza mostrata viene scartata, `fine` col messaggio salvato, `errore`); 409/404 prima dello
   stream restano HTTP; header `X-Accel-Buffering: no`. Il frontend usa questa rotta (`sendMessageStream`).
+  Query Tinn di disponibilità (`cerca_capitoli`, `disponibilita_capitoli`): `ESERCIZIO` = bilancio in corso, `ANNO` =
+  anno della spesa (> ESERCIZIO = pluriennale approvato, non la bozza del bilancio successivo).
   Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000) i messaggi più vecchi vanno in un riassunto
   (≤ 1.500 caratteri, senza strumenti, `riassunto_fino_a`) fatto **dopo** la risposta, in background (salvato solo
   se `riassunto_fino_a` è invariato); quel giro manda la storia intera, salvo oltre il doppio del limite.

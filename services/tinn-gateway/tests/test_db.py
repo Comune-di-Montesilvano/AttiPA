@@ -30,7 +30,7 @@ def test_elenco_query_con_parametri():
     queries = {q['name']: q for q in db.list_queries()}
     assert 'disponibilita_capitoli' in queries
     params = {p['name']: p['type'] for p in queries['disponibilita_capitoli']['params']}
-    assert params == {'ANNO': 'number', 'TITOLO': 'string', 'SETTORE': 'string', 'MINIMO': 'number'}
+    assert params == {'ESERCIZIO': 'number', 'ANNO': 'number', 'TITOLO': 'string', 'SETTORE': 'string', 'MINIMO': 'number'}
 
 
 def test_query_pronte_tutte_vincolabili():
@@ -51,4 +51,4 @@ def test_to_json():
 def test_cerca_capitoli_parametri():
     queries = {q['name']: q for q in db.list_queries()}
     params = {p['name']: p['type'] for p in queries['cerca_capitoli']['params']}
-    assert params == {'ANNO': 'number', 'TITOLO': 'string', 'SETTORE': 'string', 'PDC': 'string', 'TESTO': 'string'}
+    assert params == {'ESERCIZIO': 'number', 'ANNO': 'number', 'TITOLO': 'string', 'SETTORE': 'string', 'PDC': 'string', 'TESTO': 'string'}
