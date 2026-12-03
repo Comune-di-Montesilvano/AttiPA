@@ -72,7 +72,7 @@ export class AssistantService {
    * Messaggio dell'operatore in una sua conversazione: salvato, mandato al modello con la storia recente (i più
    * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione.
    */
-  async send(owner: string, convId: string, text: string, now: Date = new Date()): Promise<ConversationMessage> {
+  async send(owner: string, convId: string, text: string, now: Date = new Date(), opts: { ragiona?: boolean } = {}): Promise<ConversationMessage> {
     const conv = await this.conversations.entity(owner, convId);
     // Lucchetto: un invio rimasto appeso (processo caduto) scade dopo 15 minuti.
     const locked = (await this.ds.query(
@@ -109,6 +109,7 @@ export class AssistantService {
           context,
           documents: docs.length ? await this.documents.tools(conv) : null,
           atto: conv.tipo === 'atto',
+          ragiona: opts.ragiona === true,
           edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
         },
       );

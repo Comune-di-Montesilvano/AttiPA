@@ -14,4 +14,9 @@ describe('SendMessageDto', () => {
     expect(valid({ testo: 'x', ruolo: 'system' })).toBe(false);
     expect(valid({})).toBe(false);
   });
+  it('ragiona facoltativo, solo booleano', () => {
+    expect(valid({ testo: 'x', ragiona: true })).toBe(true);
+    expect(valid({ testo: 'x', ragiona: false })).toBe(true);
+    expect(valid({ testo: 'x', ragiona: 'si' })).toBe(false);
+  });
 });

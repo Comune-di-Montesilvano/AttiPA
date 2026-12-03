@@ -376,6 +376,21 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(await titled(c.id)).toBe('Titolo dopo errore');
     });
 
+    it('chat con «Ragiona»: risposta finale ragionata senza strumenti; senza, nessuna chiamata in più', async () => {
+      const c = await chat();
+      await app.get(DataSource).getRepository(Conversation).update(c.id, { titolo: 'Fissato' });
+      replies = [text('bozza'), text('Ragionata.')];
+      const res = await anna(`/assistant/conversazioni/${c.id}/messaggi`, { method: 'POST', body: JSON.stringify({ testo: 'domanda', ragiona: true }) });
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as ConversationMessage).contenuto).toBe('Ragionata.');
+      expect(requests.at(-1)).toMatchObject({ thinking: true });
+      expect(requests.at(-1)!.tools).toBeUndefined();
+      replies = [text('Veloce.')];
+      const n = requests.length;
+      expect((await send(c.id, 'altra')).status).toBe(201);
+      expect(requests.slice(n).map((r) => r.thinking)).toEqual([false]);
+    });
+
     it('atto: nessuna chiamata per il titolo', async () => {
       const c = await create();
       replies = [text('bozza'), text('Ok.')];

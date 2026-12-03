@@ -10,6 +10,6 @@ export class AssistantController {
   /** Messaggio dell'operatore nella sua conversazione → risposta dell'assistente (salvata). */
   @Post('messaggi')
   send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto, @Request() req: { user: JwtOperatorPayload }): Promise<ConversationMessage> {
-    return this.assistant.send(req.user.username, id, dto.testo);
+    return this.assistant.send(req.user.username, id, dto.testo, new Date(), { ragiona: dto.ragiona === true });
   }
 }

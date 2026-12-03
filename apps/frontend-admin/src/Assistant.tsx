@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Switch, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
 import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
 import {
   ApiError,
@@ -87,6 +87,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [interview, setInterview] = useState(false);
   const [input, setInput] = useState('');
+  // «Ragiona»: vale per un messaggio, poi torna spento.
+  const [ragiona, setRagiona] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
@@ -243,7 +245,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], creato: new Date().toISOString() };
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
-      await sendMessage(current.id, text);
+      await sendMessage(current.id, text, ragiona);
+      setRagiona(false);
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? BUSY_409 : errorText(err));
       setInput(text);
@@ -418,6 +421,13 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   <Button type="submit" disabled={busy || !input.trim()}>
                     Invia
                   </Button>
+                  <Switch
+                    label="Ragiona"
+                    title="Risposta più accurata ma più lenta: il modello ragiona prima di rispondere"
+                    checked={ragiona}
+                    disabled={busy}
+                    onChange={(e) => setRagiona(e.currentTarget.checked)}
+                  />
                   {mode === 'chat' && (
                     <>
                       <Button variant="default" disabled={busy} onClick={() => attachInput.current?.click()}>
