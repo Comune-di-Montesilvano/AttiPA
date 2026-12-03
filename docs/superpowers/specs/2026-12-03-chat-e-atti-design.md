@@ -9,14 +9,15 @@ gli atti con l'intervista attuale.
 ## Obiettivi
 
 - **Conversazioni**: «Nuova» apre una casella di testo vuota; la prima domanda crea la conversazione.
-  Zero passaggi prima di scrivere.
+  Zero passaggi prima di scrivere. Si possono allegare file come contesto (sola lettura).
 - **I tuoi atti**: invariato rispetto a oggi (intervista, documenti, revisione con approvazione).
 - **Trasforma in atto**: da una chat si apre l'intervista; i messaggi restano, la conversazione passa
   in «I tuoi atti» con i documenti scelti.
 
 ## Non obiettivi
 
-- Allegati nella chat (rinviati a un lavoro successivo).
+- Modifica dei documenti allegati alla chat: per ora sola lettura. Da riconsiderare per l'uso via MCP
+  con AI cloud.
 - Riduzione del contesto mandato al modello (lavoro successivo, separato).
 
 ## Approcci considerati
@@ -35,13 +36,17 @@ gli atti con l'intervista attuale.
   - `POST /assistant/conversazioni` con `{tipo: 'chat'}` oppure `{intervista}` (= atto, come oggi).
   - `POST /assistant/conversazioni/:id/atto {intervista}`: solo su una chat; la trasforma in atto,
     titolo dai documenti come oggi. Su un atto → 409.
-  - Documenti (`…/documenti*`) su una chat → 409 «aggiungi documenti trasformando la chat in atto».
-- **Titolo della chat** (scelta mia): i primi 60 caratteri della prima domanda, tagliati a parola;
-  rinominabile come oggi.
-- **Prompt**: la chat non ha strumenti `documento_*` né righe dell'intervista; resto invariato
-  (Tinn, norme, fonti).
+  - Documenti su una chat: ammessi, stesse rotte di oggi, azione fissata a `parere` (sola lettura,
+    tipo «altro» col nome del file se non indicato). Con «Trasforma in atto» l'intervista li propone
+    già compilati e assegna loro l'attività scelta.
+- **Titolo della chat** (utente): lo dà il modello dopo la prima risposta, con una chiamata breve
+  senza strumenti (solo la prima domanda, titolo ≤ 60 caratteri). Se la chiamata fallisce: primi 60
+  caratteri della domanda. Rinominabile come oggi; un titolo cambiato dall'operatore non viene più toccato.
+- **Prompt**: la chat ha solo gli strumenti di lettura dei documenti (`documento_elenco|leggi|cerca`)
+  quando ci sono allegati, nessuna riga dell'intervista; resto invariato (Tinn, norme, fonti).
 - **Frontend**: menu «Conversazioni» (`/assistente`) e «I tuoi atti» (`/atti`), stesso componente con
-  la modalità. In chat «Nuova» = casella vuota; il primo invio crea la chat e manda il messaggio.
+  la modalità. In chat «Nuova» = casella vuota con pulsante «Allega»; il primo invio crea la chat e
+  manda il messaggio.
   Pulsante «Trasforma in atto» nella chat aperta → intervista → `…/atto` + caricamento documenti →
   si apre in «I tuoi atti».
 
