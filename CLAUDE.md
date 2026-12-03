@@ -75,9 +75,14 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `POST …/:id/atto {intervista}`: la chat diventa atto, messaggi conservati, i documenti già caricati prendono
   tipo e attività dalle prime voci (meno voci → 400; già atto → 409). `GET/PATCH/DELETE …/:id` (`titolo`, `fissata`, max 20 fissate → 409).
   `POST …/:id/messaggi {testo}` (1–8000): lucchetto `in_corso_dal` (un invio alla volta → 409, scade dopo 15 min),
-  messaggio e risposta salvati con `steps` e `modifiche`; prompt = regole + `interviewLines` (pratica, documenti,
-  fonti da verificare per tipo) + riassunto. Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000)
-  i messaggi più vecchi vanno in un riassunto (≤ 1.500 caratteri, chiamata senza strumenti, `riassunto_fino_a`).
+  messaggio e risposta salvati con `steps` e `modifiche`. **Inizio delle richieste stabile** (il server vLLM riusa
+  l'inizio identico già letto: 21.800 token 15,2 s → 1,4 s, misura 2026-12-03): prompt di sistema uguale per tutte
+  le conversazioni del giorno (data, data del backup Tinn da `info()`, regole), poi un messaggio `user` «Contesto
+  della conversazione» (`interviewLines`/`attachmentLines` + riassunto), poi la storia; chiamate finali con gli
+  stessi strumenti e `tool_choice: "none"`. Strumenti dello stesso passo in parallelo (`documento_*` in fila).
+  Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000) i messaggi più vecchi vanno in un riassunto
+  (≤ 1.500 caratteri, senza strumenti, `riassunto_fino_a`) fatto **dopo** la risposta, in background (salvato solo
+  se `riassunto_fino_a` è invariato); quel giro manda la storia intera, salvo oltre il doppio del limite.
   Conservazione: `app_settings['assistente.conservazione']` `{mesi}` (1–36, default 6; `GET/PUT
   /assistant/impostazioni/conservazione`, PUT admin), cron 03:15 Europe/Rome cancella le non fissate senza attività.
 - **Documenti della conversazione** (`documents.service.ts`): `POST …/:id/documenti` (multipart `file?`, `tipo`,

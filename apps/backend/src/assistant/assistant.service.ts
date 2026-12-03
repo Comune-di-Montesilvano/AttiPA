@@ -121,12 +121,12 @@ export class AssistantService {
 
       const profile = await this.settings.profile();
       const open = await repo.find({ where: { conversazione: conv.id, ordine: MoreThan(conv.riassuntoFinoA) }, order: { ordine: 'ASC' } });
+      // Storia oltre il limite: questo giro la manda intera (il server l'ha già letta nel giro prima), il riassunto si
+      // fa dopo la risposta, in background, e vale dal giro successivo.
+      // Oltre il doppio del limite (riassunti falliti) solo i recenti, come prima: la storia non cresce senza fine.
       const { toSummarize, recent } = historyWindow(open, conv.riassuntoFinoA, profile.historyChars);
-      if (toSummarize.length) {
-        conv.riassunto = await this.summarize(conv.riassunto, toSummarize);
-        conv.riassuntoFinoA = toSummarize.at(-1)!.ordine;
-        await this.ds.getRepository(Conversation).update(conv.id, { riassunto: conv.riassunto, riassuntoFinoA: conv.riassuntoFinoA });
-      }
+      const openChars = open.reduce((n, m) => n + m.contenuto.length, 0);
+      const history = toSummarize.length && openChars > 2 * profile.historyChars ? recent : open;
 
       const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
       const infos = docs.map(documentInfo);
@@ -134,7 +134,7 @@ export class AssistantService {
         .filter(Boolean)
         .join('\n\n');
       const out = await this.chat(
-        recent.map((m) => ({ role: m.ruolo, content: m.contenuto })),
+        history.map((m) => ({ role: m.ruolo, content: m.contenuto })),
         owner,
         now,
         {
@@ -158,6 +158,7 @@ export class AssistantService {
       // Titolo in background: la risposta non aspetta una seconda generazione. Ritenta finché è quello provvisorio
       // (un primo invio fallito non lascia la chat senza nome).
       if (conv.tipo === 'chat' && conv.titolo === CHAT_TITLE_PLACEHOLDER) void this.nameChat(conv.id).catch(() => undefined);
+      if (toSummarize.length) void this.summarizeLater(conv.id, conv.riassunto, conv.riassuntoFinoA, toSummarize);
       await this.conversations.touch(conv.id);
       const saved = await repo.findOneByOrFail({ id: reply.id });
       return {
@@ -205,6 +206,21 @@ export class AssistantService {
     if (!title) title = fallbackTitle(question) || CHAT_TITLE_PLACEHOLDER;
     await this.ds.getRepository(Conversation).update({ id, titolo: CHAT_TITLE_PLACEHOLDER }, { titolo: title });
     this.logger.log(`titolo chat ${generated ? 'generato' : 'di riserva'}`);
+  }
+
+  /**
+   * Riassunto in background dopo la risposta. Salvato solo se nel frattempo nessun altro giro ha già riassunto
+   * (riassunto_fino_a invariato). Errori solo nel log, senza testo.
+   */
+  private async summarizeLater(id: string, previous: string | null, fromOrdine: number, messages: ConversationMessageRow[]): Promise<void> {
+    try {
+      const riassunto = await this.summarize(previous, messages);
+      await this.ds
+        .getRepository(Conversation)
+        .update({ id, riassuntoFinoA: fromOrdine }, { riassunto, riassuntoFinoA: messages.at(-1)!.ordine });
+    } catch {
+      this.logger.warn('riassunto della conversazione non riuscito');
+    }
   }
 
   /** Riassunto dei messaggi che escono dal contesto, a partire dal riassunto precedente. Senza strumenti. */
