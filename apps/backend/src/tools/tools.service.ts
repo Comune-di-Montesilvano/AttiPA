@@ -28,6 +28,11 @@ export class ToolsService {
     return { tinnAvailable: tinn.available, tools: [...tinn.tools, ...NORME_TOOLS, ...FONTI_TOOLS], tinn };
   }
 
+  /** Data del backup Tinn in uso («27/11/2026 04:01», ora del file), null se il gateway non risponde. */
+  backupDate(): Promise<string | null> {
+    return this.tinn.backupDate();
+  }
+
   /** `profile`: quanto testo delle norme mandare al modello (assistente o token MCP). */
   run(toolset: Toolset, name: string, args: Record<string, unknown>, profile: ContextProfile = DEFAULT_CONTEXT_PROFILE): Promise<ToolOutcome> {
     if (name.startsWith(NORME_PREFIX) || name === NORMATTIVA_SCARICA) return this.norme.run(name, args, profile);

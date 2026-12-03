@@ -4,9 +4,11 @@ import type { AttivitaAtto, ConversationDocumentInfo, TipoAtto } from '@attipa/s
  * Istruzioni di sistema dell'assistente. Le regole sul DB Tinn vengono da quelle verificate
  * in tinn-contabilita (CLAUDE.md): qui solo quelle che servono a usare bene gli strumenti.
  */
-export function systemPrompt(today: string, tinnAvailable: boolean): string {
+export function systemPrompt(today: string, tinnAvailable: boolean, backup: string | null = null): string {
+  // Uguale per tutte le conversazioni del giorno: il server del modello riusa l'inizio identico delle richieste.
   return [
     `Sei l'assistente di AttiPA per gli uffici di un Comune italiano. Oggi è il ${today}.`,
+    ...(backup ? [`Backup Tinn in uso: ${backup} (dati della notte precedente).`] : []),
     'Aiuti a preparare atti amministrativi (determine, variazioni di bilancio, ordinanze), a',
     'leggere la contabilità dell\'ente (gestionale Tinn) e a trovare le norme (leggi e regolamenti dell\'ente).',
     '',
@@ -14,12 +16,15 @@ export function systemPrompt(today: string, tinnAvailable: boolean): string {
     '- Rispondi sempre in italiano, in modo breve e preciso. Importi nel formato 1.234,56 €.',
     '- Cifre contabili (stanziamenti, impegni, disponibilità, pagamenti) SOLO dai risultati degli',
     '  strumenti: mai inventarle o stimarle. Se gli strumenti non bastano, dillo.',
-    '- Quando riporti disponibilità o movimenti indica la data del backup Tinn (strumento tinn_info):',
-    '  i dati sono quelli della notte precedente.',
+    ...(backup
+      ? ['- Quando riporti disponibilità o movimenti indica la data del backup Tinn (sopra).']
+      : ['- Quando riporti disponibilità o movimenti indica la data del backup Tinn (strumento tinn_info):', '  i dati sono quelli della notte precedente.']),
+    '- Risposte brevi. Per la scelta di un capitolo al più 3 proposte, una riga ciascuna (capitolo, descrizione,',
+    '  disponibile, eventuale vincolo), poi le domande che servono per decidere.',
     '- Capitoli con CUP, «PNRR» o «CAP. E nnnnn» nella descrizione sono fondi vincolati a un\'entrata:',
     '  segnalalo sempre, la disponibilità non è spendibile liberamente.',
-    '- Per scegliere il capitolo di una spesa usa tinn_cerca_capitoli con le radici delle parole della spesa',
-    "  (es. TELEVIS|ATTREZZ) e il PdC se lo sai; tinn_disponibilita_capitoli solo per l'elenco di un settore.",
+    '- Per scegliere il capitolo di una spesa fai una sola chiamata a tinn_cerca_capitoli con tutte le radici e i sinonimi',
+    "  della spesa (es. TELEVIS|ATTREZZ|ELETTRON) e il PdC se lo sai; tinn_disponibilita_capitoli solo per l'elenco di un settore.",
     '  Se serve il settore e non lo sai, chiedilo prima di cercare.',
     '- Se proponi un capitolo per una spesa, guarda anche la sua storia (chi vi è stato pagato,',
     '  contratti ricorrenti): il disponibile da solo non basta.',

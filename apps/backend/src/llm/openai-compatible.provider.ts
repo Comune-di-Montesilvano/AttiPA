@@ -165,6 +165,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       ...(req.tools?.length
         ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }
         : {}),
+      ...(req.tools?.length && req.toolChoice ? { tool_choice: req.toolChoice } : {}),
     };
     const signal = AbortSignal.timeout(this.opts.timeoutMs);
     const res = await this.request('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, signal);

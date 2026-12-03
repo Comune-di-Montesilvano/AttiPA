@@ -26,6 +26,16 @@ export interface ToolOutcome {
 export class TinnToolsService {
   constructor(private readonly tinn: TinnService) {}
 
+  async backupDate(): Promise<string | null> {
+    try {
+      const { backupDate } = await this.tinn.info();
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(backupDate ?? '');
+      return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : null;
+    } catch {
+      return null;
+    }
+  }
+
   async toolset(): Promise<TinnToolset> {
     try {
       const queries = await this.tinn.listQueries();

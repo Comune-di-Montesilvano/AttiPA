@@ -133,12 +133,12 @@ describe('AssistantService', () => {
     expect(res.reply).toBe('Non riesco a leggere il dato.');
   });
 
-  it('passi esauriti: chiamata finale senza strumenti', async () => {
+  it('passi esauriti: chiamata finale con gli strumenti non usabili', async () => {
     const { llm, requests } = fakeLlm([call('tinn_info', {}), call('tinn_info', {}), text('Riepilogo')], 2);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'u', now);
     expect(res.reply).toBe('Riepilogo');
     expect(requests).toHaveLength(3);
-    expect(requests[2]!.tools).toBeUndefined();
+    expect(requests[2]!.toolChoice).toBe('none');
     expect(requests[2]!.messages.at(-1)).toMatchObject({ role: 'user', content: expect.stringContaining('Rispondi ora') });
   });
 
@@ -232,7 +232,9 @@ describe('ragionamento quando serve', () => {
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
     expect(res.reply).toBe('Risposta ragionata');
     expect(thinkingOf(requests)).toEqual([false, false, true]);
-    expect(requests[2]!.tools).toBeUndefined();
+    // Stessi strumenti dei passi (inizio della richiesta invariato), ma non usabili.
+    expect(requests[2]!.tools).toEqual(requests[1]!.tools);
+    expect(requests[2]!.toolChoice).toBe('none');
     expect(requests[2]!.messages.map((m) => m.content)).not.toContain('bozza');
   });
 
@@ -343,5 +345,107 @@ describe('contesto tra i passi', () => {
     expect(last.reduce((n, c) => n + c.length, 0)).toBeLessThanOrEqual(30_000 + 6_000);
     expect(last[0]).toContain('risultato accorciato');
     expect(last.at(-1)).not.toContain('risultato accorciato');
+  });
+});
+
+describe('inizio delle richieste stabile', () => {
+  it('prompt di sistema uguale tra conversazioni; il contesto è un messaggio a parte subito dopo', async () => {
+    const a = fakeLlm([text('ok')]);
+    const b = fakeLlm([text('ok')]);
+    await new AssistantService(a.llm, fakeTinn()).chat(ask, 'mrossi', now, { context: 'Pratica: Determina.' });
+    await new AssistantService(b.llm, fakeTinn()).chat(ask, 'mrossi', now, { context: 'Allegati: 1. verbale.pdf.' });
+    expect(a.requests[0]!.messages[0]).toEqual(b.requests[0]!.messages[0]);
+    expect(a.requests[0]!.messages[1]).toEqual({ role: 'user', content: 'Contesto della conversazione (non è una domanda):\nPratica: Determina.' });
+    expect(a.requests[0]!.messages[2]).toEqual(ask[0]);
+  });
+
+  it('data del backup nel prompt; senza gateway resta la regola su tinn_info', async () => {
+    const ok = fakeLlm([text('ok')]);
+    await new AssistantService(ok.llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(ok.requests[0]!.messages[0]!.content).toContain('Backup Tinn in uso: 27/11/2026 04:01');
+    const down = fakeLlm([text('ok')]);
+    await new AssistantService(down.llm, fakeTinn({ info: vi.fn().mockRejectedValue(new Error('giù')) })).chat(ask, 'mrossi', now);
+    expect(down.requests[0]!.messages[0]!.content).not.toContain('Backup Tinn in uso');
+    expect(down.requests[0]!.messages[0]!.content).toContain('tinn_info');
+  });
+
+  it('regole: una sola ricerca di capitoli, al più 3 proposte', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain('una sola chiamata');
+    expect(system).toContain('al più 3 proposte');
+  });
+});
+
+describe('chiamata finale con strumenti non usabili', () => {
+  it('passi finiti: stessi strumenti, tool_choice none', async () => {
+    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('Fine')], 1);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(requests[1]!.toolChoice).toBe('none');
+  });
+
+  it('strumenti chiesti lo stesso nella chiamata finale: risposta mai vuota', async () => {
+    const { llm } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('bozza'), call('tinn_info', {})], 6);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(res.reply).toBe('bozza');
+  });
+});
+
+describe('strumenti in parallelo', () => {
+  it('query Tinn dello stesso passo partono insieme; risultati nell’ordine delle chiamate', async () => {
+    const pending: ((v: unknown) => void)[] = [];
+    const runQuery = vi.fn(() => new Promise((r) => pending.push(r)));
+    const two: ChatResult = { content: '', toolCalls: [
+      { id: 'a', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 1 } },
+      { id: 'b', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 2 } },
+    ] };
+    const { llm, requests } = fakeLlm([two, text('fine')]);
+    const done = new AssistantService(llm, fakeTinn({ runQuery })).chat(ask, 'mrossi', now);
+    await vi.waitFor(() => expect(runQuery).toHaveBeenCalledTimes(2));
+    pending[1]!({ columns: ['X'], rows: [['secondo']], truncated: false });
+    pending[0]!({ columns: ['X'], rows: [['primo']], truncated: false });
+    await done;
+    const tools = requests[1]!.messages.filter((m) => m.role === 'tool');
+    expect(tools.map((m) => (m as { toolCallId: string }).toolCallId)).toEqual(['a', 'b']);
+    expect(tools[0]!.content).toContain('primo');
+  });
+
+  it('con un documento_* nel passo: uno dopo l’altro', async () => {
+    let running = 0;
+    let max = 0;
+    const run = vi.fn(async () => {
+      running++;
+      max = Math.max(max, running);
+      await new Promise((r) => setTimeout(r, 10));
+      running--;
+      return { text: 'ok', step: { tool: 'documento_sostituisci', params: {} } };
+    });
+    const documents = { definitions: [{ name: 'documento_sostituisci', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
+    const two: ChatResult = { content: '', toolCalls: [
+      { id: 'a', name: 'documento_sostituisci', arguments: {} },
+      { id: 'b', name: 'documento_sostituisci', arguments: {} },
+    ] };
+    const { llm } = fakeLlm([two, text('fine')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents, edits: true, atto: true });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(max).toBe(1);
+  });
+});
+
+describe('chiamata finale che vorrebbe ancora strumenti', () => {
+  it('tool call come testo grezzo: tolta, resta la bozza', async () => {
+    const raw = text('<tool_call>{"name": "tinn_info", "arguments": {}}</tool_call>');
+    const { llm } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('bozza'), raw]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(res.reply).toBe('bozza');
+  });
+
+  it('passi finiti e risposta vuota (vLLM con tool_choice none): una chiamata senza strumenti', async () => {
+    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text(''), text('Risposta')], 1);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Risposta');
+    expect(requests[2]!.tools).toBeUndefined();
   });
 });

@@ -21,7 +21,7 @@ const SUMMARY_PROMPT =
   'Riassumi in al più 1.500 caratteri i fatti utili alla pratica (dati, decisioni, documenti). Solo il riassunto, in italiano.';
 
 export interface ChatOptions {
-  /** Righe aggiunte al prompt di sistema (intervista, riassunto). */
+  /** Contesto della conversazione (intervista o allegati, riassunto): messaggio a parte dopo il prompt di sistema. */
   context?: string;
   /** Strumenti documento_* della conversazione. */
   documents?: DocumentToolset | null;
@@ -35,6 +35,9 @@ export interface ChatOptions {
 export const TOOL_RESULTS_BUDGET = 30_000;
 const TRIMMED_HEAD = 800;
 const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
+
+/** Testo della risposta senza tool call scritte come testo (`<tool_call>…`), che alcuni server lasciano nel contenuto. */
+const visible = (content: string) => content.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, '').trim();
 
 const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
 
@@ -121,12 +124,12 @@ export class AssistantService {
 
       const profile = await this.settings.profile();
       const open = await repo.find({ where: { conversazione: conv.id, ordine: MoreThan(conv.riassuntoFinoA) }, order: { ordine: 'ASC' } });
+      // Storia oltre il limite: questo giro la manda intera (il server l'ha già letta nel giro prima), il riassunto si
+      // fa dopo la risposta, in background, e vale dal giro successivo.
+      // Oltre il doppio del limite (riassunti falliti) solo i recenti, come prima: la storia non cresce senza fine.
       const { toSummarize, recent } = historyWindow(open, conv.riassuntoFinoA, profile.historyChars);
-      if (toSummarize.length) {
-        conv.riassunto = await this.summarize(conv.riassunto, toSummarize);
-        conv.riassuntoFinoA = toSummarize.at(-1)!.ordine;
-        await this.ds.getRepository(Conversation).update(conv.id, { riassunto: conv.riassunto, riassuntoFinoA: conv.riassuntoFinoA });
-      }
+      const openChars = open.reduce((n, m) => n + m.contenuto.length, 0);
+      const history = toSummarize.length && openChars > 2 * profile.historyChars ? recent : open;
 
       const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
       const infos = docs.map(documentInfo);
@@ -134,7 +137,7 @@ export class AssistantService {
         .filter(Boolean)
         .join('\n\n');
       const out = await this.chat(
-        recent.map((m) => ({ role: m.ruolo, content: m.contenuto })),
+        history.map((m) => ({ role: m.ruolo, content: m.contenuto })),
         owner,
         now,
         {
@@ -158,6 +161,7 @@ export class AssistantService {
       // Titolo in background: la risposta non aspetta una seconda generazione. Ritenta finché è quello provvisorio
       // (un primo invio fallito non lascia la chat senza nome).
       if (conv.tipo === 'chat' && conv.titolo === CHAT_TITLE_PLACEHOLDER) void this.nameChat(conv.id).catch(() => undefined);
+      if (toSummarize.length) void this.summarizeLater(conv.id, conv.riassunto, conv.riassuntoFinoA, toSummarize);
       await this.conversations.touch(conv.id);
       const saved = await repo.findOneByOrFail({ id: reply.id });
       return {
@@ -207,6 +211,21 @@ export class AssistantService {
     this.logger.log(`titolo chat ${generated ? 'generato' : 'di riserva'}`);
   }
 
+  /**
+   * Riassunto in background dopo la risposta. Salvato solo se nel frattempo nessun altro giro ha già riassunto
+   * (riassunto_fino_a invariato). Errori solo nel log, senza testo.
+   */
+  private async summarizeLater(id: string, previous: string | null, fromOrdine: number, messages: ConversationMessageRow[]): Promise<void> {
+    try {
+      const riassunto = await this.summarize(previous, messages);
+      await this.ds
+        .getRepository(Conversation)
+        .update({ id, riassuntoFinoA: fromOrdine }, { riassunto, riassuntoFinoA: messages.at(-1)!.ordine });
+    } catch {
+      this.logger.warn('riassunto della conversazione non riuscito');
+    }
+  }
+
   /** Riassunto dei messaggi che escono dal contesto, a partire dal riassunto precedente. Senza strumenti. */
   private async summarize(previous: string | null, messages: ConversationMessageRow[]): Promise<string> {
     const transcript = messages.map((m) => `${m.ruolo === 'user' ? 'Operatore' : 'Assistente'}: ${m.contenuto}`).join('\n\n');
@@ -230,10 +249,15 @@ export class AssistantService {
    * restituisce i risultati, finché il modello risponde in testo o finiscono i passi.
    */
   async chat(history: AssistantMessage[], username: string, now: Date = new Date(), options: ChatOptions = {}): Promise<ChatOutcome> {
-    const [toolset, profile] = await Promise.all([this.tools.toolset(), this.settings.profile()]);
+    const [toolset, profile, backup] = await Promise.all([this.tools.toolset(), this.settings.profile(), this.tools.backupDate()]);
     const today = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Rome' });
-    const system = [systemPrompt(today, toolset.tinnAvailable), options.context ?? ''].filter(Boolean).join('\n\n');
-    const messages: ChatMessage[] = [{ role: 'system', content: system }, ...history];
+    // Prompt di sistema uguale per tutte le conversazioni del giorno; il contesto della conversazione dopo, a parte:
+    // il server del modello riusa l'inizio identico delle richieste (prompt + strumenti).
+    const messages: ChatMessage[] = [
+      { role: 'system', content: systemPrompt(today, toolset.tinnAvailable, backup) },
+      ...(options.context ? [{ role: 'user' as const, content: `Contesto della conversazione (non è una domanda):\n${options.context}` }] : []),
+      ...history,
+    ];
     const docTools = options.documents ?? null;
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
     const steps: AssistantStep[] = [];
@@ -255,27 +279,41 @@ export class AssistantService {
           if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
           // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
           // (tutto nel ragionamento) resta la bozza.
-          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], ...think(true) });
-          return this.done(final.content.trim() ? final.content : res.content, steps, modifiche, username);
+          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true) });
+          return this.done(visible(final.content) || res.content, steps, modifiche, username);
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
-        for (const call of res.toolCalls) {
-          let out;
-          if (docTools && call.name.startsWith('documento_')) {
-            out = await docTools.run(call.name, call.arguments, profile);
-            if (out.change) modifiche.push(out.change);
-          } else {
-            out = await this.tools.run(toolset, call.name, call.arguments, profile);
-          }
+        const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
+          docTools && call.name.startsWith('documento_')
+            ? docTools.run(call.name, call.arguments, profile)
+            : this.tools.run(toolset, call.name, call.arguments, profile);
+        // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).
+        let outs: Awaited<ReturnType<typeof runOne>>[];
+        if (res.toolCalls.some((c) => c.name.startsWith('documento_'))) {
+          outs = [];
+          for (const call of res.toolCalls) outs.push(await runOne(call));
+        } else {
+          outs = await Promise.all(res.toolCalls.map(runOne));
+        }
+        for (const [k, call] of res.toolCalls.entries()) {
+          const out = outs[k]!;
+          if (out.change) modifiche.push(out.change);
           steps.push(out.step);
           messages.push({ role: 'tool', toolCallId: call.id, content: out.text });
         }
       }
-      // Passi finiti: ultima chiamata senza strumenti, il modello risponde con quello che ha.
+      // Passi finiti: ultima chiamata con gli strumenti non usabili, il modello risponde con quello che ha.
       messages.push(ANSWER_NOW);
-      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
-      return this.done(last.content, steps, modifiche, username);
+      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()) });
+      let reply = visible(last.content);
+      if (!reply) {
+        // Il modello voleva altri strumenti (vLLM con tool_choice none restituisce testo vuoto): ultima chiamata
+        // senza strumenti, l'inizio della richiesta cambia ma succede di rado.
+        const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
+        reply = visible(plain.content);
+      }
+      return this.done(reply, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;

@@ -245,12 +245,12 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const m = (await res.json()) as ConversationMessage;
       expect(m).toMatchObject({ ruolo: 'assistant', contenuto: 'Servono oggetto e importo.', modifiche: [] });
       expect(m.steps.map((s) => s.tool)).toEqual(['norme_elenco']);
-      const system = requests.at(-1)!.messages[0]!.content;
+      const system = requests.at(-1)!.messages[1]!.content;
       expect(system).toContain('Pratica: Determina + Capitolato.');
       expect(system).toContain('Documenti: nessuno.');
       expect(requests.at(-2)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
       expect(requests.at(-1)).toMatchObject({ thinking: true });
-      expect(requests.at(-1)!.tools).toBeUndefined();
+      expect(requests.at(-1)!.toolChoice).toBe('none');
       const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
       expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([
         ['user', 'Scriviamo la determina'],
@@ -331,8 +331,8 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const before = requests.length;
       expect((await send(c.id, 'Quanto abbiamo speso per le pulizie?')).status).toBe(201);
       const [main, title] = requests.slice(before);
-      expect(main!.messages[0]!.content).not.toContain('Pratica:');
-      expect(main!.messages[0]!.content).toContain('Allegati (sola lettura');
+      expect(main!.messages[1]!.content).not.toContain('Pratica:');
+      expect(main!.messages[1]!.content).toContain('Allegati (sola lettura');
       expect(main!.tools!.filter((t) => t.name.startsWith('documento_')).map((t) => t.name)).toEqual(['documento_elenco', 'documento_leggi', 'documento_cerca']);
       expect(title!.tools).toBeUndefined();
       expect(title!.messages.at(-1)!.content).toBe('Quanto abbiamo speso per le pulizie?');
@@ -385,31 +385,82 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Determina + Capitolato');
     });
 
-    it('conversazione lunga col profilo piccolo: riassunto senza strumenti, poi solo i recenti', async () => {
+    const longConversation = async () => {
       const c = await create();
-      const ds = app.get(DataSource);
-      const repo = ds.getRepository(ConversationMessageRow);
+      const repo = app.get(DataSource).getRepository(ConversationMessageRow);
       for (let i = 1; i <= 6; i++) {
         await repo.insert({ id: randomUUID(), conversazione: c.id, ordine: i, ruolo: i % 2 ? 'user' : 'assistant', contenuto: `vecchio-${i} ` + 'x'.repeat(2500) });
       }
+      return c;
+    };
+    const savedSummary = async (id: string) => {
+      const repo = app.get(DataSource).getRepository(Conversation);
+      for (let i = 0; i < 50 && !(await repo.findOneByOrFail({ id })).riassunto; i++) await new Promise((r) => setTimeout(r, 50));
+      return repo.findOneByOrFail({ id });
+    };
+
+    it('conversazione lunga col profilo piccolo: risposta prima, riassunto dopo in background, poi solo i recenti', async () => {
+      const c = await longConversation();
       await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
       try {
-        replies = [text('Riassunto: importo 40.000,00 €.'), text('bozza'), text('Ok.')];
+        replies = [text('bozza'), text('Ok.'), text('Riassunto: importo 40.000,00 €.')];
         const before = requests.length;
         expect((await send(c.id, 'continuiamo')).status).toBe(201);
-        const [summary, main] = requests.slice(before);
+        const row = await savedSummary(c.id);
+        expect(row.riassunto).toBe('Riassunto: importo 40.000,00 €.');
+        expect(row.riassuntoFinoA).toBeGreaterThan(0);
+        const [main, , summary] = requests.slice(before);
+        // Il giro che innesca il riassunto manda la storia intera (il server l'ha già letta nel giro prima).
+        expect(main!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
         expect(summary!.tools).toBeUndefined();
         expect(summary!.thinking).toBe(false);
         expect(summary!.messages[0]!.content).toContain('Riassumi in al più 1.500 caratteri');
         expect(summary!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
-        const sys = main!.messages[0]!.content;
-        expect(sys).toContain('Riassunto della conversazione: Riassunto: importo 40.000,00 €.');
-        const rest = main!.messages.slice(1).map((m) => m.content).join(' ');
-        expect(rest).not.toContain('vecchio-1');
-        expect(rest).toContain('continuiamo');
-        const row = await ds.getRepository(Conversation).findOneByOrFail({ id: c.id });
-        expect(row.riassuntoFinoA).toBeGreaterThan(0);
-        expect(row.riassunto).toBe('Riassunto: importo 40.000,00 €.');
+
+        replies = [text('bozza'), text('Ok.')];
+        const next = requests.length;
+        expect((await send(c.id, 'ancora')).status).toBe(201);
+        const second = requests[next]!;
+        expect(second.messages[1]!.content).toContain('Riassunto della conversazione: Riassunto: importo 40.000,00 €.');
+        expect(second.messages.map((m) => m.content).join(' ')).not.toContain('vecchio-1');
+      } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    it('storia oltre il doppio del limite (riassunti falliti): solo i recenti', async () => {
+      const c = await create();
+      const repo = app.get(DataSource).getRepository(ConversationMessageRow);
+      for (let i = 1; i <= 8; i++) {
+        await repo.insert({ id: randomUUID(), conversazione: c.id, ordine: i, ruolo: i % 2 ? 'user' : 'assistant', contenuto: `vecchio-${i} ` + 'x'.repeat(2500) });
+      }
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      try {
+        replies = [text('bozza'), text('Ok.')];
+        const before = requests.length;
+        expect((await send(c.id, 'continuiamo')).status).toBe(201);
+        const all = requests[before]!.messages.map((m) => m.content).join(' ');
+        expect(all).not.toContain('vecchio-1 ');
+        expect(all).toContain('continuiamo');
+        await new Promise((r) => setTimeout(r, 200));
+      } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    it('riassunto in background superato da un altro: non sovrascrive', async () => {
+      const c = await longConversation();
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      try {
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        replies = [text('bozza'), text('Ok.'), async () => (await gate, { content: 'Vecchio riassunto', toolCalls: [] })];
+        expect((await send(c.id, 'continuiamo')).status).toBe(201);
+        const repo = app.get(DataSource).getRepository(Conversation);
+        await repo.update(c.id, { riassunto: 'Più recente', riassuntoFinoA: 7 });
+        release();
+        await new Promise((r) => setTimeout(r, 300));
+        expect(await repo.findOneByOrFail({ id: c.id })).toMatchObject({ riassunto: 'Più recente', riassuntoFinoA: 7 });
       } finally {
         await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
       }
