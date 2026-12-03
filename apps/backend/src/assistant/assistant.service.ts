@@ -96,7 +96,9 @@ export class AssistantService {
         modifiche: out.modifiche,
       });
       await repo.save(reply);
-      if (conv.tipo === 'chat' && ordine === 1) await this.nameChat(conv.id, text);
+      // Titolo in background: la risposta non aspetta una seconda generazione. Ritenta finché è quello provvisorio
+      // (un primo invio fallito non lascia la chat senza nome).
+      if (conv.tipo === 'chat' && conv.titolo === CHAT_TITLE_PLACEHOLDER) void this.nameChat(conv.id).catch(() => undefined);
       await this.conversations.touch(conv.id);
       const saved = await repo.findOneByOrFail({ id: reply.id });
       return {
@@ -115,8 +117,13 @@ export class AssistantService {
     }
   }
 
-  /** Titolo di una chat dalla prima domanda, mai sopra un titolo dato dall'operatore. Gli errori non fanno fallire l'invio. */
-  private async nameChat(id: string, question: string): Promise<void> {
+  /** Titolo di una chat dalla sua prima domanda, mai sopra un titolo dato dall'operatore. Gli errori non fanno fallire l'invio. */
+  private async nameChat(id: string): Promise<void> {
+    const first = await this.ds
+      .getRepository(ConversationMessageRow)
+      .findOne({ where: { conversazione: id, ruolo: 'user' }, order: { ordine: 'ASC' } });
+    if (!first) return;
+    const question = first.contenuto;
     let title = '';
     try {
       const res = await this.llm.chat({

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
 import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
 import {
@@ -25,7 +25,7 @@ import {
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { FILE_ACCEPT, MAX_FILE_BYTES, changeLine, chatAttachment, sortConversations, tipoLabel } from './conversation-format';
+import { FILE_ACCEPT, MAX_FILE_BYTES, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
 
@@ -79,6 +79,7 @@ const LABELS: Record<TipoConversazione, { title: string; list: string; empty: st
 export function Assistant({ mode }: { mode: TipoConversazione }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const location = useLocation();
   const [converting, setConverting] = useState(false);
   const attachInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<LlmStatus | null>(null);
@@ -112,7 +113,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       .catch(() => setStatus(null));
     const wanted = params.get('c');
     void reloadList().then((l) => {
-      if (wanted && l.some((c) => c.id === wanted)) void open(wanted);
+      if (wanted && l.some((c) => c.id === wanted)) {
+        // Note di una trasformazione in atto (documenti non caricati), passate con la navigazione.
+        const carried = (location.state as { notes?: string[] } | null)?.notes ?? [];
+        void open(wanted).then(() => setNotes(carried));
+      }
       else if (mode === 'atto' && l.length === 0) setInterview(true);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -167,14 +172,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     setBusy(true);
     setError(null);
     try {
-      await convertToAct(detail.id, {
-        azione: r.azione,
-        documenti: r.documenti.map((d) => (d.tipo === 'altro' ? { tipo: d.tipo, tipoLibero: d.tipoLibero } : { tipo: d.tipo })),
-      });
-      for (const d of r.documenti.filter((x) => !x.uploaded)) {
-        await addDocument(detail.id, { tipo: d.tipo, ...(d.tipo === 'altro' ? { tipoLibero: d.tipoLibero } : {}), azione: r.azione, file: d.file });
-      }
-      void navigate(`/atti?c=${detail.id}`);
+      const notes = await convertChat(detail.id, r, { convertToAct, addDocument: (id, d) => addDocument(id, d) });
+      void navigate(`/atti?c=${detail.id}`, { state: { notes } });
     } catch (e) {
       setError(errorText(e));
     } finally {

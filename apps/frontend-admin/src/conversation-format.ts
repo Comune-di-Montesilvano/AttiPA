@@ -1,4 +1,4 @@
-import type { AttivitaAtto, ConversationDocumentInfo, ConversationSummary, DocumentChange, TipoAtto } from '@attipa/shared-types';
+import type { AttivitaAtto, ConversationDocumentInfo, Intervista, ConversationSummary, DocumentChange, TipoAtto } from '@attipa/shared-types';
 
 export const TIPI_ATTO: { value: TipoAtto; label: string }[] = [
   { value: 'determina', label: 'Determina' },
@@ -79,4 +79,37 @@ export const changeLine = (c: DocumentChange): string => `Doc ${c.documento} §$
 /** Fissate prima, poi le più recenti. */
 export function sortConversations(list: ConversationSummary[]): ConversationSummary[] {
   return [...list].sort((a, b) => Number(b.fissata) - Number(a.fissata) || b.ultimaAttivita.localeCompare(a.ultimaAttivita));
+}
+
+export interface ConvertInput {
+  azione: AttivitaAtto;
+  documenti: { tipo: TipoAtto; tipoLibero: string; file: File | null; uploaded: boolean }[];
+}
+
+/**
+ * Trasforma una chat in atto, poi carica i documenti nuovi dell'intervista. Se la trasformazione riesce, un
+ * caricamento fallito non la annulla: torna come nota da mostrare nell'atto.
+ */
+export async function convertChat(
+  id: string,
+  r: ConvertInput,
+  api: {
+    convertToAct: (id: string, i: Intervista) => Promise<unknown>;
+    addDocument: (id: string, d: { tipo: TipoAtto; tipoLibero?: string; azione: AttivitaAtto; file: File | null }) => Promise<unknown>;
+  },
+): Promise<string[]> {
+  await api.convertToAct(id, {
+    azione: r.azione,
+    documenti: r.documenti.map((d) => (d.tipo === 'altro' ? { tipo: d.tipo, tipoLibero: d.tipoLibero } : { tipo: d.tipo })),
+  });
+  const problems: string[] = [];
+  for (const [i, d] of r.documenti.entries()) {
+    if (d.uploaded) continue;
+    try {
+      await api.addDocument(id, { tipo: d.tipo, ...(d.tipo === 'altro' ? { tipoLibero: d.tipoLibero } : {}), azione: r.azione, file: d.file });
+    } catch (e) {
+      problems.push(`Documento ${i + 1} (${tipoLabel(d.tipo, d.tipoLibero)}): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return problems;
 }

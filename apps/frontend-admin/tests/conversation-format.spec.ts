@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConversationDocumentInfo, ConversationSummary } from '@attipa/shared-types';
-import { ATTIVITA, TIPI_ATTO, attachmentLabel, changeLine, chatAttachment, documentLabel, interviewErrors, sortConversations, type InterviewState } from '../src/conversation-format';
+import { ATTIVITA, TIPI_ATTO, attachmentLabel, changeLine, chatAttachment, convertChat, documentLabel, interviewErrors, sortConversations, type InterviewState } from '../src/conversation-format';
 
 describe('scelte dell\'intervista', () => {
   it('tipi di atto e attività', () => {
@@ -98,5 +98,35 @@ describe('chat', () => {
     expect(
       interviewErrors({ azione: 'revisionare', documenti: [{ tipo: 'determina', tipoLibero: '', file: null, uploaded: true }] }),
     ).toEqual([]);
+  });
+});
+
+describe('convertChat', () => {
+  const r = {
+    azione: 'revisionare' as const,
+    documenti: [
+      { tipo: 'altro' as const, tipoLibero: 'verbale.pdf', file: null, uploaded: true },
+      { tipo: 'capitolato' as const, tipoLibero: '', file: { name: 'cap.pdf', size: 1 } as File, uploaded: false },
+      { tipo: 'bando' as const, tipoLibero: '', file: { name: 'bando.pdf', size: 1 } as File, uploaded: false },
+    ],
+  };
+
+  it('trasforma, carica solo i nuovi; un caricamento fallito diventa una nota, non un errore', async () => {
+    const calls: string[] = [];
+    const problems = await convertChat('c1', r, {
+      convertToAct: (id, i) => (calls.push(`atto ${id} ${i.documenti.map((d) => d.tipo).join(',')}`), Promise.resolve()),
+      addDocument: (id, d) => {
+        calls.push(`doc ${d.tipo}`);
+        return d.tipo === 'bando' ? Promise.reject(new Error('docgen non raggiungibile')) : Promise.resolve();
+      },
+    });
+    expect(calls).toEqual(['atto c1 altro,capitolato,bando', 'doc capitolato', 'doc bando']);
+    expect(problems).toEqual(['Documento 3 (Bando di gara): docgen non raggiungibile']);
+  });
+
+  it('trasformazione rifiutata: errore, nessun caricamento', async () => {
+    const add = vi.fn();
+    await expect(convertChat('c1', r, { convertToAct: () => Promise.reject(new Error('no')), addDocument: add })).rejects.toThrow('no');
+    expect(add).not.toHaveBeenCalled();
   });
 });

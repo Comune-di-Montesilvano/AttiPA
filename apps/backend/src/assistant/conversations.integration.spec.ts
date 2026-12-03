@@ -315,6 +315,12 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
     });
 
+    const titleOf = async (id: string) => ((await (await anna(`/assistant/conversazioni/${id}`)).json()) as ConversationDetail).titolo;
+    const titled = async (id: string) => {
+      for (let i = 0; i < 50 && (await titleOf(id)) === 'Nuova conversazione'; i++) await new Promise((r) => setTimeout(r, 50));
+      return titleOf(id);
+    };
+
     it("chat: titolo dal modello dopo la prima risposta, una volta sola; prompt senza intervista", async () => {
       const c = await chat();
       await draft(c.id, 'revisionare');
@@ -327,7 +333,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(main!.tools!.filter((t) => t.name.startsWith('documento_')).map((t) => t.name)).toEqual(['documento_elenco', 'documento_leggi', 'documento_cerca']);
       expect(title!.tools).toBeUndefined();
       expect(title!.messages.at(-1)!.content).toBe('Quanto abbiamo speso per le pulizie?');
-      expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Spese di pulizia 2027');
+      expect(await titled(c.id)).toBe('Spese di pulizia 2027');
       replies = [text('Altro.')];
       const n = requests.length;
       expect((await send(c.id, 'E nel 2026?')).status).toBe(201);
@@ -338,14 +344,33 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const c = await chat();
       replies = [text('Risposta.')];
       expect((await send(c.id, 'Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali?')).status).toBe(201);
-      expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe(
-        fallbackTitle('Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali?'),
-      );
+      expect(await titled(c.id)).toBe(fallbackTitle('Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali?'));
       const r = await chat();
       await anna(`/assistant/conversazioni/${r.id}`, { method: 'PATCH', body: JSON.stringify({ titolo: 'Pulizie' }) });
       replies = [text('Risposta.'), text('Altro titolo')];
       expect((await send(r.id, 'domanda')).status).toBe(201);
-      expect(((await (await anna(`/assistant/conversazioni/${r.id}`)).json()) as ConversationDetail).titolo).toBe('Pulizie');
+      await new Promise((res) => setTimeout(res, 300));
+      expect(await titleOf(r.id)).toBe('Pulizie');
+    });
+
+    it('chat: la risposta non aspetta il titolo', async () => {
+      const c = await chat();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      replies = [text('Risposta.'), async () => (await gate, { content: 'Titolo lento', toolCalls: [] })];
+      const res = await Promise.race([send(c.id, 'domanda'), new Promise<null>((r) => setTimeout(() => r(null), 2000))]);
+      expect(res?.status).toBe(201);
+      release();
+      expect(await titled(c.id)).toBe('Titolo lento');
+    });
+
+    it('chat: primo invio fallito, il titolo arriva al successivo', async () => {
+      const c = await chat();
+      replies = [];
+      expect((await send(c.id, 'prima')).status).toBe(500);
+      replies = [text('Risposta.'), text('Titolo dopo errore')];
+      expect((await send(c.id, 'seconda')).status).toBe(201);
+      expect(await titled(c.id)).toBe('Titolo dopo errore');
     });
 
     it('atto: nessuna chiamata per il titolo', async () => {
