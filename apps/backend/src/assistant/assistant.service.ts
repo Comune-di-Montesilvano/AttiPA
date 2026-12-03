@@ -21,7 +21,7 @@ const SUMMARY_PROMPT =
   'Riassumi in al più 1.500 caratteri i fatti utili alla pratica (dati, decisioni, documenti). Solo il riassunto, in italiano.';
 
 export interface ChatOptions {
-  /** Righe aggiunte al prompt di sistema (intervista, riassunto). */
+  /** Contesto della conversazione (intervista o allegati, riassunto): messaggio a parte dopo il prompt di sistema. */
   context?: string;
   /** Strumenti documento_* della conversazione. */
   documents?: DocumentToolset | null;
@@ -35,6 +35,9 @@ export interface ChatOptions {
 export const TOOL_RESULTS_BUDGET = 30_000;
 const TRIMMED_HEAD = 800;
 const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
+
+/** Testo della risposta senza tool call scritte come testo (`<tool_call>…`), che alcuni server lasciano nel contenuto. */
+const visible = (content: string) => content.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, '').trim();
 
 const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
 
@@ -277,7 +280,7 @@ export class AssistantService {
           // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
           // (tutto nel ragionamento) resta la bozza.
           const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true) });
-          return this.done(final.content.trim() ? final.content : res.content, steps, modifiche, username);
+          return this.done(visible(final.content) || res.content, steps, modifiche, username);
         }
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
@@ -303,7 +306,14 @@ export class AssistantService {
       // Passi finiti: ultima chiamata con gli strumenti non usabili, il modello risponde con quello che ha.
       messages.push(ANSWER_NOW);
       const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()) });
-      return this.done(last.content, steps, modifiche, username);
+      let reply = visible(last.content);
+      if (!reply) {
+        // Il modello voleva altri strumenti (vLLM con tool_choice none restituisce testo vuoto): ultima chiamata
+        // senza strumenti, l'inizio della richiesta cambia ma succede di rado.
+        const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()) });
+        reply = visible(plain.content);
+      }
+      return this.done(reply, steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;

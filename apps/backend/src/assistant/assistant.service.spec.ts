@@ -433,3 +433,19 @@ describe('strumenti in parallelo', () => {
     expect(max).toBe(1);
   });
 });
+
+describe('chiamata finale che vorrebbe ancora strumenti', () => {
+  it('tool call come testo grezzo: tolta, resta la bozza', async () => {
+    const raw = text('<tool_call>{"name": "tinn_info", "arguments": {}}</tool_call>');
+    const { llm } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('bozza'), raw]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
+    expect(res.reply).toBe('bozza');
+  });
+
+  it('passi finiti e risposta vuota (vLLM con tool_choice none): una chiamata senza strumenti', async () => {
+    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text(''), text('Risposta')], 1);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    expect(res.reply).toBe('Risposta');
+    expect(requests[2]!.tools).toBeUndefined();
+  });
+});
