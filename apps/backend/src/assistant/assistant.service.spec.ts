@@ -14,7 +14,7 @@ import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
 import { AssistantService as Svc, needsReasoning, trimToolResults } from './assistant.service.js';
-import { attachmentLines, interviewLines } from './assistant.prompt.js';
+import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
 import type { DocumentsService } from './documents.service.js';
@@ -170,7 +170,7 @@ describe('interviewLines', () => {
       [
         'Pratica: Determina + Capitolato.',
         'Documenti (strumenti documento_*): (1) determina da scrivere, modello caricato, 84 paragrafi; (2) capitolato da revisionare, testo dal PDF, 12 paragrafi.',
-        "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione elenca prima le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
+        "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione verifica per primo il capitolo citato nell'atto con tinn_disponibilita_capitolo (ogni anno dell'impegno), poi elenca le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
         'Fonti da verificare con fonti_vigenti per la determina: bilancio, PEG, incarico del dirigente, regolamenti di settore.',
         'Fonti da verificare con fonti_vigenti per il capitolato: programma degli acquisti, regolamento incentivi.',
       ].join('\n'),
@@ -513,5 +513,21 @@ describe('giro successivo di una chat', () => {
     const { llm, requests } = fakeLlm([text('ciao')]);
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('regole contro le conclusioni in negativo', () => {
+  it('capitolo citato: verifica puntuale, mai «non esiste» da ricerche filtrate o tagliate', () => {
+    const p = systemPrompt('03/12/2026', true);
+    expect(p).toContain('tinn_disponibilita_capitolo');
+    expect(p).toMatch(/filtrat[ae] o tagliat[ae]/);
+  });
+
+  it('norme: mai giudicare una citazione senza averla letta', () => {
+    expect(systemPrompt('03/12/2026', true)).toMatch(/senza aver letto l'articolo con norme_articolo/);
+  });
+
+  it("revisione: prima il capitolo citato nell'atto", () => {
+    expect(interviewLines('Determina', [])).toMatch(/capitolo citato.*tinn_disponibilita_capitolo/);
   });
 });

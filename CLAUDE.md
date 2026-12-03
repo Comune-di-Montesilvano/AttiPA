@@ -86,6 +86,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   stream restano HTTP; header `X-Accel-Buffering: no`. Il frontend usa questa rotta (`sendMessageStream`).
   Query Tinn di disponibilità (`cerca_capitoli`, `disponibilita_capitoli`): `ESERCIZIO` = bilancio in corso, `ANNO` =
   anno della spesa (> ESERCIZIO = pluriennale approvato, non la bozza del bilancio successivo).
+  `disponibilita_capitolo` (CAPITOLO, ARTICOLO, ESERCIZIO, ANNO) verifica un capitolo noto (revisione di un atto: per
+  primo); mai dedurre «non esiste» da ricerche filtrate o tagliate. `storia_capitolo` con gli anni recenti in cima
+  (i risultati Tinn vecchi si accorciano alla testa).
   Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000) i messaggi più vecchi vanno in un riassunto
   (≤ 1.500 caratteri, senza strumenti, `riassunto_fino_a`) fatto **dopo** la risposta, in background (salvato solo
   se `riassunto_fino_a` è invariato); quel giro manda la storia intera, salvo oltre il doppio del limite.

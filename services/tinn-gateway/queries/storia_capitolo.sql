@@ -3,7 +3,7 @@
 -- per cosa e con quale ricorrenza (contratti cessati, canoni annuali, ecc.).
 -- Parametri: CAPITOLO, ARTICOLO, DAL (primo anno, es. 2022).
 -- Righe TIPO_RIGA: 'A' = assestato dell'anno, 'I' = impegno (riga ESERCIZIO = ANNO, non annullato).
--- Liquidato = liquidazioni non annullate sulla riga d'impegno di quell'esercizio.
+-- Liquidato = liquidazioni non annullate sulla riga d'impegno di quell'esercizio. Anni più recenti in cima.
 SELECT * FROM (
   SELECT B.ANNO, 'A' AS TIPO_RIGA, CAST(NULL AS VARCHAR(20)) AS IMPEGNO, CAST(NULL AS VARCHAR(60)) AS CREDITORE,
          B.PREV_COMP_RES + COALESCE((SELECT SUM(V.IMPORTO) FROM GFVASTN1 V
@@ -27,4 +27,4 @@ SELECT * FROM (
   WHERE I.ESERCIZIO = I.ANNO AND I.ANNO >= {DAL} AND I.ANNULLATO IS DISTINCT FROM 'A'
     AND I.CAPITOLO = {CAPITOLO} AND I.ARTICOLO = {ARTICOLO}
 ) X
-ORDER BY X.ANNO, X.TIPO_RIGA, X.IMPEGNO
+ORDER BY X.ANNO DESC, X.TIPO_RIGA, X.IMPEGNO

@@ -71,8 +71,9 @@ def capitoli_db(tinn_db):
     from firebird.driver import connect
 
     import shutil
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'queries', 'cerca_capitoli.sql')
-    shutil.copy(src, os.path.join(db.QUERIES_DIR, 'cerca_capitoli.sql'))
+    for name in ('cerca_capitoli', 'disponibilita_capitolo', 'storia_capitolo'):
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'queries', f'{name}.sql')
+        shutil.copy(src, os.path.join(db.QUERIES_DIR, f'{name}.sql'))
     lunga = 'ACQUISTO ARREDI PER SCUOLE ' + 'X' * 110 + ' CAP. E 40000'
     with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
         for ddl in [
@@ -82,6 +83,10 @@ def capitoli_db(tinn_db):
             'CREATE TABLE GFIMDEN1 (ESERCIZIO INTEGER, ANNO INTEGER, CAPITOLO INTEGER, ARTICOLO INTEGER, IMPORTO DOUBLE PRECISION,'
             ' V_VAR_P DOUBLE PRECISION, V_VAR_N DOUBLE PRECISION, ANNULLATO CHAR(1), CREDITORE INTEGER, ANNO_CREA INTEGER, NUMERAZIONE INTEGER)',
             'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80))',
+            'CREATE TABLE GFPREIMPN1 (ESER_PRE_IMP INTEGER, ANNO INTEGER, TIPO CHAR(1), CAPITOLO INTEGER, ARTICOLO INTEGER,'
+            ' IMPORTO DOUBLE PRECISION, PI_NUMERAZIONE INTEGER)',
+            'CREATE TABLE GFLIQUN1 (IM_ESERCIZIO INTEGER, IM_ANNO_CREA INTEGER, IM_SIGLA INTEGER, IM_NUMERAZIONE INTEGER,'
+            ' IM_PROGRESSIVO INTEGER, ANNULLATO CHAR(1), IMPORTO DOUBLE PRECISION)',
             'CREATE TABLE GFPIANOCONTI (ESERCIZIO INTEGER, TIPO CHAR(1), AC_IDPDC INTEGER, COD_PDC VARCHAR(20), DES_PDC VARCHAR(120))',
         ]:
             con.execute_immediate(ddl)
@@ -97,9 +102,12 @@ def capitoli_db(tinn_db):
         cur.execute("INSERT INTO GFBIPRN1 VALUES (2026, 2027, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 800)")
         cur.execute("INSERT INTO GFBIPRN1 VALUES (2027, 2027, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 300)")
         cur.execute("INSERT INTO GFIMDEN1 VALUES (2026, 2027, 100, 0, 100, 0, 0, 'N', 7, 2026, 3)")
+        cur.execute("INSERT INTO GFBIPRN1 VALUES (2025, 2025, 'S', 100, 0, 'ACQUISTO TELEVISORI SALA', '01', '2', 1, 400)")
         cur.execute("INSERT INTO GFANCON1 VALUES (7, 'DITTA PROVA')")
         cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 1, '2.02.01.05.999', 'Attrezzature n.a.c.')")
         cur.execute("INSERT INTO GFPIANOCONTI VALUES (2026, 'S', 2, '1.03.02.09.008', 'Manutenzione strade')")
+        con.commit()
+        con.execute_immediate('ALTER TABLE GFIMDEN1 ADD SIGLA INTEGER, ADD PROGRESSIVO INTEGER, ADD DESCRIZIONE VARCHAR(250)')
         con.commit()
     return tinn_db
 
@@ -132,3 +140,23 @@ def test_cerca_capitoli_vincolo_oltre_la_descrizione_troncata(capitoli_db):
     caps = cerca('ARRED|TELEVIS')
     assert caps['200/0']['VINCOLATO'] == 'S'
     assert caps['100/0']['VINCOLATO'] is None
+
+
+def test_disponibilita_capitolo_singolo(capitoli_db):
+    """Verifica di un capitolo citato in un atto: competenza, pluriennale, capitolo inesistente."""
+    def disp(anno, cap):
+        res = db.run('disponibilita_capitolo', {'ESERCIZIO': '2026', 'ANNO': anno, 'CAPITOLO': cap, 'ARTICOLO': '0'})
+        return [dict(zip(res['columns'], r)) for r in res['rows']]
+
+    (r,) = disp('2026', '100')
+    assert (r['CAP'], r['ASSESTATO'], r['IMPEGNATO'], r['DISPONIBILE']) == ('100/0', 1500, 200, 1300)
+    (r,) = disp('2027', '100')
+    assert (r['ASSESTATO'], r['IMPEGNATO'], r['DISPONIBILE']) == (800, 100, 700)
+    assert disp('2026', '999') == []
+
+
+def test_storia_capitolo_anni_recenti_prima(capitoli_db):
+    """Se il risultato viene accorciato per il modello, l'anno in corso resta in cima."""
+    res = db.run('storia_capitolo', {'CAPITOLO': '100', 'ARTICOLO': '0', 'DAL': '2025'})
+    anni = [r[res['columns'].index('ANNO')] for r in res['rows']]
+    assert anni == sorted(anni, reverse=True) and anni[-1] == 2025
