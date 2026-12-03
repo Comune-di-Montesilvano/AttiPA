@@ -38,6 +38,8 @@ export interface ChatRequest {
   thinking?: boolean;
   /** 'none': strumenti presenti (inizio della richiesta invariato) ma il modello non può chiamarli. */
   toolChoice?: 'none';
+  /** Frammenti del testo man mano che il modello lo scrive (risposta in streaming all'operatore). */
+  onDelta?: (text: string) => void;
 }
 
 /** LLM_THINKING: `auto` ragiona quando serve, `off` mai, `server` non invia il parametro. */

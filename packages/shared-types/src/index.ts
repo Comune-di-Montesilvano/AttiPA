@@ -708,6 +708,15 @@ export interface DocumentChange {
   dopo: string;
 }
 
+/** Eventi di `POST …/messaggi/stream` (SSE, una riga `data:` JSON per evento). */
+export type AssistantStreamEvent =
+  | { tipo: 'passo'; strumento: string; parametri: Record<string, unknown> }
+  | { tipo: 'testo'; delta: string }
+  /** Il testo mostrato finora era una bozza: si riparte da capo. */
+  | { tipo: 'ricomincia' }
+  | { tipo: 'fine'; messaggio: ConversationMessage }
+  | { tipo: 'errore'; messaggio: string };
+
 export interface ConversationMessage {
   id: string;
   ruolo: 'user' | 'assistant';

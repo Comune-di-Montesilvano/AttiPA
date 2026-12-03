@@ -11,6 +11,8 @@ import {
   login,
   loginErrorMessage,
   revokeToken,
+  sendMessageStream,
+  stepText,
 } from '../src/api';
 import { saveSession } from '../src/session';
 
@@ -125,5 +127,61 @@ describe('richieste al backend', () => {
     expect(new Headers(init.headers).get('Authorization')).toBeNull();
     // Senza sessione un 401 non è una scadenza.
     expect(events).toEqual([]);
+  });
+});
+
+describe('risposta in streaming', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('eventi letti anche spezzati a metà, messaggio finale restituito', async () => {
+    browser();
+    const enc = new TextEncoder().encode(
+      'data: {"tipo":"passo","strumento":"tinn_info","parametri":{}}NLNL' .replace(/NL/g, '\n') +
+        'data: {"tipo":"testo","delta":"Ci"}NLNLdata: {"tipo":"testo","delta":"ao"}NLNL'.replace(/NL/g, '\n') +
+        'data: {"tipo":"fine","messaggio":{"id":"m1","contenuto":"Ciao"}}NLNL'.replace(/NL/g, '\n'),
+    );
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.slice(0, 30));
+        c.enqueue(enc.slice(30));
+        c.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const seen: string[] = [];
+    const msg = await sendMessageStream('abc', 'ciao', (e) => seen.push(e.tipo === 'testo' ? e.delta : e.tipo));
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/assistant/conversazioni/abc/messaggi/stream');
+    expect(seen).toEqual(['passo', 'Ci', 'ao']);
+    expect(msg).toMatchObject({ id: 'm1', contenuto: 'Ciao' });
+  });
+
+  it('409 prima dello stream → ApiError; evento errore → errore', async () => {
+    browser();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(409, { message: 'occupata' })));
+    await expect(sendMessageStream('abc', 'x', () => undefined)).rejects.toMatchObject({ status: 409 });
+    const sse = new Response('data: {"tipo":"errore","messaggio":"Modello non raggiungibile"}NLNL'.replace(/NL/g, '\n'), {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse));
+    await expect(sendMessageStream('abc', 'x', () => undefined)).rejects.toThrow('Modello non raggiungibile');
+  });
+
+  it('passo leggibile: strumento e parametri in breve', () => {
+    expect(stepText({ strumento: 'tinn_cerca_capitoli', parametri: { ANNO: 2026, TESTO: 'TELEVIS|ATTREZZ' } })).toBe(
+      'tinn_cerca_capitoli: ANNO=2026, TESTO=TELEVIS|ATTREZZ',
+    );
+    expect(stepText({ strumento: 'tinn_info', parametri: {} })).toBe('tinn_info');
+    expect(stepText({ strumento: 'x', parametri: { T: 'a'.repeat(200) } }).length).toBeLessThanOrEqual(124);
+  });
+
+  it('CRLF ok; stream troncato → «Risposta interrotta»', async () => {
+    browser();
+    const sse = (t: string) => new Response(t, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse('data: {"tipo":"fine","messaggio":{"id":"m"}}CRCR'.replace(/CR/g, '\r\n'))));
+    await expect(sendMessageStream('a', 'x', () => undefined)).resolves.toMatchObject({ id: 'm' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse('data: {"tipo":"testo","de')));
+    await expect(sendMessageStream('a', 'x', () => undefined)).rejects.toThrow('Risposta interrotta');
   });
 });
