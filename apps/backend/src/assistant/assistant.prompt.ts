@@ -4,12 +4,25 @@ import type { AttivitaAtto, ConversationDocumentInfo, TipoAtto } from '@attipa/s
  * Istruzioni di sistema dell'assistente. Le regole sul DB Tinn vengono da quelle verificate
  * in tinn-contabilita (CLAUDE.md): qui solo quelle che servono a usare bene gli strumenti.
  */
+/** Data del backup Tinn; se ha più di un giorno (download fallito) i dati non sono aggiornati e va detto. */
+function backupLines(today: string, backup: string): string[] {
+  const day = (d: string) => {
+    const [g, m, a] = d.slice(0, 10).split('/').map(Number);
+    return Date.UTC(a!, m! - 1, g!) / 86_400_000;
+  };
+  const age = day(today) - day(backup);
+  return [
+    `Backup Tinn in uso: ${backup} (dati fino a quel momento).`,
+    ...(age > 1 ? [`Backup vecchio di ${age} giorni: avvisa che i dati Tinn non sono aggiornati.`] : []),
+  ];
+}
+
 export function systemPrompt(today: string, tinnAvailable: boolean, backup: string | null = null): string {
   // Uguale per tutte le conversazioni del giorno: il server del modello riusa l'inizio identico delle richieste.
   // Stile telegrafico: meno parole, stesso contenuto (modello locale, contesto limitato).
   return [
     `Assistente AttiPA, uffici di un ente locale italiano. Oggi: ${today}.`,
-    ...(backup ? [`Backup Tinn in uso: ${backup} (dati della notte precedente).`] : []),
+    ...(tinnAvailable && backup ? backupLines(today, backup) : []),
     'Compiti: atti amministrativi (determine, delibere, ordinanze…), contabilità dell\'ente (gestionale Tinn), norme (leggi, regolamenti dell\'ente).',
     'Italiano. Importi 1.234,56 €.',
     '',
@@ -27,7 +40,7 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     'TINN',
     ...(backup
       ? ['- Con disponibilità o movimenti indica la data del backup (sopra).']
-      : ['- Con disponibilità o movimenti indica la data del backup (strumento tinn_info): dati della notte precedente.']),
+      : ['- Con disponibilità o movimenti indica la data del backup (strumento tinn_info).']),
     "- ESERCIZIO = anno di oggi; ANNO = anno della spesa (anni successivi = pluriennale). Spesa su più anni: ogni anno.",
     "- CUP, «PNRR» o «CAP. E nnnnn» nella descrizione = fondi vincolati a un'entrata: segnalalo sempre.",
     '- Capitolo per una spesa: una sola tinn_cerca_capitoli con tutte le radici e i sinonimi (es. TELEVIS|ATTREZZ|ELETTRON),',

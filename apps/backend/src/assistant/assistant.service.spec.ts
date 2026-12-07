@@ -637,3 +637,66 @@ describe('revisione: correzioni della review finale', () => {
     expect(compressHistory(h)[0]!.content).toBe('| 10565/0 | sì |\n| 20137/10 | no |');
   });
 });
+
+describe('minori rimandati', () => {
+  const streaming = (plan: { content: string; toolCalls: ChatResult['toolCalls'] }[], parts = (c: string) => [c], maxSteps = 6) => {
+    const events: { tipo: string; delta?: string }[] = [];
+    const seen: number[] = [];
+    const chatFn = vi.fn(async (req: ChatRequest) => {
+      seen.push(events.length);
+      const next = plan[chatFn.mock.calls.length - 1] ?? { content: '', toolCalls: [] };
+      if (next.content) for (const p of parts(next.content)) req.onDelta?.(p);
+      return next;
+    });
+    const llm = { chat: chatFn, maxSteps, thinking: 'auto' } as unknown as LlmService;
+    return { events, seen, llm };
+  };
+  const screen = (events: { tipo: string; delta?: string }[]) =>
+    events.reduce((t, e) => (e.tipo === 'ricomincia' ? '' : e.tipo === 'testo' ? t + e.delta : t), '');
+  const tool = { content: '', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 1 } }] };
+
+  it('la bozza resta a schermo finché la revisione non scrive', async () => {
+    const { events, seen, llm } = streaming([tool, { content: 'bozza', toolCalls: [] }, { content: 'rivista', toolCalls: [] }]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
+    expect(events.slice(0, seen[2]).some((e) => e.tipo === 'ricomincia')).toBe(false);
+    expect(screen(events)).toBe('rivista');
+  });
+
+  it('risposta che comincia con «<»: nessun carattere perso a schermo', async () => {
+    const { events, llm } = streaming([{ content: '<b>ok</b>', toolCalls: [] }], (c) => [c.slice(0, 1), c.slice(1)]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { onEvent: (e) => events.push(e) });
+    expect(screen(events)).toBe('<b>ok</b>');
+  });
+
+  it('revisione a passi finiti e risposte vuote: resta la bozza, anche a schermo', async () => {
+    const { events, llm } = streaming([tool, { content: 'bozza', toolCalls: [] }], undefined, 2);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
+    expect(res.reply).toBe('bozza');
+    expect(screen(events)).toBe('bozza');
+  });
+
+  it('strumento che lancia un errore: torna al modello come testo, la risposta continua', async () => {
+    const run = vi.fn().mockRejectedValue(new Error('rotto'));
+    const def = { name: 'documento_leggi', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } };
+    const { llm, requests } = fakeLlm([call('documento_leggi', {}), text('bozza'), text('Ok')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, documents: { definitions: [def], run } });
+    expect(res.reply).toBe('Ok');
+    expect(requests[1]!.messages.at(-1)!.content).toMatch(/errore/i);
+  });
+
+  it('prompt: backup solo con Tinn raggiungibile, mai «notte precedente», avviso se vecchio', () => {
+    expect(systemPrompt('07/12/2026', false, '07/12/2026 04:01')).not.toContain('Backup Tinn');
+    expect(systemPrompt('07/12/2026', true, '07/12/2026 04:01')).not.toMatch(/notte precedente|vecchio/);
+    expect(systemPrompt('07/12/2026', true)).not.toMatch(/notte precedente/);
+    expect(systemPrompt('07/12/2026', true, '01/12/2026 04:01')).toMatch(/Backup vecchio di 6 giorni/);
+  });
+
+  it('storia compressa: rientri iniziali e righe di trattini nelle celle restano', () => {
+    const h: AssistantMessage[] = [
+      { role: 'assistant', content: '- voce\n  - sottovoce\n| Cap | Note |\n|---|---|\n| 1 | - |\n| - | - |' },
+      { role: 'user', content: 'ok' },
+      { role: 'assistant', content: 'ultima' },
+    ];
+    expect(compressHistory(h)[0]!.content).toBe('- voce\n  - sottovoce\n| Cap | Note |\n| 1 | - |\n| - | - |');
+  });
+});

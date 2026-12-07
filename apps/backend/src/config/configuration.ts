@@ -1,4 +1,11 @@
 import type { ThinkingMode } from '../llm/llm.types.js';
+
+/** LLM_THINKING: vuoto = auto; un valore scritto male vale auto ma lo dice (un `of` non spegne nulla in silenzio). */
+export function thinkingMode(value: string | undefined): ThinkingMode {
+  const mode = (['auto', 'off', 'server'] as const).find((m) => m === value);
+  if (!mode && value) console.warn(`LLM_THINKING=${value} non valido (auto, off, server): uso auto`);
+  return mode ?? 'auto';
+}
 export interface AppConfiguration {
   nodeEnv: string;
   port: number;
@@ -107,7 +114,7 @@ export default (): AppConfiguration => ({
     apiKey: process.env['LLM_API_KEY'] || '',
     timeoutMs: Number(process.env['LLM_TIMEOUT_MS'] || 120_000),
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
-    thinking: (['auto', 'off', 'server'] as const).find((m) => m === process.env['LLM_THINKING']) ?? 'auto',
+    thinking: thinkingMode(process.env['LLM_THINKING']),
     embedModel: process.env['LLM_EMBED_MODEL'] || '',
     embedBaseUrl: process.env['LLM_EMBED_BASE_URL'] || '',
     embedApiKey: process.env['LLM_EMBED_API_KEY'] || '',
