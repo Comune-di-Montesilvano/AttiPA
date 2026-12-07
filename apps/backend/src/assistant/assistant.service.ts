@@ -10,6 +10,7 @@ import { ConversationMessageRow } from '../entities/conversation-message.entity.
 import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
+import { EDIT_TOOLS } from './document-tools.js';
 import { TITLE_PROMPT, attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { ConversationsService, cleanTitle, documentInfo, fallbackTitle } from './conversations.service.js';
 import { DocumentsService, type DocumentToolset } from './documents.service.js';
@@ -41,6 +42,28 @@ const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtr
 /** Testo della risposta senza tool call scritte come testo (`<tool_call>…`), che alcuni server lasciano nel contenuto. */
 const visible = (content: string) => content.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, '').trim();
 
+/**
+ * Revisione critica della bozza nel contesto a fuoco: le affermazioni si mettono in discussione sui risultati degli
+ * strumenti (che restano usabili per verificare), poi si risponde, possibilmente più brevi.
+ */
+const REVIEW: ChatMessage = {
+  role: 'user',
+  content: [
+    "Revisione della bozza qui sopra, prima di rispondere all'operatore.",
+    '1. Elenca tra te ogni affermazione: cifre, capitoli, date, norme, conclusioni.',
+    "2. Per ognuna: è nei risultati degli strumenti o nei messaggi dell'operatore? Se no, verificala con uno strumento o toglila.",
+    "   Una ricerca filtrata o tagliata non prova che qualcosa manchi. Una norma non letta con norme_articolo non si giudica.",
+    '3. Togli ciò che non serve alla domanda: meglio poco e giusto.',
+    "Poi scrivi solo la risposta finale per l'operatore, senza parlare della revisione.",
+  ].join('\n'),
+};
+
+const EDITS_DONE = 'Modifiche già applicate: in revisione i documenti sono in sola lettura.';
+const REVIEW_EDITS: ChatMessage = {
+  role: 'user',
+  content: `${REVIEW.content}\nLe modifiche ai documenti sono già applicate: non ripeterle, correggi solo il testo della risposta.`,
+};
+
 const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
 
 /** Risultati da non accorciare: il modello ci lavora sopra (riscrive paragrafi, cita articoli). */
@@ -68,6 +91,31 @@ export function trimToolResults(messages: ChatMessage[], keepFrom: number, budge
     m.content = short;
   }
   return out;
+}
+
+/**
+ * Storia compressa (stile telegrafico): le risposte vecchie dell'assistente perdono la formattazione che non porta
+ * contenuto (grassetto, emoji, separatori di tabella, righe vuote). Messaggi dell'operatore e ultima risposta intatti.
+ * Deterministica: lo stesso messaggio si comprime sempre uguale (inizio delle richieste stabile tra i giri).
+ */
+export function compressHistory(history: AssistantMessage[]): AssistantMessage[] {
+  const lastAssistant = history.map((m) => m.role).lastIndexOf('assistant');
+  return history.map((m, i) =>
+    m.role !== 'assistant' || i === lastAssistant
+      ? m
+      : {
+          ...m,
+          content: m.content
+            .replace(/\*\*/g, '')
+            .replace(/[\u{2705}\u{2714}\u{2713}\u{2611}]\u{FE0F}?/gu, 'sì')
+            .replace(/[\u{274C}\u{2717}\u{2718}\u{2612}]\u{FE0F}?/gu, 'no')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]\u{FE0F}?/gu, '')
+            .split('\n')
+            .map((l) => l.replace(/[ \t]+$/, '').replace(/ {2,}/g, ' '))
+            .filter((l) => l.trim() !== '' && !/^[|\s:-]+$/.test(l))
+            .join('\n'),
+        },
+  );
 }
 
 /** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
@@ -265,7 +313,7 @@ export class AssistantService {
     const messages: ChatMessage[] = [
       { role: 'system', content: systemPrompt(today, toolset.tinnAvailable, backup) },
       ...(options.context ? [{ role: 'user' as const, content: `Contesto della conversazione (non è una domanda):\n${options.context}` }] : []),
-      ...history,
+      ...compressHistory(history),
     ];
     const docTools = options.documents ?? null;
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
@@ -275,7 +323,12 @@ export class AssistantService {
     // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
     // Ragiona a ogni passo negli atti con documenti modificabili e nei giri successivi di una conversazione: senza
     // ragionamento il modello ricopia la risposta precedente invece di aggiornarla, e chiede conferma invece di cercare.
-    const stepThinking = mode === 'auto' && (Boolean(options.edits) || history.some((m) => m.role === 'assistant'));
+    // Contesto a fuoco (atto, documenti, giro successivo; oppure norme/fonti o più famiglie di strumenti usate):
+    // ragionamento e revisione critica. Domanda semplice: risposta veloce.
+    const focusedFromStart = Boolean(options.atto) || Boolean(options.documents) || history.some((m) => m.role === 'assistant');
+    const focusedNow = () => focusedFromStart || needsReasoning({ atto: false, tools: steps.map((s) => s.tool) });
+    const stepThinking = mode === 'auto' && (Boolean(options.edits) || focusedFromStart);
+    let draft: string | null = null;
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
     let shown = false;
@@ -297,32 +350,40 @@ export class AssistantService {
       shown = false;
     };
     const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
-    const finalNeeded = () =>
-      mode === 'auto' && !stepThinking && needsReasoning({ atto: Boolean(options.atto), tools: steps.map((s) => s.tool) });
+    const finalNeeded = () => draft !== null || (!stepThinking && focusedNow());
 
     // Primo messaggio del passo corrente: i risultati da lì in poi non si accorciano.
     let stepStart = messages.length;
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking), ...live() });
+        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking || draft !== null), ...live() });
         if (res.toolCalls.length === 0) {
-          if (!finalNeeded()) return this.done(res.content, steps, modifiche, username);
-          // Bozza scartata: la risposta si riscrive ragionando sui dati raccolti, senza strumenti. Se torna vuota
-          // (tutto nel ragionamento) resta la bozza.
-          restart();
-          const final = await this.llm.chat({ messages: [...trimToolResults(messages, stepStart), ANSWER_NOW], tools, toolChoice: 'none', ...think(true), ...live() });
-          const answer = visible(final.content);
-          if (!answer) restart();
-          if (!answer && emit && res.content) emit({ tipo: 'testo', delta: res.content });
-          return this.done(answer || res.content, steps, modifiche, username);
+          const answer = visible(res.content);
+          if (draft === null && answer && mode !== 'off' && focusedNow()) {
+            // Bozza: si rivede (con gli strumenti) prima di rispondere.
+            draft = answer;
+            restart();
+            // stepStart resta: la revisione vede i risultati interi come li ha visti la bozza.
+            messages.push({ role: 'assistant', content: answer }, options.edits ? REVIEW_EDITS : REVIEW);
+            continue;
+          }
+          if (!answer && draft !== null) {
+            // Revisione vuota (tutto nel ragionamento): resta la bozza, di nuovo a schermo.
+            restart();
+            if (emit) emit({ tipo: 'testo', delta: draft });
+          }
+          return this.done(answer || draft || '', steps, modifiche, username);
         }
         restart();
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
         const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
-          docTools && call.name.startsWith('documento_')
+          draft !== null && call.name in EDIT_TOOLS
+            ? // In revisione le modifiche sono già fatte: ripeterle duplicherebbe paragrafi o colpirebbe il § sbagliato.
+              Promise.resolve({ text: EDITS_DONE, step: { tool: call.name, params: call.arguments } })
+            : docTools && call.name.startsWith('documento_')
             ? docTools.run(call.name, call.arguments, profile)
             : this.tools.run(toolset, call.name, call.arguments, profile);
         // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).
@@ -351,7 +412,7 @@ export class AssistantService {
         const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()), ...live() });
         reply = visible(plain.content);
       }
-      return this.done(reply, steps, modifiche, username);
+      return this.done(reply || draft || '', steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;
