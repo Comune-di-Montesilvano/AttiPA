@@ -68,7 +68,7 @@ describe('AssistantService', () => {
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toContain('tinn_cerca_capitoli');
-    expect(system).toContain('chiedilo prima di cercare');
+    expect(system).toContain('settore necessario e ignoto: chiedilo prima');
   });
 
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
@@ -79,9 +79,9 @@ describe('AssistantService', () => {
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
     expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi e articolo') });
-    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringMatching(/Premesse[^]*fonti_vigenti/) });
-    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('mancanti') });
-    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi di approvazione') });
+    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringMatching(/PREMESSE[^]*fonti_vigenti/) });
+    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('Fonte mancante') });
+    expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('Estremi di approvazione') });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('Gazzetta Ufficiale') });
   });
 
@@ -170,7 +170,7 @@ describe('interviewLines', () => {
       [
         'Pratica: Determina + Capitolato.',
         'Documenti (strumenti documento_*): (1) determina da scrivere, modello caricato, 84 paragrafi; (2) capitolato da revisionare, testo dal PDF, 12 paragrafi.',
-        "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione verifica per primo il capitolo citato nell'atto con tinn_disponibilita_capitolo (ogni anno dell'impegno), poi elenca le osservazioni numerate: le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
+        "Prima di scrivere chiedi i dati che mancano (oggetto, settore, importo, procedura…). In revisione verifica per primo il capitolo citato nell'atto con tinn_disponibilita_capitolo (ogni anno dell'impegno), poi elenca le osservazioni numerate (errori dimostrati, dati mancanti e segnaposto come «[...]»): le modifiche sono possibili solo dopo l'approvazione dell'operatore. Nel parere i documenti sono in sola lettura.",
         'Fonti da verificare con fonti_vigenti per la determina: bilancio, PEG, incarico del dirigente, regolamenti di settore.',
         'Fonti da verificare con fonti_vigenti per il capitolato: programma degli acquisti, regolamento incentivi.',
       ].join('\n'),
@@ -363,8 +363,8 @@ describe('inizio delle richieste stabile', () => {
     const { llm, requests } = fakeLlm([text('ok')]);
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     const system = requests[0]!.messages[0]!.content;
-    expect(system).toContain('una sola chiamata');
-    expect(system).toContain('al più 3 proposte');
+    expect(system).toContain('una sola tinn_cerca_capitoli');
+    expect(system).toContain('Al più 3 proposte');
   });
 });
 
