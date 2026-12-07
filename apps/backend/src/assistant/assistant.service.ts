@@ -98,6 +98,9 @@ export function trimToolResults(messages: ChatMessage[], keepFrom: number, budge
  * contenuto (grassetto, emoji, separatori di tabella, righe vuote). Messaggi dell'operatore e ultima risposta intatti.
  * Deterministica: lo stesso messaggio si comprime sempre uguale (inizio delle richieste stabile tra i giri).
  */
+/** Riga separatrice di tabella (`|---|:--:|`) o linea orizzontale (`---`): nessun contenuto. */
+const SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+
 export function compressHistory(history: AssistantMessage[]): AssistantMessage[] {
   const lastAssistant = history.map((m) => m.role).lastIndexOf('assistant');
   return history.map((m, i) =>
@@ -111,8 +114,8 @@ export function compressHistory(history: AssistantMessage[]): AssistantMessage[]
             .replace(/[\u{274C}\u{2717}\u{2718}\u{2612}]\u{FE0F}?/gu, 'no')
             .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]\u{FE0F}?/gu, '')
             .split('\n')
-            .map((l) => l.replace(/[ \t]+$/, '').replace(/ {2,}/g, ' '))
-            .filter((l) => l.trim() !== '' && !/^[|\s:-]+$/.test(l))
+            .map((l) => l.replace(/[ \t]+$/, '').replace(/(\S) {2,}/g, '$1 '))
+            .filter((l) => l.trim() !== '' && !SEPARATOR.test(l))
             .join('\n'),
         },
   );
@@ -143,6 +146,8 @@ export interface ChatOutcome {
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger(AssistantService.name);
+  /** Conversazioni con un riassunto in corso (in questo processo). */
+  private readonly summarizing = new Set<string>();
 
   constructor(
     private readonly llm: LlmService,
@@ -182,10 +187,11 @@ export class AssistantService {
       const open = await repo.find({ where: { conversazione: conv.id, ordine: MoreThan(conv.riassuntoFinoA) }, order: { ordine: 'ASC' } });
       // Storia oltre il limite: questo giro la manda intera (il server l'ha già letta nel giro prima), il riassunto si
       // fa dopo la risposta, in background, e vale dal giro successivo.
-      // Oltre il doppio del limite (riassunti falliti) solo i recenti, come prima: la storia non cresce senza fine.
+      // Se la storia precedente (senza il messaggio appena arrivato, che può essere un lungo incolla) supera il doppio
+      // del limite, i riassunti sono falliti: solo i recenti, così la storia non cresce senza fine.
       const { toSummarize, recent } = historyWindow(open, conv.riassuntoFinoA, profile.historyChars);
-      const openChars = open.reduce((n, m) => n + m.contenuto.length, 0);
-      const history = toSummarize.length && openChars > 2 * profile.historyChars ? recent : open;
+      const previousChars = open.reduce((n, m) => n + m.contenuto.length, 0) - text.length;
+      const history = toSummarize.length && previousChars > 2 * profile.historyChars ? recent : open;
 
       const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
       const infos = docs.map(documentInfo);
@@ -273,13 +279,19 @@ export class AssistantService {
    * (riassunto_fino_a invariato). Errori solo nel log, senza testo.
    */
   private async summarizeLater(id: string, previous: string | null, fromOrdine: number, messages: ConversationMessageRow[]): Promise<void> {
+    // Uno alla volta per conversazione: un secondo invio ravvicinato non rifà lo stesso riassunto (verrebbe scartato).
+    if (this.summarizing.has(id)) return;
+    this.summarizing.add(id);
     try {
       const riassunto = await this.summarize(previous, messages);
       await this.ds
         .getRepository(Conversation)
         .update({ id, riassuntoFinoA: fromOrdine }, { riassunto, riassuntoFinoA: messages.at(-1)!.ordine });
-    } catch {
-      this.logger.warn('riassunto della conversazione non riuscito');
+    } catch (e) {
+      // Solo il tipo di errore: il messaggio può contenere testo della conversazione.
+      this.logger.warn(`riassunto della conversazione non riuscito (${e instanceof Error ? e.name : 'errore sconosciuto'})`);
+    } finally {
+      this.summarizing.delete(id);
     }
   }
 
@@ -320,9 +332,6 @@ export class AssistantService {
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
     const mode = this.llm.thinking;
-    // auto: i passi ragionano solo se modificano documenti; la risposta finale quando serve giudizio.
-    // Ragiona a ogni passo negli atti con documenti modificabili e nei giri successivi di una conversazione: senza
-    // ragionamento il modello ricopia la risposta precedente invece di aggiornarla, e chiede conferma invece di cercare.
     // Contesto a fuoco (atto, documenti, giro successivo; oppure norme/fonti o più famiglie di strumenti usate):
     // ragionamento e revisione critica. Domanda semplice: risposta veloce.
     const focusedFromStart = Boolean(options.atto) || Boolean(options.documents) || history.some((m) => m.role === 'assistant');
@@ -332,22 +341,38 @@ export class AssistantService {
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
     let shown = false;
-    // Una tool call scritta come testo (`<tool_call>…`) non va a schermo: da lì in poi la chiamata tace.
+    // Bozza da ritirare: resta a schermo durante la revisione, si ritira al primo testo o passo che la sostituisce.
+    let withdraw = false;
+    // Una tool call scritta come testo (`<tool_call>…`) non va a schermo: da lì in poi la chiamata tace. Un inizio che
+    // potrebbe esserlo («<») si trattiene e si manda appena si vede che non lo è.
     const live = (): { onDelta?: (t: string) => void } => {
       if (!emit) return {};
       let acc = '';
+      let sent = 0;
       return {
         onDelta: (t) => {
           acc += t;
-          if (acc.includes('<tool_call>') || '<tool_call>'.startsWith(acc.trimStart()) || !t) return;
+          if (acc.includes('<tool_call>') || '<tool_call>'.startsWith(acc.trimStart())) return;
+          const delta = acc.slice(sent);
+          sent = acc.length;
+          if (!delta) return;
+          if (withdraw) emit({ tipo: 'ricomincia' });
+          withdraw = false;
           shown = true;
-          emit({ tipo: 'testo', delta: t });
+          emit({ tipo: 'testo', delta });
         },
       };
     };
     const restart = () => {
-      if (emit && shown) emit({ tipo: 'ricomincia' });
+      if (emit && (shown || withdraw)) emit({ tipo: 'ricomincia' });
       shown = false;
+      withdraw = false;
+    };
+    // Risposta finale = bozza: se la bozza è già stata ritirata, torna a schermo.
+    const showDraft = () => {
+      if (!emit || draft === null || withdraw) return;
+      restart();
+      emit({ tipo: 'testo', delta: draft });
     };
     const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
     const finalNeeded = () => draft !== null || (!stepThinking && focusedNow());
@@ -363,29 +388,33 @@ export class AssistantService {
           if (draft === null && answer && mode !== 'off' && focusedNow()) {
             // Bozza: si rivede (con gli strumenti) prima di rispondere.
             draft = answer;
-            restart();
+            withdraw = shown;
+            shown = false;
             // stepStart resta: la revisione vede i risultati interi come li ha visti la bozza.
             messages.push({ role: 'assistant', content: answer }, options.edits ? REVIEW_EDITS : REVIEW);
             continue;
           }
-          if (!answer && draft !== null) {
-            // Revisione vuota (tutto nel ragionamento): resta la bozza, di nuovo a schermo.
-            restart();
-            if (emit) emit({ tipo: 'testo', delta: draft });
-          }
+          // Revisione vuota (tutto nel ragionamento): resta la bozza, a schermo.
+          if (!answer) showDraft();
           return this.done(answer || draft || '', steps, modifiche, username);
         }
         restart();
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
-        const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
+        const runTool = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
           draft !== null && call.name in EDIT_TOOLS
             ? // In revisione le modifiche sono già fatte: ripeterle duplicherebbe paragrafi o colpirebbe il § sbagliato.
               Promise.resolve({ text: EDITS_DONE, step: { tool: call.name, params: call.arguments } })
             : docTools && call.name.startsWith('documento_')
             ? docTools.run(call.name, call.arguments, profile)
             : this.tools.run(toolset, call.name, call.arguments, profile);
+        // Un errore non previsto di uno strumento torna al modello come testo: la risposta continua.
+        const runOne = (call: (typeof res.toolCalls)[number]): ReturnType<typeof runTool> =>
+          runTool(call).catch((e: unknown) => ({
+            text: JSON.stringify({ error: `errore dello strumento (${e instanceof Error ? e.name : 'sconosciuto'})` }),
+            step: { tool: call.name, params: call.arguments } as AssistantStep,
+          }));
         // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).
         let outs: Awaited<ReturnType<typeof runOne>>[];
         if (res.toolCalls.some((c) => c.name.startsWith('documento_'))) {
@@ -412,6 +441,7 @@ export class AssistantService {
         const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()), ...live() });
         reply = visible(plain.content);
       }
+      if (!reply) showDraft();
       return this.done(reply || draft || '', steps, modifiche, username);
     } catch (e) {
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);

@@ -86,7 +86,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   della conversazione» (`interviewLines`/`attachmentLines` + riassunto), poi la storia; chiamate finali con gli
   stessi strumenti e `tool_choice: "none"`. Strumenti dello stesso passo in parallelo (`documento_*` in fila).
   `POST …/:id/messaggi/stream`: stesso giro in SSE (`AssistantStreamEvent`: `passo` con parametri, `testo` a frammenti,
-  `ricomincia` quando la bozza mostrata viene scartata, `fine` col messaggio salvato, `errore`); 409/404 prima dello
+  `ricomincia` quando la bozza mostrata viene sostituita (la bozza resta a schermo finché la revisione non scrive), `fine` col messaggio salvato, `errore`); 409/404 prima dello
   stream restano HTTP; header `X-Accel-Buffering: no`. Il frontend usa questa rotta (`sendMessageStream`).
   Query Tinn di disponibilità (`cerca_capitoli`, `disponibilita_capitoli`): `ESERCIZIO` = bilancio in corso, `ANNO` =
   anno della spesa (> ESERCIZIO = pluriennale approvato, non la bozza del bilancio successivo).
@@ -95,7 +95,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   (i risultati Tinn vecchi si accorciano alla testa).
   Oltre `historyChars` (profilo di contesto: 8.000/24.000/100.000) i messaggi più vecchi vanno in un riassunto
   (≤ 1.500 caratteri, senza strumenti, `riassunto_fino_a`) fatto **dopo** la risposta, in background (salvato solo
-  se `riassunto_fino_a` è invariato); quel giro manda la storia intera, salvo oltre il doppio del limite.
+  se `riassunto_fino_a` è invariato; uno alla volta per conversazione); quel giro manda la storia intera, salvo se
+  la storia precedente (senza il messaggio nuovo) supera il doppio del limite (riassunti falliti).
+  `cerca_capitoli`: al più 30 righe, `TROVATI` = totale; ultimo creditore senza ANAC e «DIVERSI».
+  Prompt: data del backup solo con Tinn raggiungibile; backup di più di un giorno → avviso di dati non aggiornati.
   Conservazione: `app_settings['assistente.conservazione']` `{mesi}` (1–36, default 6; `GET/PUT
   /assistant/impostazioni/conservazione`, PUT admin), cron 03:15 Europe/Rome cancella le non fissate senza attività.
 - **Documenti della conversazione** (`documents.service.ts`): `POST …/:id/documenti` (multipart `file?`, `tipo`,

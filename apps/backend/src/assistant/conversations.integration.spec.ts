@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { Logger, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -475,6 +475,66 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         expect(all).toContain('continuiamo');
         await new Promise((r) => setTimeout(r, 200));
       } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    // Risposte per tipo di richiesta: riassunto (prima riga «Riassumi…») o giro normale.
+    const byKind = (summary: () => Promise<ChatResult>) =>
+      Array.from({ length: 10 }, () => (req: ChatRequest) =>
+        req.messages[0]!.content.startsWith('Riassumi') ? summary() : { content: 'Ok.', toolCalls: [] });
+    const summaries = () => requests.filter((r) => r.messages[0]!.content.startsWith('Riassumi')).length;
+
+    it('un solo incolla lungo: la storia precedente resta (non è un riassunto fallito)', async () => {
+      const c = await create();
+      const repo = app.get(DataSource).getRepository(ConversationMessageRow);
+      await repo.insert({ id: randomUUID(), conversazione: c.id, ordine: 1, ruolo: 'user', contenuto: 'vecchio-1 ' + 'x'.repeat(4000) });
+      await repo.insert({ id: randomUUID(), conversazione: c.id, ordine: 2, ruolo: 'assistant', contenuto: 'vecchio-2 ' + 'x'.repeat(8000) });
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      try {
+        replies = byKind(async () => ({ content: 'Riassunto.', toolCalls: [] }));
+        const before = requests.length;
+        expect((await send(c.id, 'incollato ' + 'x'.repeat(7_900))).status).toBe(201);
+        expect(requests[before]!.messages.map((m) => m.content).join(' ')).toContain('vecchio-1');
+        await savedSummary(c.id);
+      } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    it('due invii ravvicinati con un riassunto in corso: un solo riassunto', async () => {
+      const c = await longConversation();
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      try {
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        replies = byKind(async () => (await gate, { content: 'Riassunto.', toolCalls: [] }));
+        const before = summaries();
+        expect((await send(c.id, 'primo')).status).toBe(201);
+        expect((await send(c.id, 'secondo')).status).toBe(201);
+        release();
+        await savedSummary(c.id);
+        expect(summaries() - before).toBe(1);
+      } finally {
+        await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
+      }
+    });
+
+    it('riassunto fallito: il log dice il tipo di errore, mai il testo', async () => {
+      const c = await longConversation();
+      await app.get(ContextSettingsService).save({ preset: 'piccolo' }, 'admin');
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      try {
+        replies = byKind(async () => {
+          throw new TypeError('dettaglio-segreto');
+        });
+        expect((await send(c.id, 'continuiamo')).status).toBe(201);
+        for (let i = 0; i < 50 && !warn.mock.calls.length; i++) await new Promise((r) => setTimeout(r, 50));
+        const logged = warn.mock.calls.map((a) => String(a[0])).join(' ');
+        expect(logged).toContain('TypeError');
+        expect(logged).not.toContain('dettaglio-segreto');
+      } finally {
+        warn.mockRestore();
         await app.get(ContextSettingsService).save({ preset: 'medio' }, 'admin');
       }
     });
