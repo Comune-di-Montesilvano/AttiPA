@@ -10,6 +10,7 @@ import { ConversationMessageRow } from '../entities/conversation-message.entity.
 import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
+import { EDIT_TOOLS } from './document-tools.js';
 import { TITLE_PROMPT, attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { ConversationsService, cleanTitle, documentInfo, fallbackTitle } from './conversations.service.js';
 import { DocumentsService, type DocumentToolset } from './documents.service.js';
@@ -57,6 +58,12 @@ const REVIEW: ChatMessage = {
   ].join('\n'),
 };
 
+const EDITS_DONE = 'Modifiche già applicate: in revisione i documenti sono in sola lettura.';
+const REVIEW_EDITS: ChatMessage = {
+  role: 'user',
+  content: `${REVIEW.content}\nLe modifiche ai documenti sono già applicate: non ripeterle, correggi solo il testo della risposta.`,
+};
+
 const ANSWER_NOW: ChatMessage = { role: 'user', content: 'Rispondi ora con i dati già raccolti, senza altri strumenti.' };
 
 /** Risultati da non accorciare: il modello ci lavora sopra (riscrive paragrafi, cita articoli). */
@@ -100,6 +107,8 @@ export function compressHistory(history: AssistantMessage[]): AssistantMessage[]
           ...m,
           content: m.content
             .replace(/\*\*/g, '')
+            .replace(/[\u{2705}\u{2714}\u{2713}\u{2611}]\u{FE0F}?/gu, 'sì')
+            .replace(/[\u{274C}\u{2717}\u{2718}\u{2612}]\u{FE0F}?/gu, 'no')
             .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]\u{FE0F}?/gu, '')
             .split('\n')
             .map((l) => l.replace(/[ \t]+$/, '').replace(/ {2,}/g, ' '))
@@ -355,8 +364,8 @@ export class AssistantService {
             // Bozza: si rivede (con gli strumenti) prima di rispondere.
             draft = answer;
             restart();
-            messages.push({ role: 'assistant', content: answer }, REVIEW);
-            stepStart = messages.length;
+            // stepStart resta: la revisione vede i risultati interi come li ha visti la bozza.
+            messages.push({ role: 'assistant', content: answer }, options.edits ? REVIEW_EDITS : REVIEW);
             continue;
           }
           if (!answer && draft !== null) {
@@ -364,14 +373,17 @@ export class AssistantService {
             restart();
             if (emit) emit({ tipo: 'testo', delta: draft });
           }
-          return this.done(answer || draft || res.content, steps, modifiche, username);
+          return this.done(answer || draft || '', steps, modifiche, username);
         }
         restart();
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
         const runOne = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
-          docTools && call.name.startsWith('documento_')
+          draft !== null && call.name in EDIT_TOOLS
+            ? // In revisione le modifiche sono già fatte: ripeterle duplicherebbe paragrafi o colpirebbe il § sbagliato.
+              Promise.resolve({ text: EDITS_DONE, step: { tool: call.name, params: call.arguments } })
+            : docTools && call.name.startsWith('documento_')
             ? docTools.run(call.name, call.arguments, profile)
             : this.tools.run(toolset, call.name, call.arguments, profile);
         // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).

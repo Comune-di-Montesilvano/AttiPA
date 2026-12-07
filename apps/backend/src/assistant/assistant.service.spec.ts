@@ -573,7 +573,7 @@ describe('livelli e revisione critica', () => {
 });
 
 describe('storia compressa', () => {
-  const old = '## Titolo\n\n**Capitolo** 10565/0 ⚠️ vincolato ✅\n\n\n| Cap | Disp |\n|---|---|\n| 10565/0 | 557,56 € |';
+  const old = '## Titolo\n\n**Capitolo** 10565/0 ⚠️ vincolato 📌\n\n\n| Cap | Disp |\n|---|---|\n| 10565/0 | 557,56 € |';
   const history: AssistantMessage[] = [
     { role: 'user', content: 'domanda **in grassetto**\n\n\nfine' },
     { role: 'assistant', content: old },
@@ -599,5 +599,41 @@ describe('storia compressa', () => {
     const { llm, requests } = fakeLlm([text('bozza'), text('ok')]);
     await new AssistantService(llm, fakeTinn()).chat(history, 'mrossi', now);
     expect(requests[0]!.messages.map((m) => m.content)).toContain('## Titolo\nCapitolo 10565/0 vincolato\n| Cap | Disp |\n| 10565/0 | 557,56 € |');
+  });
+});
+
+describe('revisione: correzioni della review finale', () => {
+  it('la revisione vede i risultati come la bozza (non accorciati)', async () => {
+    const big = { columns: ['T'], rows: Array.from({ length: 40 }, (_, i) => ['x'.repeat(200) + i]), truncated: false };
+    const eight: ChatResult = { content: '', toolCalls: Array.from({ length: 8 }, (_, i) => ({ id: `t${i}`, name: 'tinn_storia_capitolo', arguments: { CAPITOLO: i + 1 } })) };
+    const { llm, requests } = fakeLlm([eight, text('bozza'), text('rivista')]);
+    await new AssistantService(llm, fakeTinn({ runQuery: vi.fn().mockResolvedValue(big) })).chat(ask, 'mrossi', now, { atto: true });
+    const tools = (i: number) => requests[i]!.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+    expect(tools(2)).toEqual(tools(1));
+  });
+
+  it('atto: in revisione le modifiche ai documenti sono rifiutate (già applicate)', async () => {
+    const run = vi.fn().mockResolvedValue({ text: 'ok', step: { tool: 'documento_sostituisci', params: {} } });
+    const def = { name: 'documento_sostituisci', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } };
+    const documents = { definitions: [def], run };
+    const { llm, requests } = fakeLlm([call('documento_sostituisci', {}, 'a'), text('Fatto'), call('documento_sostituisci', {}, 'b'), text('Fatto, rivisto')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, edits: true, documents });
+    expect(res.reply).toBe('Fatto, rivisto');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(requests[3]!.messages.at(-1)!.content).toContain('già applicate');
+  });
+
+  it('prima risposta con tool call scritta come testo: mai mostrata', async () => {
+    const { llm } = fakeLlm([text('<tool_call>{"name":"tinn_info"}</tool_call>')]);
+    expect((await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now)).reply).not.toContain('<tool_call>');
+  });
+
+  it('storia compressa: spunte e croci diventano sì/no', () => {
+    const h: AssistantMessage[] = [
+      { role: 'assistant', content: '| 10565/0 | ✅ |\n| 20137/10 | ❌ |' },
+      { role: 'user', content: 'ok' },
+      { role: 'assistant', content: 'ultima' },
+    ];
+    expect(compressHistory(h)[0]!.content).toBe('| 10565/0 | sì |\n| 20137/10 | no |');
   });
 });
