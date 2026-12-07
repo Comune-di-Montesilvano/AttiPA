@@ -86,6 +86,29 @@ export function trimToolResults(messages: ChatMessage[], keepFrom: number, budge
   return out;
 }
 
+/**
+ * Storia compressa (stile telegrafico): le risposte vecchie dell'assistente perdono la formattazione che non porta
+ * contenuto (grassetto, emoji, separatori di tabella, righe vuote). Messaggi dell'operatore e ultima risposta intatti.
+ * Deterministica: lo stesso messaggio si comprime sempre uguale (inizio delle richieste stabile tra i giri).
+ */
+export function compressHistory(history: AssistantMessage[]): AssistantMessage[] {
+  const lastAssistant = history.map((m) => m.role).lastIndexOf('assistant');
+  return history.map((m, i) =>
+    m.role !== 'assistant' || i === lastAssistant
+      ? m
+      : {
+          ...m,
+          content: m.content
+            .replace(/\*\*/g, '')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]\u{FE0F}?/gu, '')
+            .split('\n')
+            .map((l) => l.replace(/[ \t]+$/, '').replace(/ {2,}/g, ' '))
+            .filter((l) => l.trim() !== '' && !/^[|\s:-]+$/.test(l))
+            .join('\n'),
+        },
+  );
+}
+
 /** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
 const family = (tool: string) => {
   const f = tool.split('_')[0]!;
@@ -281,7 +304,7 @@ export class AssistantService {
     const messages: ChatMessage[] = [
       { role: 'system', content: systemPrompt(today, toolset.tinnAvailable, backup) },
       ...(options.context ? [{ role: 'user' as const, content: `Contesto della conversazione (non è una domanda):\n${options.context}` }] : []),
-      ...history,
+      ...compressHistory(history),
     ];
     const docTools = options.documents ?? null;
     const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;

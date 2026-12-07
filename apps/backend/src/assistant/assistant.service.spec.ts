@@ -13,7 +13,7 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
-import { AssistantService as Svc, needsReasoning, trimToolResults } from './assistant.service.js';
+import { AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -569,5 +569,35 @@ describe('livelli e revisione critica', () => {
     const { llm, requests } = fakeLlm([text('bozza')], 6, 'off');
     expect((await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true })).reply).toBe('bozza');
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('storia compressa', () => {
+  const old = '## Titolo\n\n**Capitolo** 10565/0 ⚠️ vincolato ✅\n\n\n| Cap | Disp |\n|---|---|\n| 10565/0 | 557,56 € |';
+  const history: AssistantMessage[] = [
+    { role: 'user', content: 'domanda **in grassetto**\n\n\nfine' },
+    { role: 'assistant', content: old },
+    { role: 'user', content: 'seguito' },
+    { role: 'assistant', content: old },
+    { role: 'user', content: 'ancora' },
+  ];
+
+  it("risposte vecchie dell'assistente senza grassetto, emoji, separatori di tabella, righe vuote multiple", () => {
+    expect(compressHistory(history)[1]!.content).toBe('## Titolo\nCapitolo 10565/0 vincolato\n| Cap | Disp |\n| 10565/0 | 557,56 € |');
+  });
+
+  it("messaggi dell'operatore e ultima risposta intatti; deterministica", () => {
+    const out = compressHistory(history);
+    expect(out[0]).toEqual(history[0]);
+    expect(out[2]).toEqual(history[2]);
+    expect(out[3]).toEqual(history[3]);
+    expect(out[4]).toEqual(history[4]);
+    expect(compressHistory(history)).toEqual(out);
+  });
+
+  it('applicata alla storia mandata al modello', async () => {
+    const { llm, requests } = fakeLlm([text('bozza'), text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(history, 'mrossi', now);
+    expect(requests[0]!.messages.map((m) => m.content)).toContain('## Titolo\nCapitolo 10565/0 vincolato\n| Cap | Disp |\n| 10565/0 | 557,56 € |');
   });
 });
