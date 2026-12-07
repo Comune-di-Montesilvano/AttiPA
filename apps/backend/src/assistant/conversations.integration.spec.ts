@@ -228,6 +228,11 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
 
     beforeAll(() => {
       vi.spyOn(app.get(LlmService), 'chat').mockImplementation(async (req: ChatRequest) => {
+        // Revisione critica: qui il modello conferma la bozza (né registrata né presa dalla coda preparata).
+        const last = req.messages.at(-1);
+        if (last?.role === 'user' && last.content.startsWith('Revisione della bozza')) {
+          return { content: req.messages.at(-2)!.content, toolCalls: [] };
+        }
         requests.push(structuredClone({ ...req, onDelta: undefined }));
         const next = replies.shift();
         if (!next) throw new Error('nessuna risposta preparata');
@@ -238,8 +243,8 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
     it('messaggio → risposta salvata con gli strumenti; ultima attività aggiornata', async () => {
       const c = await create();
       await app.get(DataSource).getRepository(Conversation).update(c.id, { ultimaAttivita: new Date('2026-01-01T00:00:00Z') });
-      // Atto: dopo la bozza, risposta finale ragionata senza strumenti.
-      replies = [call('norme_elenco', {}), text('bozza'), text('Servono oggetto e importo.')];
+      // Atto: ragiona a ogni passo; la revisione (nel mock) conferma la bozza.
+      replies = [call('norme_elenco', {}), text('Servono oggetto e importo.')];
       const res = await send(c.id, 'Scriviamo la determina');
       expect(res.status).toBe(201);
       const m = (await res.json()) as ConversationMessage;
@@ -250,7 +255,6 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(system).toContain('Documenti: nessuno.');
       expect(requests.at(-2)!.tools!.some((t) => t.name.startsWith('documento_'))).toBe(false);
       expect(requests.at(-1)).toMatchObject({ thinking: true });
-      expect(requests.at(-1)!.toolChoice).toBe('none');
       const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
       expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([
         ['user', 'Scriviamo la determina'],
@@ -404,10 +408,11 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
 
     it('atto: nessuna chiamata per il titolo', async () => {
       const c = await create();
-      replies = [text('bozza'), text('Ok.')];
+      replies = [text('Ok.')];
       const n = requests.length;
       expect((await send(c.id, 'inizia')).status).toBe(201);
-      expect(requests.slice(n).map((r) => r.thinking)).toEqual([false, true]);
+      // Una sola chiamata registrata (la revisione nel mock non lo è): nessuna per il titolo.
+      expect(requests.slice(n).map((r) => r.thinking)).toEqual([true]);
       expect(((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).titolo).toBe('Determina + Capitolato');
     });
 
