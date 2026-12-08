@@ -313,6 +313,14 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect(b.status).toBe(201);
   });
 
+  it('turno giornaliero: una sola istanza lo prende, il giorno dopo di nuovo libero', async () => {
+    await app.get(DataSource).query(`DELETE FROM app_settings WHERE key LIKE 'normattiva.turno.%'`);
+    const [a, b] = await Promise.all([svc.claimTurn('aggiornamento', '2026-05-01'), svc.claimTurn('aggiornamento', '2026-05-01')]);
+    expect([a, b].sort()).toEqual([false, true]);
+    expect(await svc.claimTurn('abrogazioni', '2026-05-01')).toBe(true);
+    expect(await svc.claimTurn('aggiornamento', '2026-05-02')).toBe(true);
+  });
+
   it('aggiornamento con data di vigenza anteriore all\'ultima versione: si aggiorna quella, niente versione coperta', async () => {
     // Leggi importate prima delle API Open Data: valid_from = giorno del download, successivo all'inizio vero.
     const urn = 'urn:nir:stato:legge:2019-05-05;55';
@@ -590,6 +598,12 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     it('articolo solo in un allegato chiesto senza allegato: errore che indica l\'allegato', async () => {
       await expect(svc.article(idU, '7')).rejects.toThrow(/II\.14/);
       await expect(svc.article(idU, '9', undefined, 'II.14')).rejects.toThrow(/allegato II\.14/);
+    });
+
+    it('allegato scritto in modo diverso: riconosciuto; inesistente: errore con gli allegati disponibili', async () => {
+      expect(await svc.article(idU, '1', undefined, 'Allegato ii.14')).toMatchObject({ text: 'Allegato uno.', annex: 'II.14' });
+      expect(await svc.article(idU, '7', undefined, 'all. II. 14')).toMatchObject({ text: 'Allegato sette.', annex: 'II.14' });
+      await expect(svc.article(idU, '1', undefined, 'II.99')).rejects.toThrow(/allegato II\.99 non presente.*disponibili: II\.14/i);
     });
 
     it('indice dal Markdown della versione vigente', async () => {

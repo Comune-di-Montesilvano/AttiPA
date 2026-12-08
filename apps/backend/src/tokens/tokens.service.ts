@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, type Repository } from 'typeorm';
@@ -83,6 +83,7 @@ export class TokensService {
   async setContextProfile(username: string, id: string, profile: unknown): Promise<ApiTokenInfo> {
     const row = await this.tokens.findOne({ where: { id, username } });
     if (!row) throw new NotFoundException('Token non trovato');
+    if (row.revokedAt) throw new ConflictException('Token revocato: non modificabile');
     row.contextProfile = profile ? normalizeContextProfile(profile) : null;
     await this.tokens.update({ id }, { contextProfile: row.contextProfile });
     return toInfo(row);

@@ -51,4 +51,8 @@ export class LawImport {
 
   @Column({ type: 'timestamptz', nullable: true })
   finito!: Date | null;
+
+  /** Presa in corso: cambia a ogni presa; solo chi la detiene scrive l'esito. */
+  @Column({ type: 'uuid', nullable: true })
+  esecutore!: string | null;
 }

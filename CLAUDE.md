@@ -182,7 +182,7 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `Authorization: Bearer attipa_pat_<32 byte base64url>`. Tabella `api_tokens`: SHA-256 del token
   (mai in chiaro), prefisso, scadenza (max `MCP_TOKEN_MAX_DAYS`, default 90), revoca, ultimo uso
   (aggiornato al più ogni 5 minuti), max 10 attivi per operatore. `GET/POST /tokens`,
-  `DELETE /tokens/:id`: ognuno vede e revoca solo i propri. `PATCH /tokens/:id {contextProfile}`: profilo di
+  `DELETE /tokens/:id`: ognuno vede e revoca solo i propri. `PATCH /tokens/:id {contextProfile}` (campo obbligatorio, null = predefinito; 409 su token revocato): profilo di
   contesto proprio del token (colonna `context_profile`, null = quello dell'assistente), anche in creazione.
 - Limite noto: il token vale finché non scade o viene revocato anche se l'operatore esce dal
   gruppo AD (il ruolo è quello dell'ultimo login). Scadenza breve per questo.
@@ -283,8 +283,11 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   volta. Azioni `scarica`, `risolvi`, `aggiornati`, `stato`; priorità assistente 0, admin 1, aggiornamento 2,
   catalogo 3; indice unico parziale `(azione, chiave)` sui lavori attivi (richieste uguali condividono il lavoro, la
   priorità sale), claim `FOR UPDATE SKIP LOCKED`, 3 tentativi a 1 e 5 minuti di distanza (`retryDelaysS`; errori
-  < 500 subito in `errore`, esito `{status}`), `in_corso` da più di 10 min torna in coda, lavori `fatto` cancellati
-  dopo 30 giorni. Dopo un lavoro dell'assistente il consumatore aspetta 1,5 s il seguito (risolvi → scarica) prima di
+  < 500 subito in `errore`, esito `{status}`), `in_corso` da più di 10 min torna in coda (in `errore` se già al 3°
+  tentativo), lavori `fatto` cancellati dopo 30 giorni. `esecutore` (uuid nuovo a ogni presa): l'esito lo scrive solo
+  chi ha la presa; allo spegnimento (`enableShutdownHooks`) il lavoro in corso torna in coda senza contare il
+  tentativo. Controllo giornaliero e abrogazioni: con più istanze li fa solo chi prende il turno del giorno
+  (`app_settings` `normattiva.turno.*`). Dopo un lavoro dell'assistente il consumatore aspetta 1,5 s il seguito (risolvi → scarica) prima di
   un lavoro meno urgente.
 - Leggi: `POST /norme/normattiva {ref}` (admin) → lavoro `scarica` e attesa fino a 170 s: 201 con la legge, 202
   `{stato, posizione}` se ancora in coda. `valid_from` = `dataVigenza` del gateway (inizio della versione vigente).

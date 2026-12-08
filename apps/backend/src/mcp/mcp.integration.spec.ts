@@ -224,6 +224,15 @@ describe.skipIf(!process.env.DATABASE_URL)('server MCP con token personali', () 
     expect(lastPreset()).toBe('piccolo');
     expect((await patch(plain.id, { contextProfile: { preset: 'grande' } }, asAdmin)).status).toBe(404);
 
+    // Corpo vuoto o lista: rifiutati, il profilo resta; token revocato: non modificabile.
+    expect((await patch(plain.id, { contextProfile: { preset: 'grande' } })).status).toBe(200);
+    expect((await patch(plain.id, {})).status).toBe(400);
+    expect((await patch(plain.id, { contextProfile: [] })).status).toBe(400);
+    const listed = ((await (await api('/tokens')).json()) as ApiTokensResponse).tokens;
+    expect(listed.find((t) => t.id === plain.id)?.contextProfile?.preset).toBe('grande');
+    expect((await api(`/tokens/${plain.id}`, { method: 'DELETE' })).status).toBeLessThan(300);
+    expect((await patch(plain.id, { contextProfile: null })).status).toBe(409);
+
     const withProfile = await api('/tokens', { method: 'POST', body: JSON.stringify({ name: 'con profilo', days: 7, contextProfile: { preset: 'medio' } }) });
     expect(((await withProfile.json()) as CreatedApiToken).contextProfile?.preset).toBe('medio');
     run.mockRestore();

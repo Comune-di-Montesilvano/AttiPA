@@ -37,6 +37,7 @@ interface Row {
   creato: Date;
   iniziato: Date | null;
   finito: Date | null;
+  esecutore: string | null;
 }
 
 const toJob = (r: Row): LawImport => ({
@@ -54,6 +55,7 @@ const toJob = (r: Row): LawImport => ({
   creato: r.creato,
   iniziato: r.iniziato,
   finito: r.finito,
+  esecutore: r.esecutore,
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -70,6 +72,8 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
   private running = false;
   private wake: (() => void) | null = null;
   private lastCleanup = 0;
+  /** Lavoro in esecuzione su questa istanza: allo spegnimento torna in coda. */
+  private current: LawImport | null = null;
   /** Attesa quando la coda è vuota (ms). */
   pollMs = 2000;
   /** Attesa prima del 2° e del 3° tentativo (s): un gateway che si riavvia non manda tutto il catalogo in errore. */
@@ -86,8 +90,12 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
     this.start();
   }
 
-  onApplicationShutdown(): void {
+  /** Spegnimento pulito: il lavoro in corso torna in coda subito, senza contare il tentativo. */
+  async onApplicationShutdown(): Promise<void> {
     this.stop();
+    const job = this.current;
+    this.current = null;
+    if (job) await this.release(job).catch(() => undefined);
   }
 
   register(azione: LawJobAction, handler: LawJobHandler): void {
@@ -192,16 +200,17 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
       }
       if (!this.running) {
         // Fermato durante il claim: il lavoro torna in coda subito, senza aspettare STALE_MINUTES.
-        await this.ds
-          .query(`UPDATE law_imports SET stato = 'in_coda', tentativi = tentativi - 1, iniziato = NULL WHERE id = $1 AND stato = 'in_corso'`, [job.id])
-          .catch(() => undefined);
+        await this.release(job).catch(() => undefined);
         break;
       }
+      this.current = job;
       try {
         await this.run(job);
       } catch (e) {
         // Esito non salvato (DB giù): il lavoro resta in_corso e torna in coda dopo STALE_MINUTES.
         this.log.warn(`Coda Normattiva, esito di ${job.id} non salvato: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        if (this.current === job) this.current = null;
       }
       if (job.priorita === PRIORITY.assistente && this.assistantGraceMs > 0 && this.running) await this.idle(this.assistantGraceMs);
     }
@@ -219,13 +228,27 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
     this.wake = null;
   }
 
-  private async claim(): Promise<LawImport | null> {
+  /** Rimette in coda un lavoro preso da questa istanza e non eseguito: il tentativo non conta. */
+  private async release(job: LawImport): Promise<void> {
     await this.ds.query(
-      `UPDATE law_imports SET stato = 'in_coda' WHERE stato = 'in_corso' AND iniziato < now() - make_interval(mins => $1)`,
-      [STALE_MINUTES],
+      `UPDATE law_imports SET stato = 'in_coda', tentativi = tentativi - 1, iniziato = NULL, esecutore = NULL
+       WHERE id = $1 AND stato = 'in_corso' AND esecutore = $2`,
+      [job.id, job.esecutore],
+    );
+  }
+
+  private async claim(): Promise<LawImport | null> {
+    // Lavoro di una replica caduta: torna in coda; se è caduta a ogni tentativo (l'atto la fa cadere) è un errore.
+    await this.ds.query(
+      `UPDATE law_imports SET esecutore = NULL,
+         stato = CASE WHEN tentativi >= $2 THEN 'errore' ELSE 'in_coda' END,
+         ultimo_errore = CASE WHEN tentativi >= $2 THEN 'lavoro interrotto a ogni tentativo' ELSE ultimo_errore END,
+         finito = CASE WHEN tentativi >= $2 THEN now() END
+       WHERE stato = 'in_corso' AND iniziato < now() - make_interval(mins => $1)`,
+      [STALE_MINUTES, MAX_ATTEMPTS],
     );
     const res = (await this.ds.query(
-      `UPDATE law_imports SET stato = 'in_corso', iniziato = now(), tentativi = tentativi + 1
+      `UPDATE law_imports SET stato = 'in_corso', iniziato = now(), tentativi = tentativi + 1, esecutore = gen_random_uuid()
        WHERE id = (SELECT id FROM law_imports WHERE stato = 'in_coda'
          AND (tentativi = 0 OR iniziato <= now() - make_interval(secs => coalesce(($1::float8[])[tentativi], 0)))
          ORDER BY priorita, creato FOR UPDATE SKIP LOCKED LIMIT 1)
@@ -241,7 +264,11 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
     try {
       if (!handler) throw new Error(`nessun gestore per «${job.azione}»`);
       const esito = await handler(job);
-      await this.ds.query(`UPDATE law_imports SET stato = 'fatto', esito = $2, ultimo_errore = NULL, finito = now() WHERE id = $1`, [job.id, esito]);
+      await this.ds.query(
+        `UPDATE law_imports SET stato = 'fatto', esito = $2, ultimo_errore = NULL, finito = now(), esecutore = NULL
+         WHERE id = $1 AND esecutore = $3`,
+        [job.id, esito, job.esecutore],
+      );
     } catch (e) {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 1000);
       // 4xx del gateway (atto inesistente, input non valido) e azioni sconosciute: inutile riprovare.
@@ -249,9 +276,9 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
       // Codice HTTP nell'esito: chi aspetta il lavoro ripropone lo stesso errore (409, 404…).
       const status = e instanceof HttpException ? { status: e.getStatus() } : null;
       await this.ds.query(
-        `UPDATE law_imports SET stato = $2::varchar, ultimo_errore = $3, esito = $4,
-           finito = CASE WHEN $2::varchar = 'errore' THEN now() END WHERE id = $1`,
-        [job.id, final ? 'errore' : 'in_coda', msg, status],
+        `UPDATE law_imports SET stato = $2::varchar, ultimo_errore = $3, esito = $4, esecutore = NULL,
+           finito = CASE WHEN $2::varchar = 'errore' THEN now() END WHERE id = $1 AND esecutore = $5`,
+        [job.id, final ? 'errore' : 'in_coda', msg, status, job.esecutore],
       );
       if (final) this.log.warn(`Normattiva ${job.azione} ${job.chiave}: ${msg}`);
     }

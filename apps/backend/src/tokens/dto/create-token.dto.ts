@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { ContextProfileDto } from '../../tools/dto/context-profile.dto.js';
 
 export class CreateTokenDto {
@@ -21,9 +21,10 @@ export class CreateTokenDto {
   contextProfile?: ContextProfileDto;
 }
 
-/** PATCH /tokens/:id — null torna al profilo dell'assistente. */
+/** PATCH /tokens/:id — null torna al profilo dell'assistente; il campo è obbligatorio (corpo vuoto = 400). */
 export class TokenContextDto {
-  @IsOptional()
+  @ValidateIf((o: TokenContextDto) => o.contextProfile !== null)
+  @IsObject()
   @ValidateNested()
   @Type(() => ContextProfileDto)
   contextProfile!: ContextProfileDto | null;

@@ -53,6 +53,23 @@ describe('NormeScheduler', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
+  it('turno già preso da un\'altra istanza: controllo giornaliero e abrogazioni saltati', async () => {
+    const sync = vi.fn().mockResolvedValue({ checked: 0, updated: 0, errors: [] });
+    const checkRepeals = vi.fn().mockResolvedValue({ controllate: 0, abrogate: 0 });
+    const claimTurn = vi.fn().mockResolvedValue(false);
+    const s = new NormeScheduler(config(5), new SchedulerRegistry(), { syncNormattiva: sync, checkRepeals, claimTurn } as unknown as NormeService);
+    await s.tick();
+    await s.repeals();
+    expect(claimTurn.mock.calls.map((c) => c[0])).toEqual(['aggiornamento', 'abrogazioni']);
+    expect(sync).not.toHaveBeenCalled();
+    expect(checkRepeals).not.toHaveBeenCalled();
+    claimTurn.mockResolvedValue(true);
+    await s.tick();
+    await s.repeals();
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(checkRepeals).toHaveBeenCalledTimes(1);
+  });
+
   it('errore del controllo: loggato, non propagato', async () => {
     const s = new NormeScheduler(config(5), new SchedulerRegistry(), { syncNormattiva: vi.fn().mockRejectedValue(new Error('giù')) } as unknown as NormeService);
     await expect(s.run()).resolves.toBeUndefined();

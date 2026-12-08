@@ -22,7 +22,7 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const hour = this.config.get('norme', { infer: true }).syncHour;
-    const job = CronJob.from({ cronTime: `0 0 ${hour} * * *`, timeZone: 'Europe/Rome', onTick: () => void this.run() });
+    const job = CronJob.from({ cronTime: `0 0 ${hour} * * *`, timeZone: 'Europe/Rome', onTick: () => void this.tick() });
     this.registry.addCronJob(JOB, job);
     job.start();
     // Abrogazioni: una volta a settimana, mezz'ora dopo il controllo giornaliero della domenica.
@@ -44,6 +44,17 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
     if (this.registry.doesExist('cron', REPEALS)) this.registry.deleteCronJob(REPEALS);
   }
 
+  /** Controllo giornaliero programmato: con più istanze lo fa solo quella che prende il turno. */
+  async tick(): Promise<void> {
+    try {
+      if (!(await this.norme.claimTurn('aggiornamento'))) return;
+    } catch (e) {
+      this.log.error(`Controllo Normattiva non avviato: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    await this.run();
+  }
+
   /** Un controllo alla volta; gli errori restano nel log. */
   run(): Promise<void> {
     this.running ??= this.norme
@@ -59,6 +70,7 @@ export class NormeScheduler implements OnModuleInit, OnModuleDestroy {
   /** Controllo delle abrogazioni; gli errori restano nel log. */
   async repeals(): Promise<void> {
     try {
+      if (!(await this.norme.claimTurn('abrogazioni'))) return;
       const r = await this.norme.checkRepeals();
       this.log.log(`Normattiva: ${r.controllate} leggi controllate, ${r.abrogate} abrogate`);
     } catch (e) {
