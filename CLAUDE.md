@@ -109,7 +109,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `<tipo>-<n>.rtf` (mai il nome caricato; bozze via `/rtf/da-markdown`); `GET …/messaggi/:mid/rtf` una risposta.
   Strumenti `documento_elenco|leggi|cerca|sostituisci|inserisci_dopo|elimina` **solo nell'assistente interno, non
   in MCP**. Blocchi nel backend: in `parere` sola lettura; in `revisionare` modifiche solo dopo `…/approva`
-  dell'operatore, per un solo giro (poi `revisione_approvata` torna false).
+  dell'operatore, per un solo giro (poi `revisione_approvata` torna false; un'approvazione data durante la risposta
+  vale per il giro dopo). Strumenti di modifica offerti al modello solo con una bozza da scrivere o una revisione
+  approvata. `PUT`/`DELETE …/documenti/:n` e `…/annulla` → 409 mentre l'assistente risponde (`in_corso_dal`).
 - **I risultati delle query (creditori, importi) vanno al modello**: endpoint senza contratto e
   DPA dell'ente vietati. Default: Ollama del compose, solo rete interna.
 - Su CPU un modello da 4B genera ~7 token/s e qwen3 «ragiona» anche sulle risposte brevi: una
@@ -203,12 +205,14 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - RTF a paragrafi (`app/rtf.py`, solo libreria standard): `POST /rtf/paragrafi` → `{paragrafi:[{n, testo,
   modificabile}]}`; `POST /rtf/applica` (multipart `file` + `modifiche` JSON, max 500) → `{rtf (base64), paragrafi}`,
   modifica rifiutata → 422 col messaggio per il modello; `POST /rtf/da-markdown {markdown}` → RTF (pandoc);
-  `/convert?target=rtf`. Corpo diviso a `\par`/`\cell`; intestazioni, piè, note, tabelle di font/colori/stili
-  saltate; campi, immagini e oggetti → segnaposto protetti `⟦k: …⟧` che il testo nuovo deve conservare; gruppi
+  `/convert?target=rtf`. Corpo diviso a `\par`/`\cell`/`\nestcell`; intestazioni, piè, tabelle di font/colori/stili
+  saltate; campi, immagini, oggetti e note (richiamo `\chftn` + gruppo `\footnote` = un oggetto, `⟦k: nota: inizio⟧`)
+  → segnaposto protetti `⟦k: …⟧` che il testo nuovo deve conservare (la nota resta dove la mette il testo); gruppi
   su più paragrafi → sola lettura; LibreOffice chiude i paragrafi in `{…\par}` (gruppo di sola formattazione =
-  terminatore), Word in `{… testo\par }` (graffe dopo il terminatore assorbite); note e segnalibri nel paragrafo
+  terminatore), Word in `{… testo\par }` (graffe dopo il terminatore assorbite); segnalibri nel paragrafo
   modificato rimessi tali e quali; `\nonesttables` saltato. Byte fuori dai paragrafi toccati identici; testo nuovo in un gruppo `{<formato> \uc1 …}`,
-  `**`/`*`/`__` → grassetto/corsivo/sottolineato.
+  `**`/`*`/`__` → grassetto/corsivo/sottolineato solo col segno attaccato al testo («5 * 3 * 2» resta testo).
+  Carattere di riserva dopo un carattere Unicode anche come control word (`\ldblquote`): saltato.
 - `POST /markdown` (multipart `file`: .docx .odt .html .htm .rtf .doc .pdf, max 20 MB) →
   `{markdown, warnings}`: import di regolamenti e documenti (ogni import diventa Markdown).
   DOCX/ODT/HTML con pandoc (`--sandbox`: un `<iframe src>` caricato verrebbe scaricato; `--to gfm-raw_html`: niente HTML grezzo; titolo Word dai metadati con `app/title.gfm`), RTF/DOC prima in DOCX con LibreOffice, PDF con
