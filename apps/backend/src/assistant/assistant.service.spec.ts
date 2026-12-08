@@ -199,6 +199,13 @@ describe('titolo e allegati della chat', () => {
     expect(cleanTitle('   ')).toBe('');
   });
 
+  it('cleanTitle: grassetto attorno al prefisso, titolo Markdown, blocco di ragionamento', () => {
+    expect(cleanTitle('**Titolo:** Spese di pulizia')).toBe('Spese di pulizia');
+    expect(cleanTitle('## Spese di pulizia')).toBe('Spese di pulizia');
+    expect(cleanTitle('<think>ragiono sul titolo</think>\n\nTitolo: Spese di pulizia')).toBe('Spese di pulizia');
+    expect(cleanTitle('<think>\nragiono\n')).toBe('');
+  });
+
   it('fallbackTitle: prima parte della domanda, a parola intera', () => {
     const q = 'Quanto resta da impegnare sul capitolo delle pulizie degli uffici comunali per il 2027 e il 2028?';
     const t = fallbackTitle(q);
