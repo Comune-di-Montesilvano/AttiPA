@@ -150,6 +150,45 @@ describe.skipIf(!process.env.DATABASE_URL)('coda verso Normattiva', () => {
     expect(ran).toEqual(['orfano']);
   });
 
+  it('lavoro interrotto a ogni tentativo: errore dopo MAX_ATTEMPTS, non ritentato', async () => {
+    const id = await queue.enqueue({ azione: 'scarica', chiave: 'crash', origine: 'catalogo' });
+    await ds.query(`UPDATE law_imports SET stato = 'in_corso', iniziato = now() - interval '11 minutes', tentativi = 3 WHERE id = $1`, [id]);
+    queue.start();
+    await sleep(200);
+    const s = await queue.status(id);
+    expect(s.stato).toBe('errore');
+    expect(s.errore).toContain('interrotto');
+    expect(ran).toEqual([]);
+  });
+
+  it('spegnimento durante un lavoro: torna in coda senza contare il tentativo', async () => {
+    let release!: () => void;
+    queue.register('scarica', () => new Promise((r) => (release = () => r({ ok: 1 }))));
+    const id = await queue.enqueue({ azione: 'scarica', chiave: 'lungo', origine: 'catalogo' });
+    queue.start();
+    for (let i = 0; i < 50 && (await queue.status(id)).stato !== 'in_corso'; i++) await sleep(20);
+    await queue.onApplicationShutdown();
+    const [row] = (await ds.query(`SELECT stato, tentativi FROM law_imports WHERE id = $1`, [id])) as { stato: string; tentativi: number }[];
+    expect(row).toEqual({ stato: 'in_coda', tentativi: 0 });
+    release();
+    await sleep(50);
+    expect((await queue.status(id)).stato).toBe('in_coda');
+  });
+
+  it('lavoro ripreso da un altro consumatore: l\'esito del primo non lo sovrascrive', async () => {
+    let release!: () => void;
+    queue.register('scarica', () => new Promise((r) => (release = () => r({ ok: 'primo' }))));
+    const id = await queue.enqueue({ azione: 'scarica', chiave: 'conteso', origine: 'catalogo' });
+    queue.start();
+    for (let i = 0; i < 50 && (await queue.status(id)).stato !== 'in_corso'; i++) await sleep(20);
+    await ds.query(`UPDATE law_imports SET esecutore = gen_random_uuid(), iniziato = now() WHERE id = $1`, [id]);
+    release();
+    await sleep(100);
+    const s = await queue.status(id);
+    expect(s.stato).toBe('in_corso');
+    expect(s.esito).toBeNull();
+  });
+
   it('wait restituisce la posizione entro il tempo dato', async () => {
     let release!: () => void;
     queue.register('risolvi', () => new Promise((r) => (release = () => r({})))); // occupa il consumatore

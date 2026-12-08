@@ -157,11 +157,14 @@ export function searchForModel(res: NormaSearchResult, query: string, profile: C
   }
   if (res.excluded.allegato) notes.push(`${res.excluded.allegato} passaggi pertinenti negli allegati: per vederli includi ["allegati"].`);
   if (res.excluded.transitorie) notes.push(`${res.excluded.transitorie} passaggi pertinenti nelle norme transitorie: per vederli includi ["transitorie"].`);
-  const body = (n: number) => ({
-    risultati: risultati.slice(0, n),
-    ...(notes.length ? { nota: notes.join(' ') } : {}),
-    ...(res.hits.slice(0, n).some((h) => h.source === 'normattiva') ? { avviso: NORMATTIVA_NOTICE } : {}),
-  });
+  const body = (n: number) => {
+    const all = n < risultati.length ? [...notes, `${risultati.length - n} risultati tolti per stare nel limite di testo: una domanda più precisa o «leggi» li mostra.`] : notes;
+    return {
+      risultati: risultati.slice(0, n),
+      ...(all.length ? { nota: all.join(' ') } : {}),
+      ...(res.hits.slice(0, n).some((h) => h.source === 'normattiva') ? { avviso: NORMATTIVA_NOTICE } : {}),
+    };
+  };
   let n = risultati.length;
   let text = JSON.stringify(body(n));
   while (text.length > profile.maxChars && n > 0) text = JSON.stringify(body(--n));

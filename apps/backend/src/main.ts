@@ -31,6 +31,8 @@ async function bootstrap(): Promise<void> {
   }
 
   setupApp(app);
+  // SIGTERM (deploy): onApplicationShutdown rimette in coda il download Normattiva in corso.
+  app.enableShutdownHooks();
 
   await app.listen(config.get('port', { infer: true }));
 }

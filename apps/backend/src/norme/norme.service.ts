@@ -451,7 +451,7 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
     if (!art) throw new BadRequestException(`Articolo non valido: «${articolo}» (es. «12», «12-bis»)`);
     const day = date ?? todayRome();
     const doc = await this.resolveDocument(documento, day);
-    const label = annex?.trim() || null;
+    const label = annex?.trim() ? await this.annexLabel(doc.version_id, doc.title, annex) : null;
     const rows = (await this.ds.query(
       `SELECT ordinal, heading, text FROM document_chunks
        WHERE version_id = $1 AND article = $2 AND annex IS NOT DISTINCT FROM $3 ORDER BY ordinal`,
@@ -493,6 +493,25 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
       text: chunks.map((c) => c.text).join('\n\n'),
       ...(others.length ? { note: `Nel documento ci sono altri articoli ${art}: ${others.join('; ')}. Mostrato il primo.` } : {}),
     };
+  }
+
+  /**
+   * Etichetta di allegato come salvata, da quella scritta dal modello («Allegato ii.14», «all. II. 14» → «II.14»).
+   * Allegato inesistente → errore con quelli disponibili.
+   */
+  private async annexLabel(versionId: string, title: string, asked: string): Promise<string> {
+    const key = (x: string) => x.replace(/^\s*all(?:egato|\.)?\s*/i, '').replace(/\s+/g, '').toUpperCase();
+    const annexes = (
+      (await this.ds.query(`SELECT DISTINCT annex FROM document_chunks WHERE version_id = $1 AND annex IS NOT NULL ORDER BY annex`, [versionId])) as {
+        annex: string;
+      }[]
+    ).map((r) => r.annex);
+    const found = annexes.find((a) => key(a) === key(asked));
+    if (found !== undefined) return found;
+    const shown = annexes.slice(0, 60).map((a) => a || '(senza numero)');
+    throw new NotFoundException(
+      `Allegato ${asked.trim()} non presente in «${title}»${annexes.length ? `; disponibili: ${shown.join(', ')}${annexes.length > shown.length ? '…' : ''}` : ': il documento non ha allegati'}.`,
+    );
   }
 
   /** Struttura (parti, sezioni, articoli, allegati) della versione vigente di un documento. */
@@ -817,6 +836,21 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
       return null;
     });
     return { leggi: n };
+  }
+
+  /**
+   * Turno di un controllo programmato (`aggiornamento`, `abrogazioni`) per il giorno dato: con più istanze lo
+   * prende una sola, le altre non aspettano la coda per niente.
+   */
+  async claimTurn(kind: string, day = todayRome()): Promise<boolean> {
+    const rows = (await this.ds.query(
+      `INSERT INTO app_settings (key, value, updated_by) VALUES ($1, $2, 'normattiva')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+         WHERE app_settings.value->>'giorno' IS DISTINCT FROM EXCLUDED.value->>'giorno'
+       RETURNING key`,
+      [`normattiva.turno.${kind}`, JSON.stringify({ giorno: day })],
+    )) as unknown[];
+    return rows.length > 0;
   }
 
   /** Controllo settimanale delle abrogazioni: un lavoro `stato` per legge Normattiva presente. */

@@ -65,7 +65,7 @@ Dipende dal modello in uso (finestra di contesto), quindi è **configurabile** (
   6.000, 5 da 700 — predefinito), *grande* (≥ 128k: 15.000, 8 da 1.500, il comportamento di oggi). Valori validati
   entro limiti (es. risultati 1–10, estratto 200–1.500, risposta 2.000–15.000).
 - **Assistente interno**: profilo scelto dall'admin in una sezione «Assistente» delle impostazioni (`app_settings`,
-  chiave `norme.contesto`), accanto al modello configurato.
+  chiave `assistente.contesto`), accanto al modello configurato.
 - **MCP esterno**: ogni token MCP ha un profilo proprio, scelto dall'utente quando crea il token e modificabile dopo
   (pagina Token MCP); senza scelta vale quello dell'admin. Il client esterno usa un suo modello con una sua finestra.
 - Tutti gli strumenti norme leggono il profilo della chiamata (assistente o token); nessun valore fisso nel codice

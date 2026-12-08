@@ -190,7 +190,10 @@ describe('strumenti norme', () => {
     const { svc } = tools({ search: vi.fn().mockResolvedValue(result(Array.from({ length: 5 }, () => heavy))) });
     const out = await svc.run('norme_cerca', { domanda: 'tutto' }, CONTEXT_PRESETS.piccolo);
     expect(out.text.length).toBeLessThanOrEqual(4000);
-    expect(JSON.parse(out.text).risultati.length).toBeGreaterThan(0);
+    const body = JSON.parse(out.text) as { risultati: unknown[]; nota: string };
+    expect(body.risultati.length).toBeGreaterThan(0);
+    expect(body.risultati.length).toBeLessThan(5);
+    expect(body.nota).toContain(`${5 - body.risultati.length} risultati tolti`);
   });
 
   it('argomenti sbagliati → errore per il modello, servizio non chiamato', async () => {
