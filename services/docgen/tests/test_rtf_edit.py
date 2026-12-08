@@ -234,10 +234,25 @@ def test_word_gruppo_su_piu_paragrafi_resta_in_sola_lettura():
 def test_sostituisci_conserva_note_e_segnalibri():
     doc = (rb'{\rtf1\ansi \pard {\*\bkmkstart x}Corpo con nota{\footnote \pard Nota\par} e segue'
            rb'{\*\bkmkend x}\par \pard Altro\par }')
-    out = apply(doc, [Edit('sostituisci', 1, 'Nuovo corpo')])
-    assert texts(out) == ['Nuovo corpo', 'Altro']
+    with pytest.raises(EditError):
+        apply(doc, [Edit('sostituisci', 1, 'Nuovo corpo')])
+    out = apply(doc, [Edit('sostituisci', 1, 'Nuovo corpo⟦1⟧')])
+    assert texts(out) == ['Nuovo corpo⟦1: nota: Nota⟧', 'Altro']
     for g in (rb'{\*\bkmkstart x}', rb'{\footnote \pard Nota\par}', rb'{\*\bkmkend x}'):
         assert g in out
+
+
+def test_richiamo_di_nota_resta_dove_lo_mette_il_testo():
+    doc = rb'{\rtf1\ansi \pard Testo{\super\chftn}{\footnote\pard\plain{\super\chftn} Nota.\par} e segue\par}'
+    out = apply(doc, [Edit('sostituisci', 1, 'Prima⟦1⟧ poi il resto')])
+    assert rb'Prima{\super\chftn}{\footnote' in out
+    assert out.index(b'Nota.') < out.index(b' poi il resto')
+
+
+def test_asterischi_e_trattini_bassi_nel_testo_normale():
+    out = apply(DOC, [Edit('sostituisci', 3, '5 * 3 * 2 e nome_file_prova, a __ b __ c')])
+    assert texts(out)[2] == '5 * 3 * 2 e nome_file_prova, a __ b __ c'
+    assert rb'\i ' not in out and rb'\ul ' not in out
 
 
 def test_nonesttables_non_e_un_paragrafo():

@@ -1,8 +1,9 @@
 """Lettura e modifica di file RTF a paragrafi, senza toccare i byte fuori dai paragrafi modificati.
 
 Il modello di IA vede il corpo del documento come paragrafi numerati di solo testo; campi, immagini e
-oggetti compaiono come segnaposto protetti `⟦k: …⟧`. Intestazioni, piè di pagina, note e tabelle di
-servizio (font, colori, stili) non sono paragrafi: restano come sono. Solo libreria standard.
+oggetti compaiono come segnaposto protetti `⟦k: …⟧`; anche le note a piè di pagina (richiamo e testo), così
+restano dove il testo le mette. Intestazioni, piè di pagina e tabelle di servizio (font, colori, stili) non
+sono paragrafi: restano come sono. Solo libreria standard.
 """
 import re
 from dataclasses import dataclass, field
@@ -14,16 +15,17 @@ SKIP = {
     'fonttbl', 'colortbl', 'stylesheet', 'info', 'listtable', 'listoverridetable', 'revtbl', 'rsidtbl',
     'filetbl', 'pgdsctbl', 'generator', 'xmlnstbl', 'themedata', 'colorschememapping', 'latentstyles',
     'datastore', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf',
-    'footnote', 'nonshppict', 'nonesttables', 'fldinst', 'listtext', 'pntext', 'annotation', 'atnid', 'atnauthor',
+    'nonshppict', 'nonesttables', 'fldinst', 'listtext', 'pntext', 'annotation', 'atnid', 'atnauthor',
 }
 # Gruppi protetti: un segnaposto nel testo, byte intoccabili.
-PROTECTED = {'field': None, 'pict': 'immagine', 'shppict': 'immagine', 'object': 'oggetto', 'shp': 'oggetto'}
+PROTECTED = {'field': None, 'pict': 'immagine', 'shppict': 'immagine', 'object': 'oggetto', 'shp': 'oggetto',
+             'footnote': None, 'chftn': None}
 CHARS = {
     'tab': '\t', 'line': '\n', 'emdash': '—', 'endash': '–', 'lquote': '‘', 'rquote': '’',
     'ldblquote': '“', 'rdblquote': '”', 'bullet': '•', 'emspace': ' ', 'enspace': ' ',
 }
 SYMBOLS = {'~': ' ', '-': '', '_': '-', '\\': '\\', '{': '{', '}': '}'}
-TERMINATORS = {'par', 'cell'}
+TERMINATORS = {'par', 'cell', 'nestcell'}
 
 
 class RtfError(ValueError):
@@ -142,6 +144,13 @@ def group_kind(toks: list[Tok], i: int) -> tuple[str, str]:
         return 'protected', name
     if starred or name in SKIP:
         return 'skip', name
+    # Richiamo di nota ({\super\chftn}, anche con la nota dentro): solo control word prima di un eventuale gruppo.
+    for k in range(j, min(len(toks), j + 16)):
+        t = toks[k]
+        if t.kind == 'cw' and t.name == 'chftn':
+            return 'protected', 'chftn'
+        if t.kind != 'cw':
+            break
     return 'normal', name
 
 
@@ -176,9 +185,15 @@ class Decoder:
                     out.append(chr(t.param + 65536 if t.param < 0 else t.param))
                     skip = ucs[-1]
                 elif t.name in CHARS:
-                    out.append(CHARS[t.name])
+                    # Anche una control word conta come carattere di riserva dopo \u (舠\ldblquote).
+                    if skip:
+                        skip -= 1
+                    else:
+                        out.append(CHARS[t.name])
             elif t.kind == 'sym':
-                if t.name in SYMBOLS:
+                if skip and t.name in SYMBOLS:
+                    skip -= 1
+                elif t.name in SYMBOLS:
                     out.append(SYMBOLS[t.name])
             elif t.kind == 'hex':
                 if skip:
@@ -217,6 +232,16 @@ def field_result(toks: list[Tok], i: int, j: int, dec: Decoder) -> str:
                 g -= 1
             return ' '.join(dec.text(toks, k + 1, matching(toks, g)).split())
     return ''
+
+
+def note_label(toks: list[Tok], i: int, j: int, dec: Decoder) -> str:
+    """«nota: inizio del testo» della nota a piè di pagina nel gruppo i..j."""
+    for k in range(i, j):
+        if toks[k].kind == '{' and group_kind(toks, k)[1] == 'footnote':
+            text = ' '.join(dec.text(toks, k + 1, matching(toks, k)).split())
+            text = text.replace(OPEN, '').replace(CLOSE, '')
+            return 'nota' + (': ' + (text[:60] + '…' if len(text) > 60 else text) if text else '')
+    return 'nota'
 
 
 def parse(data: bytes) -> list[Paragraph]:
@@ -269,8 +294,16 @@ def parse(data: bytes) -> list[Paragraph]:
             if kind == 'protected':
                 flush_run(k)
                 end = matching(toks, k)
+                # Richiamo seguito dal gruppo della nota: un solo oggetto.
+                if name == 'chftn' and end + 1 < last and toks[end + 1].kind == '{' and group_kind(toks, end + 1)[1] == 'footnote':
+                    end = matching(toks, end + 1)
                 counter[0] += 1
-                label = field_result(toks, k, end, dec) if name == 'field' else PROTECTED[name]
+                if name == 'field':
+                    label = field_result(toks, k, end, dec)
+                elif name in ('footnote', 'chftn'):
+                    label = note_label(toks, k, end, dec)
+                else:
+                    label = PROTECTED[name]
                 texts.append(f'{OPEN}{counter[0]}: {label}{CLOSE}')
                 protected[counter[0]] = (t.start, toks[end].end)
                 k = end + 1
@@ -291,7 +324,7 @@ def parse(data: bytes) -> list[Paragraph]:
             # LibreOffice chiude il paragrafo in un gruppo di sola formattazione (es. hich, loch, f5, b0 e poi par),
             # chiuso subito dopo. Il gruppo intero fa da terminatore.
             g = opens[-1] if opens else -1
-            cell = t.name == 'cell'
+            cell = t.name in ('cell', 'nestcell')
             if (g >= start_tok and k + 1 < last and toks[k + 1].kind == '}'
                     and all(toks[j].kind == 'cw' and toks[j].name not in CHARS and toks[j].name != 'u' for j in range(g + 1, k))):
                 opens.pop()
@@ -339,7 +372,9 @@ def parse(data: bytes) -> list[Paragraph]:
 
 
 TOKEN_RE = re.compile('⟦(\\d+)(?::[^⟦⟧]*)?⟧')
-MARK_RE = re.compile(r'\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*')
+# Come in CommonMark: il segno apre se seguito da un carattere non spazio e chiude se preceduto da uno; `__` non
+# dentro una parola. «5 * 3 * 2» e «nome__file» restano testo.
+MARK_RE = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|\*(?=\S)(.+?)(?<=\S)\*')
 MARKS = ((1, b'\\b '), (2, b'\\ul '), (3, b'\\i '))
 
 

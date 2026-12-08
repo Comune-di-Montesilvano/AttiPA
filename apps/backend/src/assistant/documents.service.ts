@@ -146,6 +146,7 @@ export class DocumentsService {
 
   async replace(owner: string, convId: string, numero: number, file: UploadedFileLike | undefined): Promise<ConversationDocumentInfo> {
     const conv = await this.conversations.entity(owner, convId);
+    await this.notAnswering(conv.id);
     const d = await this.document(conv.id, numero);
     if (!file) throw new BadRequestException('manca il file');
     const loaded = await this.load(file);
@@ -157,6 +158,7 @@ export class DocumentsService {
 
   async remove(owner: string, convId: string, numero: number): Promise<void> {
     const conv = await this.conversations.entity(owner, convId);
+    await this.notAnswering(conv.id);
     await this.document(conv.id, numero);
     await this.repo.delete({ conversazione: conv.id, numero });
   }
@@ -164,6 +166,7 @@ export class DocumentsService {
   /** Toglie l'ultima modifica: il documento è ricostruito dall'originale con le voci rimaste. */
   async undo(owner: string, convId: string, numero: number): Promise<ConversationDocumentInfo> {
     const conv = await this.conversations.entity(owner, convId);
+    await this.notAnswering(conv.id);
     const d = await this.document(conv.id, numero);
     if (!d.registro.length) throw new ConflictException('nessuna modifica da annullare');
     const registro = d.registro.slice(0, -1);
@@ -215,10 +218,24 @@ export class DocumentsService {
     return this.docgen.markdownToRtf(m.contenuto);
   }
 
-  /** Strumenti documento_* per una conversazione (nella chat solo quelli di lettura) (ogni chiamata rilegge lo stato dal DB). */
-  tools(conv: Conversation): Promise<DocumentToolset> {
-    const definitions = conv.tipo === 'chat' ? DOCUMENT_TOOLS.filter((d) => READ_TOOLS.includes(d.name)) : DOCUMENT_TOOLS;
-    return Promise.resolve({ definitions, run: (name, args, profile) => this.run(conv, name, args, profile) });
+  /**
+   * Strumenti documento_* per una conversazione: quelli di modifica solo se un documento si può modificare (bozza da
+   * scrivere o revisione approvata), mai nella chat. Ogni chiamata rilegge lo stato dal DB.
+   */
+  async tools(conv: Conversation): Promise<DocumentToolset> {
+    const docs = conv.tipo === 'chat' ? [] : await this.repo.find({ where: { conversazione: conv.id } });
+    const editable = docs.some((d) => d.azione === 'scrivere' || (d.azione === 'revisionare' && d.revisioneApprovata));
+    const definitions = editable ? DOCUMENT_TOOLS : DOCUMENT_TOOLS.filter((d) => READ_TOOLS.includes(d.name));
+    return { definitions, run: (name, args, profile) => this.run(conv, name, args, profile) };
+  }
+
+  /** Annulla, sostituisci e togli aspettano la fine della risposta (stesso lucchetto dell'invio, 15 minuti). */
+  private async notAnswering(convId: string): Promise<void> {
+    const [row] = (await this.ds.query(
+      `SELECT 1 FROM conversations WHERE id = $1 AND in_corso_dal > now() - interval '15 minutes'`,
+      [convId],
+    )) as unknown[];
+    if (row) throw new ConflictException("l'assistente sta rispondendo: riprova a risposta finita");
   }
 
   private async run(conv: Conversation, name: string, args: Record<string, unknown>, profile: ContextProfile): Promise<DocumentToolOutcome> {

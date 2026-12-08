@@ -30,7 +30,8 @@ def test_codepage():
 
 
 def test_destinazioni_saltate():
-    assert [p.text for p in parse(HEADER_FOOTER)] == ['Corpo']
+    # Intestazioni e piè di pagina saltati; la nota resta nel testo come segnaposto.
+    assert [p.text for p in parse(HEADER_FOOTER)] == ['Corpo⟦1: nota: nota⟧']
 
 
 def test_campo_protetto():
@@ -87,9 +88,10 @@ def test_non_rtf():
 
 
 def test_intervalli_coprono_il_testo():
-    data = HEADER_FOOTER.replace(rb'\par}', rb'\par Secondo\par\trowd\pard\intbl X\cell\row}')
+    # Solo la chiusura finale del documento (non quella dentro la nota).
+    data = HEADER_FOOTER.removesuffix(rb'\par}') + rb'\par Secondo\par\trowd\pard\intbl X\cell\row}'
     ps = parse(data)
-    assert [p.text for p in ps] == ['Corpo', 'Secondo', 'X']
+    assert [p.text for p in ps] == ['Corpo⟦1: nota: nota⟧', 'Secondo', 'X']
     for p in ps:
         assert data[p.start:p.end].rstrip().endswith((b'\\par', b'\\cell'))
     assert all(a.end <= b.start for a, b in zip(ps, ps[1:]))
@@ -98,3 +100,26 @@ def test_intervalli_coprono_il_testo():
 def test_segnaposto_stabili():
     data = rb'{\rtf1\ansi {\field{\*\fldinst A}{\fldrslt x}}\par {\field{\*\fldinst B}{\fldrslt y}}\par}'
     assert [p.text for p in parse(data)] == [p.text for p in parse(data)] == ['\u27e61: x\u27e7', '\u27e62: y\u27e7']
+
+
+def test_carattere_di_riserva_come_control_word():
+    u = b'\\' + b'u'
+    data = rb"{\rtf1\ansi " + u + rb"8220\ldblquote x" + u + rb"8221\rdblquote\par}"
+    assert parse(data)[0].text == '“x”'
+    assert parse(rb"{\rtf1\ansi \uc2\u947\'e0\emdash y\par}")[0].text == 'γy'
+
+
+def test_celle_di_tabelle_annidate_separate():
+    doc = (rb'{\rtf1\ansi \trowd\cellx6000\pard\intbl\itap2 Prima\nestcell Seconda\nestcell'
+           rb'{\*\nesttableprops\trowd\cellx3000\cellx6000\nestrow}{\nonesttables\par}\cell\row\pard Dopo\par}')
+    ps = parse(doc)
+    texts = [p.text for p in ps if p.text]
+    assert texts == ['Prima', 'Seconda', 'Dopo']
+    assert ps[0].cell and ps[1].cell
+
+
+def test_nota_come_segnaposto_al_suo_posto():
+    doc = rb'{\rtf1\ansi \pard Testo{\super\chftn}{\footnote\pard\plain{\super\chftn} Nota di prova.\par} e segue\par}'
+    p = parse(doc)[0]
+    assert p.text == 'Testo⟦1: nota: Nota di prova.⟧ e segue'
+    assert list(p.protected) == [1]

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { DataSource } from 'typeorm';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -262,6 +263,24 @@ describe.skipIf(!process.env.DATABASE_URL)('documenti delle conversazioni', () =
     f.append('file', new Blob(['NUOVO\nTESTO']), 'v2.rtf');
     const rep = (await (await anna(`/assistant/conversazioni/${id}/documenti/1`, { method: 'PUT', body: f })).json()) as ConversationDocumentInfo;
     expect(rep).toMatchObject({ modifiche: 0, revisioneApprovata: false, nomeFile: 'v2.rtf', paragrafi: 2 });
+  });
+
+  it("annulla, sostituisci e togli rifiutati mentre l'assistente risponde", async () => {
+    const id = await conversation();
+    await upload(id, { tipo: 'determina', azione: 'revisionare' }, MODELLO);
+    const ds = app.get(DataSource);
+    await ds.query('UPDATE conversations SET in_corso_dal = now() WHERE id = $1', [id]);
+    const f = new FormData();
+    f.append('file', new Blob(['NUOVO']), 'v2.rtf');
+    const busy = [
+      await anna(`/assistant/conversazioni/${id}/documenti/1`, { method: 'PUT', body: f }),
+      await anna(`/assistant/conversazioni/${id}/documenti/1/annulla`, { method: 'POST' }),
+      await anna(`/assistant/conversazioni/${id}/documenti/1`, { method: 'DELETE' }),
+    ];
+    expect(busy.map((r) => r.status)).toEqual([409, 409, 409]);
+    // Risposta appesa da più di 15 minuti (processo caduto): non blocca più.
+    await ds.query(`UPDATE conversations SET in_corso_dal = now() - interval '16 minutes' WHERE id = $1`, [id]);
+    expect((await anna(`/assistant/conversazioni/${id}/documenti/1`, { method: 'DELETE' })).status).toBeLessThan(300);
   });
 
   it('bruno su ogni rotta dei documenti di anna → 404', async () => {
