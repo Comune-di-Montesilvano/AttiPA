@@ -3,7 +3,7 @@ import { Alert, Badge, Button, Checkbox, Group, List, Modal, Select, Stack, Tabl
 import { RUOLI_PER_STRUTTURA, type AppointmentRole, type ChecklistItem, type Incarico, type OrgUnitInfo } from '@attipa/shared-types';
 import { createAppointment, createUnit, deleteUnit, errorText, getChecklist, listAppointments, listUnits, updateAppointment, updateUnit } from '../api';
 import { useIsAdmin } from '../admin';
-import { DateField, ErrorAlert } from '../components';
+import { DateField, ErrorAlert, useConfirm } from '../components';
 import { ROLE_LABELS_UI, appointmentFormFrom, appointmentFormToDto, emptyAppointmentForm, itDate, todayIso, type AppointmentForm, dateOrToday } from '../fonti-format';
 import { latestOnly } from '../latest';
 
@@ -11,6 +11,7 @@ const ROLES = Object.keys(ROLE_LABELS_UI) as AppointmentRole[];
 const roleText = (a: Incarico) => (a.role === 'altro' ? (a.roleLabel ?? 'Altro') : ROLE_LABELS_UI[a.role]);
 
 export function Incarichi() {
+  const [confirm, confirmModal] = useConfirm();
   const admin = useIsAdmin();
   const [data, setData] = useState(todayIso);
   const take = useMemo(() => latestOnly(), []);
@@ -46,7 +47,7 @@ export function Incarichi() {
   const mancanti = voci.filter((v) => v.stato === 'mancante' || v.stato === 'scaduta');
 
   const removeUnit = async (u: OrgUnitInfo) => {
-    if (!window.confirm(`Cancellare la struttura ${u.name}?`)) return;
+    if (!(await confirm(`Cancellare la struttura ${u.name}?`, 'Cancella'))) return;
     try {
       await deleteUnit(u.id);
       await load();
@@ -70,7 +71,7 @@ export function Incarichi() {
       <Table.Tbody>
         {rows.length === 0 && (
           <Table.Tr>
-            <Table.Td colSpan={6}>Nessun incarico.</Table.Td>
+            <Table.Td colSpan={admin ? 6 : 5}>Nessun incarico.</Table.Td>
           </Table.Tr>
         )}
         {rows.map((a) => (
@@ -105,7 +106,7 @@ export function Incarichi() {
             </Table.Td>
             {admin && (
               <Table.Td>
-                <Button size="compact-xs" variant="subtle" onClick={() => setEditing(a)}>
+                <Button size="compact-xs" variant="subtle" onClick={() => setEditing(a)} aria-label={`Modifica incarico di ${a.person}`}>
                   Modifica
                 </Button>
               </Table.Td>
@@ -118,6 +119,7 @@ export function Incarichi() {
 
   return (
     <Stack>
+      {confirmModal}
       <Title order={2}>Incarichi e strutture</Title>
       <Group align="end">
         <DateField label="Alla data" value={data} onChange={setData} />
@@ -177,10 +179,10 @@ export function Incarichi() {
                     {admin && (
                       <Table.Td>
                         <Group gap={4}>
-                          <Button size="compact-xs" variant="subtle" onClick={() => setUnitEditing(u)}>
+                          <Button size="compact-xs" variant="subtle" onClick={() => setUnitEditing(u)} aria-label={`Modifica struttura ${u.name}`}>
                             Modifica
                           </Button>
-                          <Button size="compact-xs" variant="subtle" color="red" onClick={() => void removeUnit(u)}>
+                          <Button size="compact-xs" variant="subtle" color="red" onClick={() => void removeUnit(u)} aria-label={`Cancella struttura ${u.name}`}>
                             Cancella
                           </Button>
                         </Group>
@@ -255,7 +257,9 @@ function AppointmentModal(props: { incarico: Incarico | null; units: OrgUnitInfo
           placeholder={perStruttura ? 'obbligatoria' : 'facoltativa'}
           clearable={!perStruttura}
           required={perStruttura}
-          data={props.units.map((u) => ({ value: u.id, label: `${u.code} ${u.name}` }))}
+          data={props.units
+            .filter((u) => u.id === f.orgUnitId || !u.validTo || u.validTo >= (f.validFrom || todayIso()))
+            .map((u) => ({ value: u.id, label: `${u.code} ${u.name}` }))}
           value={f.orgUnitId || null}
           onChange={(v) => set({ orgUnitId: v ?? '' })}
         />

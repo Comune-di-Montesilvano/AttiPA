@@ -249,8 +249,19 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     // Stessa data di una versione già pubblicata: 409. Bozza cancellabile.
     const dup = await upload(admin, 'v2.docx', doc);
     expect(dup.body.documentId).toBe(doc);
+    // In vigore con una bozza nuova in attesa: «bozza» per l'admin, non per l'operatore.
+    expect((await api<NormaSummary[]>('/norme', admin)).body.find((n) => n.id === doc)).toMatchObject({ draft: true, validFrom: '2025-01-01' });
+    expect((await api<NormaSummary[]>('/norme', operator)).body.find((n) => n.id === doc)).toMatchObject({ draft: false });
     expect((await publish(dup.body.id, '2025-01-01')).status).toBe(409);
     expect((await api(`/norme/versioni/${dup.body.id}`, admin, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('solo versioni con vigenza futura: in elenco con la data di inizio', async () => {
+    const v = await upload(admin, 'futuro.docx');
+    await publish(v.body.id, '2099-01-01');
+    const row = (await api<NormaSummary[]>('/norme', operator)).body.find((n) => n.id === v.body.documentId);
+    expect(row).toMatchObject({ versionId: null, validFrom: null, nextFrom: '2099-01-01', draft: false });
+    expect((await api<NormaDetail>(`/norme/${v.body.documentId}?data=2099-01-01`, operator)).status).toBe(200);
   });
 
   it('versione vigente alla data', async () => {

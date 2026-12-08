@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Anchor, Badge, Button, FileInput, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import { NORMATTIVA_NOTICE, type NormaDetail } from '@attipa/shared-types';
 import { archiveNorma, errorText, formatDateTime, getNorma, uploadNorma } from '../api';
 import { useIsAdmin } from '../admin';
-import { DateField, ErrorAlert } from '../components';
+import { DateField, ErrorAlert, useConfirm } from '../components';
 import { itDate } from '../fonti-format';
 import { latestOnly } from '../latest';
 import { Markdown } from '../Markdown';
-import { KIND_LABELS } from '../norme-format';
+import { KIND_LABELS, NORMA_FILE_ACCEPT } from '../norme-format';
 
 export function NormaDettaglio() {
+  const [confirm, confirmModal] = useConfirm();
   const { id = '' } = useParams();
   const admin = useIsAdmin();
   const navigate = useNavigate();
-  const [data, setData] = useState('');
+  const [params] = useSearchParams();
+  // ?data= dall'elenco: documento con sole versioni future, aperto alla data d'inizio.
+  const [data, setData] = useState(() => params.get('data') ?? '');
   const [n, setN] = useState<NormaDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -28,6 +31,8 @@ export function NormaDettaglio() {
       if (!r.stale) setN(r.value);
     } catch (e) {
       setError(errorText(e));
+      // Nessun testo alla data scelta: non resta a video quello della data precedente.
+      setN((cur) => (cur ? { ...cur, versionId: null, validFrom: null, markdown: '', chunks: 0, embedded: 0 } : cur));
     }
   }, [id, data, take]);
   useEffect(() => {
@@ -49,7 +54,7 @@ export function NormaDettaglio() {
   };
 
   const archivia = async () => {
-    if (!n || !window.confirm(`Archiviare «${n.title}»? Non sarà più cercato dall'assistente.`)) return;
+    if (!n || !(await confirm(`Archiviare «${n.title}»? Non sarà più cercato dall'assistente.`, 'Archivia'))) return;
     try {
       await archiveNorma(id);
       navigate('/norme');
@@ -72,6 +77,7 @@ export function NormaDettaglio() {
 
   return (
     <Stack>
+      {confirmModal}
       <Anchor component={Link} to="/norme">
         ← Norme
       </Anchor>
@@ -133,7 +139,7 @@ export function NormaDettaglio() {
           <Group align="end">
             {n.source === 'upload' && (
               <>
-                <FileInput label="Nuova versione del testo" placeholder="Scegli il file" value={file} onChange={setFile} clearable w={320} />
+                <FileInput label="Nuova versione del testo" placeholder="Scegli il file" accept={NORMA_FILE_ACCEPT} value={file} onChange={setFile} clearable w={320} />
                 <Button onClick={() => void nuovaVersione()} loading={busy} disabled={!file}>
                   Carica
                 </Button>

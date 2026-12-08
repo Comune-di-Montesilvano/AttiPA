@@ -4,7 +4,7 @@ import { uploadSourceText, type TextApi } from '../src/testo-flow';
 
 const fonte = (p: Partial<Fonte> = {}): Fonte => ({
   id: 'f1', catalogKey: 'piao', name: 'PIAO', area: 'performance', validity: 'periodo', textRequired: true,
-  notApplicableReason: null, atUrl: null, documentId: null, versionCount: 1, ...p,
+  notApplicableReason: null, atUrl: null, documentId: null, documentArchived: false, versionCount: 1, ...p,
 });
 const version: FonteVersione = {
   id: 'v1', sourceId: 'f1', periodFrom: 2026, periodTo: 2028, organ: 'deliberazione della Giunta comunale', number: '5', register: 'generale',

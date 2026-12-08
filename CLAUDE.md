@@ -313,7 +313,9 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `documents.abrogata_dal` (fuori da ricerca, articoli ed elenco, `VIGENTI`), di nuovo vigente → NULL, nessun
   candidato → invariata.
 - Regolamenti: `POST /norme/upload` (docgen → bozza), `PUT /norme/versioni/:id`, `POST …/pubblica` (serve `validFrom`;
-  una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori.
+  una sola versione pubblicata per data). Scritture solo admin; bozze invisibili agli operatori. `GET /norme`:
+  `draft` = bozza in attesa (solo admin, anche su documenti in vigore), `nextFrom` = prima vigenza futura dei
+  documenti senza versione alla data (in elenco, link con `?data=`).
 - Embedding (`LLM_EMBED_MODEL`, `/v1/embeddings` dello stesso endpoint o di `LLM_EMBED_BASE_URL`/`LLM_EMBED_API_KEY`, es. secondo vLLM) **in coda nel processo** dopo la pubblicazione,
   a lotti di 32: la pubblicazione non aspetta il modello. Stato in `GET /norme/:id` (`chunks`, `embedded`). Endpoint
   giù o modello cambiato → `POST /norme/embedding/ricalcola`. Coseno solo tra vettori dello stesso `embedding_model`.
@@ -392,7 +394,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   Nuove dipendenze: `pnpm add --lockfile-only` in un container con il repo montato, poi rebuild dell'immagine e
   rimozione del volume `attipa_admin_node_modules` (stesso per il backend: `attipa_backend_node_modules`).
 - Un documento norme collegato a una sola fonte (`UQ_sources_document`); bozza collegata a una versione fonte: la
-  data di vigenza si cambia solo dalla versione fonte (409 da `PUT /norme/versioni/:id`). Fonti proprie: nome unico
+  data di vigenza si cambia solo dalla versione fonte (409 da `PUT /norme/versioni/:id`); `GET /norme/versioni/:id`
+  riporta `fonte` (data bloccata, cancellazione e pubblicazione tornano alla fonte). Documento collegato archiviato:
+  `Fonte.documentArchived`, `PATCH {documentId: null}` scollega anche le versioni collegate. Conferme con `useConfirm`
+  (modale Mantine), mai `window.confirm`; pagine in `React.lazy`, librerie in chunk `react`/`mantine`. Fonti proprie: nome unico
   (maiuscole e spazi ignorati). Voce di catalogo scomparsa → fonte `fuoriCatalogo`.
 - Strumento del modello `fonti_vigenti {data?, area?}` (`fonti-tools*.ts`, assistente e MCP, presente anche con
   tinn-gateway giù): fonti vigenti con citazione, incarichi attivi (nomi delle persone: unico canale verso il modello),

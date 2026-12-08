@@ -13,6 +13,7 @@ const draft = (p: Partial<NormaDraft> = {}): NormaDraft => ({
   markdown: '# R\n\n#### Art. 1\n\nTesto',
   warnings: [],
   articles: ['1'],
+  fonte: null,
   ...p,
 });
 

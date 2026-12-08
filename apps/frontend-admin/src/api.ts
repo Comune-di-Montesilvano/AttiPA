@@ -246,7 +246,6 @@ export const createVersion = (sourceId: string, v: VersionDto) => request<FonteV
 export const updateVersion = (id: string, v: VersionDto) => request<FonteVersione>(`/fonti/versioni/${encodeURIComponent(id)}`, json('PUT', v));
 export const deleteVersion = (id: string) => request<void>(`/fonti/versioni/${encodeURIComponent(id)}`, json('DELETE'));
 
-/** Messaggio per l'utente da un errore qualsiasi. */
 // ------------------------------------------------------------ norme
 
 export const listNorme = (q: { kind?: DocumentKind; data?: string } = {}) => request<NormaSummary[]>(`/norme${qs(q)}`);
@@ -272,6 +271,7 @@ export const publishDraft = (id: string) => request<NormaPublishResult>(`/norme/
 export const deleteDraft = (id: string) => request<void>(`/norme/versioni/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const archiveNorma = (id: string) => request<void>(`/norme/${encodeURIComponent(id)}/archivia`, { method: 'POST' });
 
+/** Messaggio per l'utente da un errore qualsiasi. */
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export async function login(username: string, password: string): Promise<AuthResponse> {

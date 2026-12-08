@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
-import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, OrgUnitInfo } from '@attipa/shared-types';
+import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, NormaDraft, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { Appointment } from '../entities/appointment.entity.js';
 
@@ -128,7 +128,9 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect(v2.status).toBe(201);
     const list = (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body;
     expect(list.find((v) => v.id === v1.body.id)!.validTo).toBe('2026-01-31');
-    expect((await ver(f.id, { number: '30', validFrom: '2025-06-01' })).status).toBe(409);
+    const clash = await ver(f.id, { number: '30', validFrom: '2025-06-01' });
+    expect(clash.status).toBe(409);
+    expect(JSON.stringify(clash.body)).toContain('in vigore dal 01/01/2024');
     expect((await send('PUT', `/fonti/versioni/${v2.body.id}`, admin, { ...VER, number: '20', validFrom: '2026-02-01', validTo: '2026-01-01' })).status).toBe(400);
     // Cancellando l'ultima la precedente torna aperta.
     expect((await send('DELETE', `/fonti/versioni/${v2.body.id}`, admin)).status).toBe(204);
@@ -204,6 +206,7 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     const second = await inc({ role: 'dirigente', person: 'Anna Bianchi', orgUnitId: unit.id, validFrom: '2026-06-01' });
     expect(second.status).toBe(409);
     expect(JSON.stringify(second.body)).toContain(first.body.id);
+    expect(JSON.stringify(second.body)).toContain('dal 01/01/2025');
     // Stessa struttura, responsabile non dirigente: stessa copertura, conflitto.
     expect((await inc({ role: 'responsabile_servizio', person: 'Anna Bianchi', orgUnitId: unit.id, validFrom: '2026-06-01' })).status).toBe(409);
     expect((await inc({ role: 'dirigente', person: 'Anna Bianchi', orgUnitId: unit.id, interim: true, validFrom: '2026-06-01', validTo: '2026-08-31' })).status).toBe(201);
@@ -340,6 +343,38 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await ver(a.id, { number: '4', validFrom: '2025-03-01', documentVersionId: dv })).status).toBe(201);
     expect((await send('PUT', `/norme/versioni/${dv}`, admin, { validFrom: '2025-05-01' })).status).toBe(409);
     expect((await send('PUT', `/norme/versioni/${dv}`, admin, { validFrom: '2025-03-01', markdown: 'testo nuovo' })).status).toBe(200);
+    // La bozza dice a quale fonte è legata: data bloccata, cancellazione e pubblicazione riportano lì.
+    const draft = (await api<NormaDraft>(`/norme/versioni/${dv}`, admin)).body;
+    expect(draft.fonte).toMatchObject({ sourceId: a.id, name: a.name, organ: expect.any(String), number: '4' });
+    const free = randomUUID();
+    await ds.query(
+      `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by) VALUES ($1, $2, NULL, 'draft', 'altro', $3, 'admin')`,
+      [free, docId, '1'.repeat(64)],
+    );
+    expect((await api<NormaDraft>(`/norme/versioni/${free}`, admin)).body.fonte).toBeNull();
+  });
+
+  it('documento collegato archiviato: segnalato e scollegabile anche con versioni collegate', async () => {
+    const docId = randomUUID();
+    await ds.query(`INSERT INTO documents (id, kind, title, source, created_by) VALUES ($1, 'regolamento', 'Regolamento archiviato', 'upload', 'admin')`, [docId]);
+    const f = await fonte({ catalogKey: 'regolamento_polizia_locale' });
+    expect((await send('PATCH', `/fonti/${f.id}`, admin, { documentId: docId })).status).toBe(200);
+    const dv = randomUUID();
+    await ds.query(
+      `INSERT INTO document_versions (id, document_id, valid_from, status, markdown, source_hash, created_by) VALUES ($1, $2, NULL, 'draft', 'testo', $3, 'admin')`,
+      [dv, docId, '2'.repeat(64)],
+    );
+    expect((await ver(f.id, { number: '7', validFrom: '2025-03-01', documentVersionId: dv })).status).toBe(201);
+    // Documento attivo: con versioni collegate non si scollega.
+    expect((await send('PATCH', `/fonti/${f.id}`, admin, { documentId: null })).status).toBe(409);
+    await ds.query(`UPDATE documents SET archived_at = now() WHERE id = $1`, [docId]);
+    const row = (await api<Fonte[]>('/fonti', operator)).body.find((x) => x.id === f.id);
+    expect(row).toMatchObject({ documentId: docId, documentArchived: true });
+    const off = await send<Fonte>('PATCH', `/fonti/${f.id}`, admin, { documentId: null });
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ documentId: null, documentArchived: false });
+    const vs = (await api<FonteVersione[]>(`/fonti/${f.id}/versioni`, operator)).body;
+    expect(vs.every((v) => v.documentVersionId === null)).toBe(true);
   });
 
   it('minori: modifica di un incarico cancellato nel frattempo → 404, non 500', async () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Checkbox, Group, Modal } from '@mantine/core';
 import { DEFAULT_CONTEXT_PROFILE, type ApiTokenInfo, type ApiTokensResponse, type ContextProfile, type CreatedApiToken } from '@attipa/shared-types';
+import { useConfirm } from './components';
 import { apiBase, createToken, formatDateTime, listTokens, revokeToken, setTokenContext } from './api';
 import { profileLabel } from './context-format';
 import { ContextProfileField } from './ContextProfileField';
@@ -10,6 +11,7 @@ const code = { display: 'block', background: '#f6f6f6', padding: '0.5rem', overf
 
 /** Token personali per usare gli strumenti di AttiPA da un client MCP (Claude Code, Claude Desktop…). */
 export function McpTokens() {
+  const [confirm, confirmModal] = useConfirm();
   const [data, setData] = useState<ApiTokensResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -53,7 +55,7 @@ export function McpTokens() {
   };
 
   const onRevoke = async (id: string) => {
-    if (!window.confirm('Revocare il token? I client che lo usano smetteranno di funzionare.')) return;
+    if (!(await confirm('Revocare il token? I client che lo usano smetteranno di funzionare.', 'Revoca'))) return;
     try {
       await revokeToken(id);
       if (created?.id === id) setCreated(null);
@@ -65,6 +67,7 @@ export function McpTokens() {
 
   return (
     <section>
+      {confirmModal}
       <h2>Accesso da client MCP</h2>
       <p style={{ fontSize: '0.9rem' }}>
         Un token personale permette a un client MCP (Claude Code, Claude Desktop, altri) di leggere la contabilità Tinn con i tuoi

@@ -1,3 +1,4 @@
+import { itDate } from './checklist.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +16,7 @@ import { addDays } from './resolve.js';
 /** Tipi di documento collegabili a una fonte con testo. */
 const LINKABLE_KINDS = new Set(['piano', 'regolamento']);
 
-const sourceInfo = (s: Source, versionCount: number): Fonte => ({
+const sourceInfo = (s: Source, versionCount: number, documentArchived = false): Fonte => ({
   id: s.id,
   catalogKey: s.catalogKey,
   name: s.name,
@@ -25,6 +26,7 @@ const sourceInfo = (s: Source, versionCount: number): Fonte => ({
   notApplicableReason: s.notApplicableReason,
   atUrl: s.atUrl,
   documentId: s.documentId,
+  documentArchived: !!s.documentId && documentArchived,
   versionCount,
 });
 
@@ -58,7 +60,10 @@ export class SourcesService {
     const sources = await this.ds.getRepository(Source).find({ order: { area: 'ASC', name: 'ASC' } });
     const counts = (await this.ds.query(`SELECT source_id, count(*)::int AS n FROM source_versions GROUP BY source_id`)) as { source_id: string; n: number }[];
     const by = new Map(counts.map((c) => [c.source_id, c.n]));
-    return sources.map((s) => sourceInfo(s, by.get(s.id) ?? 0));
+    const archived = new Set(
+      ((await this.ds.query(`SELECT id FROM documents WHERE archived_at IS NOT NULL`)) as { id: string }[]).map((d) => d.id),
+    );
+    return sources.map((s) => sourceInfo(s, by.get(s.id) ?? 0, !!s.documentId && archived.has(s.documentId)));
   }
 
   private async count(em: EntityManager, id: string): Promise<number> {
@@ -106,7 +111,12 @@ export class SourcesService {
           if (!doc || doc.archivedAt) throw new BadRequestException('Documento non trovato');
           if (!LINKABLE_KINDS.has(doc.kind)) throw new BadRequestException('Si collegano solo documenti di tipo piano o regolamento');
         }
-        if (await em.getRepository(SourceVersion).exists({ where: { sourceId: id, documentVersionId: Not(IsNull()) } })) {
+        const current = s.documentId ? await em.getRepository(Document).findOneBy({ id: s.documentId }) : null;
+        const linkedVersions = { sourceId: id, documentVersionId: Not(IsNull()) };
+        if (dto.documentId === null && current?.archivedAt) {
+          // Documento archiviato: testi non più usati, collegamenti tolti insieme al documento.
+          await em.getRepository(SourceVersion).update(linkedVersions, { documentVersionId: null, updatedBy: user });
+        } else if (await em.getRepository(SourceVersion).exists({ where: linkedVersions })) {
           throw new ConflictException('Versioni collegate al documento attuale: scollegarle prima di cambiare documento');
         }
         if (dto.documentId && (await em.getRepository(Source).exists({ where: { documentId: dto.documentId, id: Not(id) } }))) {
@@ -116,7 +126,8 @@ export class SourcesService {
       }
       s.updatedBy = user;
       await em.getRepository(Source).save(s);
-      return sourceInfo(s, await this.count(em, id));
+      const doc = s.documentId ? await em.getRepository(Document).findOneBy({ id: s.documentId }) : null;
+      return sourceInfo(s, await this.count(em, id), !!doc?.archivedAt);
     }).catch((e: unknown) => {
       if (isUniqueViolation(e)) throw new ConflictException('Documento già collegato a un\'altra fonte');
       throw e;
@@ -223,7 +234,7 @@ export class SourcesService {
               closePrevious = o;
               continue;
             }
-            throw new ConflictException(`Si sovrappone alla versione n. ${o.number} in vigore dal ${o.validFrom}`);
+            throw new ConflictException(`Si sovrappone alla versione n. ${o.number} in vigore dal ${itDate(o.validFrom)}`);
           }
           // Inizio spostato in avanti: la precedente concatenata copre il periodo liberato.
           if (!closePrevious && chained && chained.validFrom < dto.validFrom) closePrevious = chained;
