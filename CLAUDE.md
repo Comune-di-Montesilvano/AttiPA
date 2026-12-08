@@ -76,9 +76,11 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `{intervista:{azione: scrivere|revisionare|parere, documenti:[{tipo, tipoLibero?}]}}` (atto, max 5 documenti, titolo
   dai tipi uniti con « + »). Chat: allegati sempre `parere` (sola lettura, solo `documento_elenco|leggi|cerca`),
   nel prompt l'elenco degli allegati al posto dell'intervista; titolo dal modello dopo la prima risposta (chiamata
-  senza strumenti, ≤ 60 caratteri, di riserva l'inizio della domanda; mai sopra un titolo dato dall'operatore).
+  senza strumenti, ≤ 60 caratteri, di riserva l'inizio della domanda; mai sopra un titolo dato dall'operatore; tolti
+  blocco `<think>`, `#`, `**Titolo:**`).
   `POST …/:id/atto {intervista}`: la chat diventa atto, messaggi conservati, i documenti già caricati prendono
-  tipo e attività dalle prime voci (meno voci → 400; già atto → 409). `GET/PATCH/DELETE …/:id` (`titolo`, `fissata`, max 20 fissate → 409).
+  tipo e attività dalle prime voci (meno voci → 400; già atto o risposta in corso → 409). `GET/PATCH/DELETE …/:id`
+  (`titolo`, `fissata`, max 20 fissate → 409; PATCH scrive solo i campi indicati).
   `POST …/:id/messaggi {testo}` (1–8000): lucchetto `in_corso_dal` (un invio alla volta → 409, scade dopo 15 min),
   messaggio e risposta salvati con `steps` e `modifiche`. **Inizio delle richieste stabile** (il server vLLM riusa
   l'inizio identico già letto: 21.800 token 15,2 s → 1,4 s, misura 2026-12-03): prompt di sistema uguale per tutte

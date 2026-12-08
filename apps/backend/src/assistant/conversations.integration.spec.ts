@@ -122,6 +122,26 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
     expect(((await again.json()) as { message: string }).message).toBe('la conversazione è già un atto');
   });
 
+  it("trasforma in atto rifiutata mentre l'assistente risponde", async () => {
+    const c = await chat();
+    const ds = app.get(DataSource);
+    await ds.query('UPDATE conversations SET in_corso_dal = now() WHERE id = $1', [c.id]);
+    const res = await anna(`/assistant/conversazioni/${c.id}/atto`, { method: 'POST', body: JSON.stringify({ intervista }) });
+    expect(res.status).toBe(409);
+    expect((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).toMatchObject({ tipo: 'chat' });
+  });
+
+  it('fissa mentre il modello scrive il titolo: il titolo nuovo resta', async () => {
+    const c = await chat();
+    const svc = app.get(ConversationsService);
+    const stale = await svc.entity('anna', c.id);
+    await app.get(DataSource).query(`UPDATE conversations SET titolo = 'Titolo dal modello' WHERE id = $1`, [c.id]);
+    vi.spyOn(svc, 'entity').mockResolvedValueOnce(stale);
+    const out = await svc.update('anna', c.id, { fissata: true });
+    expect(out).toMatchObject({ fissata: true, titolo: 'Titolo dal modello' });
+    expect((await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail).toMatchObject({ titolo: 'Titolo dal modello', fissata: true });
+  });
+
   it('solo il proprietario: altri operatori e admin → 404', async () => {
     const c = await create();
     for (const who of [bruno, admin]) {

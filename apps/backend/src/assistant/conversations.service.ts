@@ -29,10 +29,13 @@ function cutWords(s: string, max = TITLE_MAX): string {
 
 /** Titolo proposto dal modello, ripulito: prima riga, senza «Titolo:», virgolette, asterischi; '' se vuoto. */
 export function cleanTitle(raw: string): string {
-  const line = raw.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
+  // Ragionamento del modello: blocco chiuso tolto; non chiuso = nessun titolo.
+  const visible = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '');
+  const line = visible.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
   const t = line
+    .replace(/^[#*_\s]+/, '')
     .replace(/^(titolo|title)\s*:\s*/i, '')
-    .replace(/^["'«“‘*\s]+|["'»”’*.\s]+$/g, '')
+    .replace(/^["'«“‘*_\s]+|["'»”’*_.\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   return cutWords(t);
@@ -125,6 +128,9 @@ export class ConversationsService {
   async toAct(owner: string, id: string, intervista: Intervista): Promise<ConversationDetail> {
     const c = await this.entity(owner, id);
     if (c.tipo !== 'chat') throw new ConflictException('la conversazione è già un atto');
+    if (c.inCorsoDal && c.inCorsoDal.getTime() > Date.now() - 15 * 60_000) {
+      throw new ConflictException("l'assistente sta rispondendo: riprova a risposta finita");
+    }
     const clean = cleanInterview(intervista);
     await this.ds.transaction(async (m) => {
       const docs = await m.getRepository(ConversationDocument).find({ where: { conversazione: c.id }, order: { numero: 'ASC' } });
@@ -159,10 +165,12 @@ export class ConversationsService {
       const pinned = await this.repo.countBy({ proprietario: owner, fissata: true });
       if (pinned >= MAX_PINNED) throw new ConflictException(`massimo ${MAX_PINNED} conversazioni fissate`);
     }
-    if (p.titolo !== undefined) c.titolo = p.titolo.trim() || c.titolo;
-    if (p.fissata !== undefined) c.fissata = p.fissata;
-    await this.repo.update(c.id, { titolo: c.titolo, fissata: c.fissata });
-    return summary(c);
+    // Solo i campi indicati: fissare non riscrive un titolo che il modello sta dando in quel momento.
+    const changes: Partial<Pick<Conversation, 'titolo' | 'fissata'>> = {};
+    if (p.titolo !== undefined && p.titolo.trim()) changes.titolo = p.titolo.trim();
+    if (p.fissata !== undefined) changes.fissata = p.fissata;
+    if (Object.keys(changes).length) await this.repo.update(c.id, changes);
+    return summary(await this.entity(owner, id));
   }
 
   async remove(owner: string, id: string): Promise<void> {
