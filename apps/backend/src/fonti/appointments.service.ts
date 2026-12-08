@@ -1,3 +1,4 @@
+import { itDate } from './checklist.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
@@ -88,7 +89,7 @@ export class AppointmentsService {
         if (clash) {
           throw new ConflictException({
             statusCode: 409,
-            message: `Si sovrappone all'incarico di ${clash.person} dal ${clash.validFrom}: chiuderlo o revocarlo prima, oppure indicare l'interim`,
+            message: `Si sovrappone all'incarico di ${clash.person} dal ${itDate(clash.validFrom)}: chiuderlo o revocarlo prima, oppure indicare l'interim`,
             conflictId: clash.id,
           });
         }

@@ -8,7 +8,7 @@ import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
 import { itDate, todayIso } from '../fonti-format';
 import { latestOnly } from '../latest';
-import { KIND_LABELS } from '../norme-format';
+import { KIND_LABELS, NORMA_FILE_ACCEPT } from '../norme-format';
 import { queuedText } from '../catalog-format';
 
 const KIND_FILTER: DocumentKind[] = ['legge', 'regolamento', 'piano'];
@@ -109,7 +109,7 @@ export function Norme() {
             {rows.map((n) => (
               <Table.Tr key={n.id}>
                 <Table.Td>
-                  <Anchor component={Link} to={`/norme/${n.id}`}>
+                  <Anchor component={Link} to={n.versionId || !n.nextFrom ? `/norme/${n.id}` : `/norme/${n.id}?data=${n.nextFrom}`}>
                     {n.title}
                   </Anchor>
                   {n.draft && (
@@ -120,7 +120,7 @@ export function Norme() {
                 </Table.Td>
                 <Table.Td>{KIND_LABELS[n.kind]}</Table.Td>
                 <Table.Td>{n.reference || '—'}</Table.Td>
-                <Table.Td>{n.validFrom ? itDate(n.validFrom) : 'non pubblicato'}</Table.Td>
+                <Table.Td>{n.validFrom ? itDate(n.validFrom) : n.nextFrom ? `dal ${itDate(n.nextFrom)} (non ancora in vigore)` : 'non pubblicato'}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -293,7 +293,7 @@ function UploadModal({ onClose }: { onClose: () => void }) {
           Il file diventa una bozza in Markdown da rivedere e pubblicare. Per il testo di una fonte dell'ente (statuto,
           PIAO, DUP…) caricarlo dalla pagina della fonte, così resta collegato alla versione.
         </Text>
-        <FileInput label="File" placeholder="PDF, DOCX, ODT, RTF…" value={file} onChange={setFile} required clearable />
+        <FileInput label="File" placeholder="PDF, DOCX, ODT, RTF…" accept={NORMA_FILE_ACCEPT} value={file} onChange={setFile} required clearable />
         <Select
           label="Tipo"
           data={[

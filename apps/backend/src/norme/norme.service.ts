@@ -144,6 +144,8 @@ interface SummaryRow {
   source: 'normattiva' | 'upload';
   version_id: string | null;
   valid_from: string | null;
+  has_draft?: boolean;
+  next_from?: string | null;
 }
 
 const toSummary = (r: SummaryRow): NormaSummary => ({
@@ -154,7 +156,8 @@ const toSummary = (r: SummaryRow): NormaSummary => ({
   source: r.source,
   versionId: r.version_id,
   validFrom: r.valid_from,
-  draft: r.version_id === null,
+  draft: r.has_draft ?? r.version_id === null,
+  nextFrom: r.next_from ?? null,
 });
 
 @Injectable()
@@ -204,12 +207,18 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
 
   async list(user: JwtOperatorPayload, opts: { kind?: DocumentKind; date?: string }): Promise<NormaSummary[]> {
     const rows = (await this.ds.query(
-      `WITH vig AS (${VIGENTI})
-       SELECT d.id, d.kind, d.title, d.reference, d.source, vig.id AS version_id, vig.valid_from
-       FROM documents d LEFT JOIN vig ON vig.document_id = d.id
-       WHERE d.archived_at IS NULL AND ($2::varchar IS NULL OR d.kind = $2)
-         AND (vig.id IS NOT NULL OR ($3::boolean AND EXISTS (
-           SELECT 1 FROM document_versions x WHERE x.document_id = d.id AND x.status = 'draft')))
+      `WITH vig AS (${VIGENTI}),
+       info AS (
+         SELECT d.id,
+           $3::boolean AND EXISTS (SELECT 1 FROM document_versions x WHERE x.document_id = d.id AND x.status = 'draft') AS has_draft,
+           (SELECT min(f.valid_from)::text FROM document_versions f
+             WHERE f.document_id = d.id AND f.status = 'published' AND f.valid_from > $1::date) AS next_from
+         FROM documents d WHERE d.archived_at IS NULL AND d.abrogata_dal IS NULL)
+       SELECT d.id, d.kind, d.title, d.reference, d.source, vig.id AS version_id, vig.valid_from, info.has_draft,
+         CASE WHEN vig.id IS NULL THEN info.next_from END AS next_from
+       FROM documents d JOIN info ON info.id = d.id LEFT JOIN vig ON vig.document_id = d.id
+       WHERE ($2::varchar IS NULL OR d.kind = $2)
+         AND (vig.id IS NOT NULL OR info.has_draft OR info.next_from IS NOT NULL)
        ORDER BY d.kind, d.title`,
       [opts.date ?? todayRome(), opts.kind ?? null, isAdmin(user)],
     )) as SummaryRow[];
@@ -265,6 +274,11 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
   async version(id: string): Promise<NormaDraft> {
     const v = await this.ds.getRepository(DocumentVersion).findOne({ where: { id }, relations: { document: true } });
     if (!v || !v.document) throw new NotFoundException('Versione non trovata');
+    const [fonte] = (await this.ds.query(
+      `SELECT s.id AS "sourceId", s.name, sv.organ, sv.number, to_char(sv.act_date, 'YYYY-MM-DD') AS "actDate"
+       FROM source_versions sv JOIN sources s ON s.id = sv.source_id WHERE sv.document_version_id = $1`,
+      [id],
+    )) as NonNullable<NormaDraft['fonte']>[];
     return {
       id: v.id,
       documentId: v.documentId,
@@ -276,6 +290,7 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
       markdown: v.markdown,
       warnings: v.warnings,
       articles: articlesOf(v.markdown),
+      fonte: fonte ?? null,
     };
   }
 

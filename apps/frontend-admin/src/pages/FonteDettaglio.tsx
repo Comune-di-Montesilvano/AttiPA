@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Anchor, Badge, Button, Group, Loader, Modal, NumberInput, Paper, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Timeline, Title } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Group, Loader, Modal, NumberInput, Paper, Select, SimpleGrid, Stack, Text, TextInput, Textarea, Timeline, Title } from '@mantine/core';
 import type { CatalogoItem, EnteTipo, Fonte, FonteVersione } from '@attipa/shared-types';
 import { createVersion, deleteSource, deleteVersion, errorText, getCatalogo, getEnte, listSources, listVersions, patchSource, updateVersion } from '../api';
 import { useIsAdmin } from '../admin';
-import { DateField, ErrorAlert } from '../components';
+import { DateField, ErrorAlert, useConfirm } from '../components';
 import { DocumentoFonte, TestoModal } from './TestoFonte';
 import { AREA_LABELS, VALIDITA_LABELS, emptyVersionForm, itDate, versionFormFrom, versionFormToDto, versioneLabel, type VersionForm } from '../fonti-format';
 
@@ -24,6 +24,7 @@ const testoBadge = (v: FonteVersione) =>
   );
 
 export function FonteDettaglio() {
+  const [confirm, confirmModal] = useConfirm();
   const { id = '' } = useParams();
   const admin = useIsAdmin();
   const navigate = useNavigate();
@@ -32,6 +33,7 @@ export function FonteDettaglio() {
   const [entry, setEntry] = useState<CatalogoItem | null>(null);
   const [tipo, setTipo] = useState<EnteTipo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<FonteVersione | 'new' | null>(null);
   const [testo, setTesto] = useState<FonteVersione | null>(null);
   const [reason, setReason] = useState('');
@@ -52,6 +54,8 @@ export function FonteDettaglio() {
       }
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setLoaded(true);
     }
   }, [id]);
   useEffect(() => {
@@ -69,7 +73,7 @@ export function FonteDettaglio() {
   };
 
   const remove = async (v: FonteVersione) => {
-    if (!window.confirm(`Cancellare la versione ${versioneLabel(v)}?`)) return;
+    if (!(await confirm(`Cancellare la versione ${versioneLabel(v)}?`, 'Cancella'))) return;
     try {
       await deleteVersion(v.id);
       await load();
@@ -79,7 +83,7 @@ export function FonteDettaglio() {
   };
 
   const removeFonte = async () => {
-    if (!window.confirm('Cancellare la fonte?')) return;
+    if (!(await confirm('Cancellare la fonte?', 'Cancella'))) return;
     try {
       await deleteSource(id);
       navigate('/fonti');
@@ -88,10 +92,29 @@ export function FonteDettaglio() {
     }
   };
 
-  if (!fonte) return error ? <ErrorAlert error={error} /> : <Loader size="sm" />;
+  if (!fonte) {
+    if (!loaded) return <Loader size="sm" />;
+    // Errore o fonte non trovata (cancellata, link vecchio): sempre una via d'uscita.
+    return (
+      <Stack maw={900}>
+        <Anchor component={Link} to="/fonti" size="sm">
+          ← Fonti dell'ente
+        </Anchor>
+        {error ? <ErrorAlert error={error} /> : <Alert color="yellow">Fonte non trovata: forse è stata cancellata.</Alert>}
+        {error && (
+          <Group>
+            <Button variant="default" onClick={() => void load(true)}>
+              Riprova
+            </Button>
+          </Group>
+        )}
+      </Stack>
+    );
+  }
 
   return (
     <Stack maw={900}>
+      {confirmModal}
       <Anchor component={Link} to="/fonti" size="sm">
         ← Fonti dell'ente
       </Anchor>
@@ -106,6 +129,14 @@ export function FonteDettaglio() {
           </Badge>
         )}
       </Group>
+      {entry && !tipo && (
+        <Alert color="yellow">
+          Tipo di ente non impostato: atto competente e obbligatorietà non si possono indicare.{' '}
+          <Anchor component={Link} to="/ente">
+            Imposta l'ente
+          </Anchor>
+        </Alert>
+      )}
       {entry && (
         <Paper withBorder p="sm">
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
@@ -206,10 +237,10 @@ export function FonteDettaglio() {
                 )}
                 {admin && (
                   <>
-                    <Button size="compact-xs" variant="subtle" onClick={() => setEditing(v)}>
+                    <Button size="compact-xs" variant="subtle" onClick={() => setEditing(v)} aria-label={`Modifica ${versioneLabel(v)}`}>
                       Modifica
                     </Button>
-                    <Button size="compact-xs" variant="subtle" color="red" onClick={() => void remove(v)}>
+                    <Button size="compact-xs" variant="subtle" color="red" onClick={() => void remove(v)} aria-label={`Cancella ${versioneLabel(v)}`}>
                       Cancella
                     </Button>
                   </>

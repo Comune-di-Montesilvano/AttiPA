@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Alert, Anchor, Badge, Button, Group, List, Loader, Paper, Stack, Tabs, Text, TextInput, Textarea, Title } from '@mantine/core';
 import type { NormaDraft } from '@attipa/shared-types';
 import { deleteDraft, errorText, getDraft, publishDraft, updateDraft } from '../api';
-import { DateField, ErrorAlert } from '../components';
+import { DateField, ErrorAlert, useConfirm } from '../components';
 import { itDate } from '../fonti-format';
 import { Markdown } from '../Markdown';
 import { KIND_LABELS, draftFormFrom, draftPatch, formAfterSave, publishBlockers, publishWarnings, type DraftForm } from '../norme-format';
@@ -13,6 +13,7 @@ const AUTOSIZE_MAX = 50_000;
 
 /** Revisione di una bozza (solo admin: il backend risponde 403 agli operatori). */
 export function Bozza() {
+  const [confirm, confirmModal] = useConfirm();
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const [d, setD] = useState<NormaDraft | null>(null);
@@ -71,12 +72,13 @@ export function Bozza() {
   };
 
   const publish = async () => {
-    if (!window.confirm(`Pubblicare il testo con vigenza dal ${itDate(d.validFrom)}? Da quella data lo usa l'assistente.`)) return;
+    if (!(await confirm(`Pubblicare il testo con vigenza dal ${itDate(d.validFrom)}? Da quella data lo usa l'assistente.`, 'Pubblica'))) return;
     setBusy('publish');
     setError(null);
     try {
       await publishDraft(id);
-      navigate(`/norme/${d.documentId}`);
+      // Testo di una fonte: si torna alla fonte, da cui era partito il caricamento.
+      navigate(d.fonte ? `/fonti/${d.fonte.sourceId}` : `/norme/${d.documentId}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -85,10 +87,13 @@ export function Bozza() {
   };
 
   const remove = async () => {
-    if (!window.confirm('Eliminare la bozza?')) return;
+    const message = d.fonte
+      ? `Eliminare la bozza? È il testo della versione ${d.fonte.organ} n. ${d.fonte.number} del ${itDate(d.fonte.actDate)} di «${d.fonte.name}»: la versione della fonte resta, senza testo collegato.`
+      : 'Eliminare la bozza?';
+    if (!(await confirm(message, 'Elimina'))) return;
     try {
       await deleteDraft(id);
-      navigate('/norme');
+      navigate(d.fonte ? `/fonti/${d.fonte.sourceId}` : '/norme');
     } catch (e) {
       setError(errorText(e));
     }
@@ -96,9 +101,17 @@ export function Bozza() {
 
   return (
     <Stack>
-      <Anchor component={Link} to={`/norme/${d.documentId}`}>
-        ← Documento
-      </Anchor>
+      {confirmModal}
+      <Group gap="md">
+        <Anchor component={Link} to={`/norme/${d.documentId}`}>
+          ← Documento
+        </Anchor>
+        {d.fonte && (
+          <Anchor component={Link} to={`/fonti/${d.fonte.sourceId}`}>
+            ← Fonte «{d.fonte.name}»
+          </Anchor>
+        )}
+      </Group>
       <Group gap="xs">
         <Title order={2}>{published ? 'Versione pubblicata' : 'Revisione della bozza'}</Title>
         <Badge variant="light">{KIND_LABELS[d.kind]}</Badge>
@@ -113,10 +126,14 @@ export function Bozza() {
       />
       <DateField
         label="Vigente dal"
-        description="Per il testo di una fonte dell'ente la data si cambia dalla versione della fonte."
+        description={
+          d.fonte
+            ? `Testo della fonte «${d.fonte.name}»: la data si cambia dalla versione della fonte.`
+            : "Per il testo di una fonte dell'ente la data si cambia dalla versione della fonte."
+        }
         value={f.validFrom}
         onChange={(v) => set({ validFrom: v })}
-        disabled={published}
+        disabled={published || !!d.fonte}
       />
       {warnings.length > 0 && (
         <Alert color="yellow" title="Da controllare">

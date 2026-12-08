@@ -140,7 +140,10 @@ export interface NormaSummary {
   /** Versione vigente; null se il documento ha solo bozze (visibile solo agli admin). */
   versionId: string | null;
   validFrom: string | null;
+  /** Bozza in attesa (solo per gli admin; anche su documenti in vigore). */
   draft: boolean;
+  /** Senza versione vigente alla data: inizio della prima versione pubblicata successiva. */
+  nextFrom?: string | null;
 }
 
 /** GET /norme/:id: testo vigente e storico (bozze solo per gli admin). */
@@ -166,6 +169,8 @@ export interface NormaDraft {
   warnings: string[];
   /** Articoli riconosciuti nel Markdown («1», «2-bis»…), per il controllo prima di pubblicare. */
   articles: string[];
+  /** Versione della fonte dell'ente a cui il testo è collegato: data di vigenza gestita da lì. */
+  fonte: { sourceId: string; name: string; organ: string; number: string; actDate: string } | null;
 }
 
 /** POST /norme/versioni/:id/pubblica. Embedding calcolati dopo, in coda. */
@@ -459,6 +464,8 @@ export interface Fonte {
   notApplicableReason: string | null;
   atUrl: string | null;
   documentId: string | null;
+  /** Documento collegato archiviato: testo non più usato, da scollegare. */
+  documentArchived: boolean;
   versionCount: number;
 }
 

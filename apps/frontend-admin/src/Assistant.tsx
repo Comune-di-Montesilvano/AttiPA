@@ -91,6 +91,10 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [busy, setBusy] = useState(false);
   // Risposta in corso: passi e testo man mano che arrivano.
   const [live, setLive] = useState<{ passi: string[]; testo: string }>({ passi: [], testo: '' });
+  // Conversazione che sta ricevendo la risposta e quella a video: si può cambiare conversazione nel frattempo.
+  const [liveId, setLiveId] = useState<string | null>(null);
+  const shown = useRef<string | null>(null);
+  shown.current = detail?.id ?? null;
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -110,11 +114,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     [mode],
   );
 
+  const wanted = params.get('c');
   useEffect(() => {
     getLlmStatus()
       .then(setStatus)
       .catch(() => setStatus(null));
-    const wanted = params.get('c');
     void reloadList().then((l) => {
       if (wanted && l.some((c) => c.id === wanted)) {
         // Note di una trasformazione in atto (documenti non caricati), passate con la navigazione.
@@ -125,6 +129,12 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadList]);
+
+  // Link con ?c= mentre la pagina è già aperta (es. dalla home o da un'altra conversazione).
+  useEffect(() => {
+    if (wanted && list && wanted !== shown.current && list.some((c) => c.id === wanted)) void open(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: 'smooth' });
@@ -147,6 +157,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     if (detail) return detail;
     const c = await createChat();
     setDetail(c);
+    // In elenco subito, non solo a risposta finita.
+    void reloadList();
     return c;
   };
 
@@ -247,6 +259,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
       setLive({ passi: [], testo: '' });
+      setLiveId(current.id);
       await sendMessageStream(current.id, text, (ev) =>
         setLive((l) =>
           ev.tipo === 'passo'
@@ -263,12 +276,15 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       setInput(text);
     } finally {
       try {
-        setDetail(await getConversation(current.id));
+        const fresh = await getConversation(current.id);
+        // Solo se è ancora quella a video: nel frattempo l'operatore può averne aperta un'altra.
+        if (shown.current === current.id) setDetail(fresh);
         await reloadList();
       } catch {
         // resta la vista corrente
       }
       setLive({ passi: [], testo: '' });
+      setLiveId(null);
       setBusy(false);
     }
   };
@@ -338,7 +354,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
           )}
           {list?.map((c) => (
             <Group key={c.id} gap={4} wrap="nowrap" justify="space-between">
-              <UnstyledButton disabled={busy} onClick={() => void open(c.id)} style={{ fontWeight: detail?.id === c.id ? 700 : 400, flex: 1, minWidth: 0 }}>
+              <UnstyledButton onClick={() => void open(c.id)} style={{ fontWeight: detail?.id === c.id ? 700 : 400, flex: 1, minWidth: 0 }}>
                 <Text size="sm" truncate>
                   {c.titolo}
                 </Text>
@@ -416,7 +432,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   <Message key={m.id} m={m} canDownload={replyDownload} onDownload={() => void run(() => downloadMessageRtf(detail.id, m.id))} />
                 ))}
               </Paper>
-              {busy && (
+              {busy && liveId === (detail?.id ?? null) && (
                 <div aria-live="polite">
                   {live.passi.length > 0 && (
                     <ul style={{ margin: 0, paddingLeft: '1.25rem', opacity: 0.7, fontSize: '0.875rem' }}>

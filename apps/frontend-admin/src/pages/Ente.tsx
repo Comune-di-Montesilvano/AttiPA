@@ -3,13 +3,14 @@ import { ActionIcon, Button, Group, Loader, NumberInput, Select, Stack, Table, T
 import { ENTE_TIPI, type EnteResponse, type EnteSettings, type EnteTipo } from '@attipa/shared-types';
 import { addEnteFact, deleteEnteFact, errorText, getEnte, putEnte } from '../api';
 import { useIsAdmin } from '../admin';
-import { DateField, ErrorAlert } from '../components';
+import { DateField, ErrorAlert, useConfirm } from '../components';
 import { ENTE_TIPO_LABELS, itDate, factFormToDto } from '../fonti-format';
 
 const EMPTY: EnteSettings = { tipo: 'comune', nome: '', atUrl: null, fineMandato: null };
 const num = (n: number | null) => (n === null ? '—' : n.toLocaleString('it-IT'));
 
 export function Ente() {
+  const [confirm, confirmModal] = useConfirm();
   const admin = useIsAdmin();
   const [data, setData] = useState<EnteResponse | null>(null);
   const [form, setForm] = useState<EnteSettings>(EMPTY);
@@ -58,7 +59,7 @@ export function Ente() {
   };
 
   const removeFact = async (id: string) => {
-    if (!window.confirm('Cancellare questi dati?')) return;
+    if (!(await confirm('Cancellare questi dati?', 'Cancella'))) return;
     try {
       await deleteEnteFact(id);
       await load();
@@ -71,6 +72,7 @@ export function Ente() {
 
   return (
     <Stack maw={760}>
+      {confirmModal}
       <Title order={2}>Ente</Title>
       {!admin && <Text c="dimmed">Solo gli amministratori possono modificare questi dati.</Text>}
       <ErrorAlert error={error} />
@@ -151,7 +153,7 @@ export function Ente() {
               <Table.Td>{f.source}</Table.Td>
               {admin && (
                 <Table.Td>
-                  <ActionIcon variant="subtle" color="red" onClick={() => removeFact(f.id)} aria-label="Cancella">
+                  <ActionIcon variant="subtle" color="red" onClick={() => void removeFact(f.id)} aria-label={`Cancella i dati al ${itDate(f.asOf)}`}>
                     ✕
                   </ActionIcon>
                 </Table.Td>

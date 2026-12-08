@@ -1,5 +1,6 @@
+import { Suspense } from 'react';
 import { NavLink as RouterLink, Outlet, useLocation } from 'react-router';
-import { AppShell, Burger, Button, Group, NavLink, Text, Title } from '@mantine/core';
+import { AppShell, Burger, Button, Group, Loader, NavLink, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { navItems } from './nav';
 import { AdminContext } from './admin';
@@ -43,7 +44,9 @@ export function Layout({ session, version, onLogout }: { session: Session; versi
           </AppShell.Section>
         </AppShell.Navbar>
         <AppShell.Main>
-          <Outlet />
+          <Suspense fallback={<Loader size="sm" />}>
+            <Outlet />
+          </Suspense>
         </AppShell.Main>
       </AppShell>
     </AdminContext.Provider>

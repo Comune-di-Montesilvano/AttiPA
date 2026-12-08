@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Anchor, Button, FileInput, Group, Modal, Paper, Select, Stack, Text, Title } from '@mantine/core';
+import { Alert, Anchor, Button, FileInput, Group, Modal, Paper, Select, Stack, Text, Title } from '@mantine/core';
 import type { Fonte, FonteVersione, NormaSummary, NormaVersionInfo } from '@attipa/shared-types';
 import { deleteDraft, errorText, getNorma, listNorme, patchSource, updateDraft, updateVersion, uploadNorma } from '../api';
 import { DraftNotLinkedError, uploadSourceText, type TextApi } from '../testo-flow';
-
-const TEXT_API: TextApi = { upload: uploadNorma, patchSource, updateDraft, updateVersion, deleteDraft };
 import { ErrorAlert } from '../components';
 import { itDate, linkTextDto, versioneLabel } from '../fonti-format';
-import { KIND_LABELS } from '../norme-format';
+import { KIND_LABELS, NORMA_FILE_ACCEPT } from '../norme-format';
+
+const TEXT_API: TextApi = { upload: uploadNorma, patchSource, updateDraft, updateVersion, deleteDraft };
 
 /** Documento del modulo norme collegato a una fonte con testo: link, collegamento di uno esistente, scollegamento. */
 export function DocumentoFonte(props: { fonte: Fonte; versions: FonteVersione[]; admin: boolean; onChanged: () => Promise<void> }) {
@@ -40,7 +40,16 @@ export function DocumentoFonte(props: { fonte: Fonte; versions: FonteVersione[];
     <Paper withBorder p="sm">
       <Stack gap="xs">
         <Title order={4}>Testo</Title>
-        {fonte.documentId ? (
+        {fonte.documentId && fonte.documentArchived ? (
+          <Alert color="yellow">
+            Il documento collegato è stato archiviato: il suo testo non è più usato dall'assistente.
+            {admin && (
+              <Button ml="sm" size="compact-xs" variant="light" color="red" onClick={() => void collega(null)}>
+                Scollega documento e testi
+              </Button>
+            )}
+          </Alert>
+        ) : fonte.documentId ? (
           <Group gap="xs">
             <Text size="sm">Documento collegato:</Text>
             <Anchor component={Link} to={`/norme/${fonte.documentId}`} size="sm">
@@ -153,7 +162,7 @@ export function TestoModal(props: { fonte: Fonte; version: FonteVersione; versio
           La data di vigenza del testo è quella della versione (dal {itDate(v.validFrom)}).
         </Text>
         <Group align="end">
-          <FileInput label="Carica il testo" placeholder="PDF, DOCX, ODT, RTF…" value={file} onChange={setFile} clearable w={320} />
+          <FileInput label="Carica il testo" placeholder="PDF, DOCX, ODT, RTF…" accept={NORMA_FILE_ACCEPT} value={file} onChange={setFile} clearable w={320} />
           <Button onClick={() => void carica()} loading={busy} disabled={!file}>
             Carica
           </Button>

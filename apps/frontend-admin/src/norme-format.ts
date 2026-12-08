@@ -75,3 +75,6 @@ export function publishWarnings(d: NormaDraft): string[] {
   if (d.kind === 'regolamento' && d.articles.length === 0) out.push('Nessun articolo riconosciuto: controllare i titoli «Art. n» nel testo');
   return [...out, ...d.warnings];
 }
+
+/** Formati che il servizio di conversione trasforma in Markdown (docgen MARKDOWN_INPUTS). */
+export const NORMA_FILE_ACCEPT = '.pdf,.docx,.doc,.odt,.rtf,.html,.htm';
