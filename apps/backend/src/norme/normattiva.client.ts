@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfiguration } from '../config/configuration.js';
 import { callService } from './gateway-error.js';
@@ -15,6 +15,8 @@ export interface NormattivaText {
   /** AAAAMMGG. */
   dataVigenza: string | null;
   sha256: string;
+  /** Avvisi del gateway (es. allegati non leggibili: solo il testo dell'atto). */
+  avvisi?: string[];
 }
 
 /** Candidato di normattiva-gateway `POST /resolve`. */
@@ -39,19 +41,22 @@ export interface NormattivaUpdated {
 @Injectable()
 export class NormattivaClient {
   private readonly baseUrl: string;
+  private readonly log = new Logger('Normattiva');
 
   constructor(config: ConfigService<AppConfiguration, true>) {
     this.baseUrl = config.get('normattivaGatewayUrl', { infer: true }).replace(/\/+$/, '');
   }
 
   /** `date` AAAA-MM-GG; assente = vigente oggi. Il gateway serializza e può attendere fino a ~2 minuti. */
-  fetch(ref: string, date?: string): Promise<NormattivaText> {
-    return callService(
+  async fetch(ref: string, date?: string): Promise<NormattivaText> {
+    const text = await callService<NormattivaText>(
       'normattiva-gateway',
       `${this.baseUrl}/fetch`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref, ...(date ? { date } : {}) }) },
       180_000,
     );
+    if (text.avvisi?.length) this.log.warn(`Normattiva ${text.urn}: ${text.avvisi.join('; ')}`);
+    return text;
   }
 
   /** Atti per URN, tipo/anno/numero o parole del titolo, con `vigente`. */

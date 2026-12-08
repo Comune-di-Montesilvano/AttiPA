@@ -171,6 +171,53 @@ def test_export_flusso_completo(fake):
     assert s.calls[0][2] == {'urn': URN}
 
 
+def test_export_richiesta_per_data_passata_e_per_oggi(fake, monkeypatch):
+    monkeypatch.setattr(source, 'today', lambda: '2026-12-01')
+    s = fake(FakeSession())
+    source._export(URN, '2026-11-30')
+    assert s.calls[1][2] == export_body(ATTO, '2026-11-30', '2026-12-01')
+    assert s.calls[1][2]['richiestaExport'] == 'M' and 'dataVigenza' not in s.calls[1][2]
+    s = fake(FakeSession(archive=zip_of({FOLDER + '2023-03-31_23G00044_VIGENZA_2026-12-01_V0.xml': b'<x/>'})))
+    source._export(URN, None)
+    assert s.calls[1][2]['richiestaExport'] == 'V' and s.calls[1][2]['dataVigenza'] == '2026-12-01'
+
+
+def test_export_piu_atti_per_lo_stesso_urn_prende_quello_giusto(fake, caplog):
+    other = dict(ATTO, giornoProvvedimento=30, numeroProvvedimento=37)
+    s = fake(FakeSession(detail=Resp(200, {'data': {'atto': None, 'lista': [other, ATTO]}})))
+    with caplog.at_level('WARNING'):
+        source._export(URN, '2026-11-30')
+    assert s.calls[1][2]['parametriRicerca']['numeroProvvedimento'] == 36
+    assert '2 atti' in caplog.text
+
+
+def test_export_sovraccarico_durante_l_attesa(fake):
+    fake(FakeSession(status=[Resp(200, {'stato': 2}), Resp(529, 'Il servizio è sovraccarico')]))
+    with pytest.raises(source.FetchError, match='529'):
+        source._export(URN, None)
+
+
+def test_export_303_senza_link_si_ferma_subito(fake):
+    s = fake(FakeSession(status=[Resp(303, {'stato': 3}, {})]))
+    with pytest.raises(source.FetchError, match='link'):
+        source._export(URN, None)
+    assert sum('/check-status/' in c[1] for c in s.calls) == 1
+
+
+def test_export_stato_come_testo(fake, monkeypatch):
+    monkeypatch.setattr(source, 'TOTAL_DEADLINE', 3)
+    fake(FakeSession(status=[Resp(200, {'stato': '4'})]))
+    with pytest.raises(source.FetchError, match='non riuscito'):
+        source._export(URN, None)
+
+
+def test_data_prima_dell_entrata_in_vigore_senza_originale(fake, monkeypatch):
+    monkeypatch.setattr(source, 'MIN_INTERVAL', 0)
+    fake(FakeSession(archive=zip_of({MULTI[1]: b'<x/>', MULTI[2]: b'<x/>'})))
+    with pytest.raises(source.DateError, match='2023-05-30'):
+        source.fetch(URN, '2023-04-15')
+
+
 def test_export_allegato_chiede_l_atto(fake):
     s = fake(FakeSession())
     source._export(URN + ':1', None)

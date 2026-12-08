@@ -35,11 +35,32 @@ def test_fetch(monkeypatch):
     r = client.post('/fetch', json={'ref': URN})
     assert r.status_code == 200, r.text
     b = r.json()
-    assert b['urn'] == URN and b['dataVigenza'] == '20261128' and b['codiceRedaz'] == '23G00044'
+    assert b['urn'] == URN and b['codiceRedaz'] == '23G00044'
     assert b['dataGU'] == '20230331'
     assert b['url'].endswith('!vig=') and len(b['sha256']) == 64
     assert b['title'] == 'Codice dei contratti pubblici di prova.'
     assert '#### Art. 1 – Principio del risultato' in b['markdown']
+
+
+def test_data_dell_xml_prima_di_quella_del_nome(monkeypatch):
+    setup(monkeypatch, fake_export())
+    real = source.convert_xml
+
+    def convert(path, **kw):
+        r = real(path, **kw)
+        r.metadata = dict(r.metadata or {}, dataVigenza='20250101', urn_nir=URN)
+        return r
+
+    monkeypatch.setattr(source, 'convert_xml', convert)
+    assert client.post('/fetch', json={'ref': URN}).json()['dataVigenza'] == '20250101'
+
+
+def test_vigente_senza_data_nell_xml_nessuna_data(monkeypatch):
+    # Nell'export vigente il nome del file porta il giorno della richiesta, non l'inizio della versione.
+    setup(monkeypatch, fake_export())
+    assert client.post('/fetch', json={'ref': URN}).json()['dataVigenza'] is None
+    with_date = client.post('/fetch', json={'ref': URN, 'date': '2026-11-28'}).json()
+    assert with_date['dataVigenza'] == '20261128'
 
 
 def test_atto_diverso_da_quello_chiesto(monkeypatch):
