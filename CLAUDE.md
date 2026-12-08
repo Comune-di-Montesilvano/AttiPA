@@ -224,12 +224,12 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 
 ### normattiva-gateway
 
-- `POST /fetch {ref, date?}` → `{urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256}`:
+- `POST /fetch {ref, date?}` → `{urn, url, title, markdown, dataGU, codiceRedaz, dataVigenza, sha256, avvisi}`:
   testo vigente alla data (`!vig=AAAA-MM-GG`, assente = oggi). `ref` = URN
   (`urn:nir:stato:decreto.legislativo:2023-03-31;36`, anche maiuscolo) o permalink
   `https://[www.]normattiva.it/uri-res/N2Ls?urn:…`; allegato (`;262:2`, codice civile) → XML dell'atto che lo
   approva, `urn` della risposta = URN di quell'atto (`;262`); altro o `@originale` → 400 senza chiamate in rete; data
-  anteriore alla data dell'atto → 422; atto non trovato (tipo, data o numero sbagliati, leggi regionali) → 404;
+  anteriore alla data dell'atto o all'entrata in vigore (ZIP senza ORIGINALE, prima versione successiva) → 422; atto non trovato (tipo, data o numero sbagliati, leggi regionali) → 404;
   Normattiva irraggiungibile, export non riuscito, atto non convertibile → 502; tempo totale 150 s (attesa del lock
   compresa, backend 180 s): download in corso da troppo → 503, oltre durante il download → 502.
 - **API Open Data di Normattiva** (IPZS, licenza **CC BY 4.0** dal 01/01/2026, nessuna autenticazione; specifica
@@ -240,14 +240,18 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `x-ipzs-location` → ZIP `<TIPO>_<AAAAMMGG>_<numero>/<dataGU>_<redazionale>_(ORIGINALE|VIGENZA_<data>)_V<n>.xml`.
   Il `dataVigenza` della richiesta **non** sceglie la versione: senza data o con data non passata export `V`
   (vigente), data passata export `M` (multivigente, tutte le versioni: D.Lgs. 36/2023 10 MB) e versione con inizio più
-  recente ≤ data. `dataVigenza` della risposta = inizio della versione (dall'XML; TUEL vigente: 20261007), dataGU e
-  codice redazionale dal nome del file. Verificato 2026-11-30: TUEL 12 s (al 2020-01-01: 37 s), codice civile 26 s.
+  recente ≤ data. `dataVigenza` della risposta = inizio della versione (dall'XML; TUEL vigente: 20261007; senza data
+  nell'XML: dal nome del file nel multivigente, null nel vigente, dove il nome porta il giorno della richiesta), dataGU e
+  codice redazionale dal nome del file. Dettaglio con più atti per l'URN: quello con data e numero dell'URN (avviso nel
+  log); `check-status` 303 senza link → 502 subito; `stato` anche come testo. Verificato 2026-11-30: TUEL 12 s (al 2020-01-01: 37 s), codice civile 26 s.
 - `normattiva2md` (MIT) solo per `convert_xml` (`no_notes=True`: senza blocchi AGGIORNAMENTO, restano i `((…))`).
   Il link `caricaAKN` del sito non si usa più (non documentato). L'URN dell'XML (`FRBRalias urn:nir`) deve
   coincidere con quello chiesto, altrimenti 404. `relevel()` riallinea i soli titoli alla convenzione di docgen.
 - Allegati: normattiva2md li appiattisce in una riga sotto `### Allegato`, quindi `<attachments>` è tolto dall'XML prima
   della conversione (`strip_attachments`) e reso a parte (`render_attachments`): `## Allegato X – titolo`, ogni
-  `<doc name="Allegato I.1-art. 3">` un `#### Art. N`, tabelle `### Tabella …`. D.Lgs. 36/2023: 41 allegati, 298
+  `<doc name="Allegato I.1-art. 3">` un `#### Art. N`, tabelle `### Tabella …`; parti non consecutive dello stesso
+  allegato raccolte sotto un titolo; titolo dall'indice o, se manca (I.01), dalle prime righe del testo; `<table>` in
+  tabella Markdown. Allegati non leggibili (`ParseError`): solo il corpo, `avvisi` nella risposta (log del backend). D.Lgs. 36/2023: 41 allegati, 298
   articoli. TUEL, L. 241/1990, DPR 380/2001 non hanno `<attachments>`.
 - `POST /resolve {urn} | {tipo?, anno, numero} | {titolo}` → `{candidati: [{urn, estremi, titolo, codiceRedaz, dataGU,
   vigente}]}` via `ricerca/avanzata` (sincrona: `denominazioneAtto`, `annoProvvedimento`, `numeroProvvedimento`,
@@ -287,7 +291,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   dopo 30 giorni. Dopo un lavoro dell'assistente il consumatore aspetta 1,5 s il seguito (risolvi → scarica) prima di
   un lavoro meno urgente.
 - Leggi: `POST /norme/normattiva {ref}` (admin) → lavoro `scarica` e attesa fino a 170 s: 201 con la legge, 202
-  `{stato, posizione}` se ancora in coda. `valid_from` = `dataVigenza` del gateway (inizio della versione vigente).
+  `{stato, posizione}` se ancora in coda. `valid_from` = `dataVigenza` del gateway (inizio della versione vigente);
+  null → giorno del download, corretto al primo aggiornamento che porta la data (se resta dopo la versione precedente).
   `documents.origine` `catalogo`|`admin`|`assistente`|`aggiornamento`: assistente e admin ripristinano una legge
   archiviata, catalogo e aggiornamento no; l'aggiornamento non crea leggi.
 - **Catalogo** (`law-catalog.ts`, 106 leggi statali con aree `LAW_AREAS` e tipi di ente): all'avvio le voci mancanti

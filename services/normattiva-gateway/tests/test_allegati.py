@@ -106,3 +106,38 @@ def test_strip_attachments_annidati():
 
     ET.fromstring(out)  # XML ben formato
     assert b'Interno.' not in out and b'Esterno.' not in out and b'Corpo.' in out
+
+
+def test_tabelle_degli_allegati_con_righe_e_colonne():
+    table = ('<table><tr><th><p>Voce</p></th><th><p>Importo</p></th></tr>'
+             '<tr><td><p>Lavori</p></td><td><p>10 | 20</p></td></tr><tr><td><p>Servizi</p></td><td/></tr></table>')
+    xml = _act('<attachment><doc name="Allegato II.18-Tabella A"><mainBody><paragraph><content><p>Premessa.</p>'
+               + table + '</content></paragraph></mainBody></doc></attachment>')
+    md = render_attachments(xml)
+    assert 'Premessa.\n\n| Voce | Importo |\n| --- | --- |\n| Lavori | 10 \\| 20 |\n| Servizi |  |' in md
+
+
+def test_parti_non_consecutive_dello_stesso_allegato_un_solo_titolo():
+    xml = _act(_doc('Allegato I.1-art. 1', 'Uno.') + _doc('Allegato I.2-art. 1', 'Altro.') + _doc('Allegato I.1-art. 2', 'Due.'))
+    md = render_attachments(xml)
+    assert md.count('## Allegato I.1') == 1 and md.count('## Allegato I.2') == 1
+    i = md.index('## Allegato I.1')
+    assert i < md.index('Uno.') < md.index('Due.') < md.index('## Allegato I.2')
+
+
+def test_titolo_dal_testo_se_manca_nell_indice():
+    xml = _act(_doc('Allegati - Allegato I.01 art. 1', '((Allegato I.01\nContratti collettivi\n(Articolo 11, commi 2 e 4) ))\nArticolo 1'))
+    assert '## Allegato I.01 – Contratti collettivi\n' in render_attachments(xml)
+
+
+def test_allegati_illeggibili_resta_il_corpo(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    def broken(_):
+        raise ET.ParseError('rotto')
+
+    monkeypatch.setattr(source, '_throttled', lambda urn, date: (_xml(), NAME))
+    monkeypatch.setattr(source, 'render_attachments', broken)
+    out = source.fetch(URN, None)
+    assert 'Testo del corpo del codice di prova.' in out['markdown'] and '## Allegato' not in out['markdown']
+    assert out['avvisi'] == ['allegati non leggibili: scaricato solo il testo dell\'atto']

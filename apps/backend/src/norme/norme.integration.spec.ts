@@ -18,7 +18,7 @@ interface FakeLaw {
   urn: string;
   title: string;
   markdown: string;
-  dataVigenza: string;
+  dataVigenza: string | null;
   sha256: string;
   codiceRedaz?: string;
 }
@@ -334,6 +334,23 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     const e = (await api<NormaDetail>(`/norme/${c.id}?data=2026-12-31`, operator)).body;
     expect(e.versions).toHaveLength(2);
     expect(e.markdown).toContain('modificato a dicembre');
+  });
+
+  it('data di vigenza non nota al download: valid_from di oggi, corretto quando Normattiva la indica', async () => {
+    const urn = 'urn:nir:stato:legge:2019-06-06;66';
+    fake.laws.set(urn, { ...law(urn, 'Stimata', '20250101'), dataVigenza: null });
+    const c = (await post<NormaDetail>('/norme/normattiva', admin, { ref: urn })).body;
+    expect(c.validFrom).toBe(todayRome());
+    // Stesso testo, ora con la data: corretto l'inizio, nessuna versione nuova.
+    fake.laws.set(urn, law(urn, 'Stimata', '20250101'));
+    await svc.syncNormattiva({ tutte: true });
+    const d = (await api<NormaDetail>(`/norme/${c.id}`, operator)).body;
+    expect(d.versions).toHaveLength(1);
+    expect(d.validFrom).toBe('2025-01-01');
+    // Data ormai nota: una data diversa con lo stesso testo non la sposta più.
+    fake.laws.set(urn, law(urn, 'Stimata', '20240101'));
+    await svc.syncNormattiva({ tutte: true });
+    expect((await api<NormaDetail>(`/norme/${c.id}`, operator)).body.validFrom).toBe('2025-01-01');
   });
 
   it('ricerca: parole, significato, vigenza, tipo, input strani', async () => {

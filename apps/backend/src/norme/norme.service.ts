@@ -861,12 +861,24 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
     const text = fetched ?? (await this.normattiva.fetch(doc.normattivaUrn!));
     const versions = this.ds.getRepository(DocumentVersion);
     const latest = await versions.findOne({ where: { documentId: doc.id, status: 'published' }, order: { validFrom: 'DESC' } });
-    if (latest?.sourceHash === text.sha256) return false;
+    // Versione scaricata senza data di vigenza (valid_from = giorno del download): quando Normattiva la indica,
+    // l'inizio si corregge, purché resti dopo la versione precedente.
+    const start = latest ? await this.knownStart(doc.id, latest, text) : null;
+    if (latest?.sourceHash === text.sha256) {
+      if (!start) return false;
+      await versions.update(latest.id, { validFrom: start, sourceMeta: this.normattivaMeta(text) });
+      return true;
+    }
     const validFrom = vigenzaDate(text.dataVigenza) ?? todayRome();
     let versionId = '';
     await this.ds.transaction(async (em) => {
       if (latest?.validFrom && validFrom <= latest.validFrom) {
-        await em.update(DocumentVersion, latest.id, { markdown: text.markdown, sourceHash: text.sha256, sourceMeta: this.normattivaMeta(text) });
+        await em.update(DocumentVersion, latest.id, {
+          markdown: text.markdown,
+          sourceHash: text.sha256,
+          sourceMeta: this.normattivaMeta(text),
+          ...(start ? { validFrom: start } : {}),
+        });
         await this.replaceChunks(em, latest.id, text.markdown);
         versionId = latest.id;
       } else {
@@ -875,6 +887,18 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
     });
     this.enqueue([versionId]);
     return true;
+  }
+
+  /** Inizio vero della versione `latest` scaricata senza data, se ora noto e successivo alla versione precedente. */
+  private async knownStart(documentId: string, latest: DocumentVersion, text: NormattivaText): Promise<string | null> {
+    const real = vigenzaDate(text.dataVigenza);
+    if (!real || !latest.validFrom || vigenzaDate(latest.sourceMeta?.['dataVigenza']) || real >= latest.validFrom) return null;
+    const [prev] = (await this.ds.query(
+      `SELECT valid_from::text AS d FROM document_versions WHERE document_id = $1 AND status = 'published' AND valid_from < $2
+       ORDER BY valid_from DESC LIMIT 1`,
+      [documentId, latest.validFrom],
+    )) as { d: string }[];
+    return !prev || real > prev.d ? real : null;
   }
 
   // ---------------------------------------------------------------- regolamenti

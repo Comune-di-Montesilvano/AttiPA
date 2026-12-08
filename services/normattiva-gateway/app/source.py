@@ -12,6 +12,7 @@ Il testo di Normattiva non ha carattere di ufficialità: fa fede la Gazzetta Uff
 import datetime
 import hashlib
 import io
+import logging
 import os
 import re
 import tempfile
@@ -60,6 +61,7 @@ MAX_ZIP = 100 * 1024 * 1024
 MAX_XML = 50 * 1024 * 1024
 _lock = threading.Lock()
 _last = [0.0]
+log = logging.getLogger('normattiva-gateway')
 
 
 class FetchError(Exception):
@@ -197,14 +199,53 @@ def _local(tag):
     return tag.rsplit('}', 1)[-1] if isinstance(tag, str) else ''
 
 
+def _cell(e):
+    """Testo di una cella di tabella su una riga, `|` protetto."""
+    return ' '.join(''.join(e.itertext()).split()).replace('|', '\\|')
+
+
+def _table(table):
+    """Tabella AKN in Markdown: righe e colonne conservate, righe corte completate con celle vuote."""
+    rows = [[_cell(c) for c in tr if _local(c.tag) in ('th', 'td')] for tr in table.iter() if _local(tr.tag) == 'tr']
+    rows = [r for r in rows if r]
+    if not rows:
+        return []
+    width = max(len(r) for r in rows)
+    rows = [r + [''] * (width - len(r)) for r in rows]
+
+    def line(r):
+        return '| ' + ' | '.join(r) + ' |'
+    return [line(rows[0]), line(['---'] * width)] + [line(r) for r in rows[1:]] + ['']
+
+
+def _blocks(e):
+    """`<p>` e `<table>` del corpo in ordine; il contenuto di una tabella non esce anche come paragrafi."""
+    for child in e:
+        if _local(child.tag) in ('p', 'table'):
+            yield child
+        else:
+            yield from _blocks(child)
+
+
+def _text_title(label, text):
+    """Titolo scritto in testa al primo testo dell'allegato («((Allegato I.01» e, sotto, «Contratti collettivi»)."""
+    lines = [l.strip(' ()') for l in text.split('\n') if l.strip(' ()')][:2]
+    if len(lines) == 2 and attachment_label(lines[0])[0] == label and not attachment_label(lines[1])[0]:
+        return lines[1].rstrip('.')
+    return None
+
+
 def _doc_text(doc):
-    """Testo dei `<p>` del corpo di un allegato: righe conservate, paragrafi separati da una riga vuota."""
+    """Testo del corpo di un allegato: righe dei `<p>` conservate, paragrafi separati da una riga vuota, tabelle in Markdown."""
     body = next((e for e in doc.iter() if _local(e.tag) == 'mainBody'), None)
     if body is None:
         return ''
     out = []
-    for p in body.iter():
-        if _local(p.tag) != 'p':
+    for p in _blocks(body):
+        if _local(p.tag) == 'table':
+            if out and out[-1] != '':
+                out.append('')
+            out.extend(_table(p))
             continue
         blank = True
         for line in ''.join(p.itertext()).split('\n'):
@@ -248,11 +289,14 @@ def render_attachments(xml):
             # Mai scartare: nomi fuori schema e codici approvati dall'atto (codice civile) restano allegati.
             label, art = other_label(name)
         items.append((label, art, other, text))
+    # Parti dello stesso allegato non consecutive nell'XML: raccolte sotto un solo titolo, nell'ordine di comparsa.
+    order = list(dict.fromkeys(it[0] for it in items))
+    items = [it for label in order for it in items if it[0] == label]
     out = []
     current = None
     for label, art, other, text in items:
         if label != current:
-            title = titles.get(label)
+            title = titles.get(label) or _text_title(label, text)
             out.append('## Allegato ' + label + (' – ' + title if title else ''))
             current = label
         if art:
@@ -327,6 +371,39 @@ def pick_version(names, folder, date):
     return best[1] if best else None
 
 
+def _first_start(names, folder):
+    """Inizio della prima versione dell'atto nello ZIP (AAAA-MM-GG); None se c'è l'ORIGINALE o nessun file."""
+    want = _norm(folder)
+    starts = []
+    for name in names:
+        m = FILE_RE.match(name)
+        if m and _norm(name.split('/', 1)[0]) == want:
+            if not m.group(5):
+                return None
+            starts.append(m.group(5))
+    return min(starts) if starts else None
+
+
+def _same_act(lista, urn):
+    """Tra gli atti del dettaglio, quello con data e numero dell'URN; più atti → avviso nel log."""
+    atti = [a for a in lista if isinstance(a, dict)]
+    if len(atti) > 1:
+        log.warning('dettaglio atto %s: %d atti per lo stesso URN', api_urn(urn), len(atti))
+    m = URN_RE.match(api_urn(urn))
+    if m:
+        day = m.group('date')
+        numero = api_urn(urn).partition(';')[2]
+        for a in atti:
+            try:
+                same = ('%04d-%02d-%02d' % (int(a['annoProvvedimento']), int(a['meseProvvedimento']), int(a['giornoProvvedimento'])) == day
+                        and str(a.get('numeroProvvedimento')).strip().lower() == numero)
+            except (KeyError, TypeError, ValueError):
+                same = False
+            if same:
+                return a
+    return atti[0] if atti else None
+
+
 def name_meta(name):
     """dataGU, codice redazionale e inizio della versione dal nome del file dell'export."""
     m = FILE_RE.match(name)
@@ -387,7 +464,7 @@ def _export(urn, date, deadline=None):
         raise NotFound(_json(r).get('message') or f'HTTP {r.status_code}')
     if r.status_code == 200:
         data = _json(r).get('data') or {}
-        atto = data.get('atto') or next(iter(data.get('lista') or []), None)
+        atto = data.get('atto') or _same_act(data.get('lista') or [], urn)
         if not atto:
             raise NotFound('atto non trovato')
     else:
@@ -411,9 +488,15 @@ def _export(urn, date, deadline=None):
         r = s.get(API_BASE + '/ricerca-asincrona/check-status/' + token,
                   timeout=_remaining(deadline, HTTP_TIMEOUT), allow_redirects=False)
         location = r.headers.get('x-ipzs-location') or ''
-        if r.status_code == 303 and location:
+        if r.status_code == 303:
+            if not location:
+                raise FetchError('export pronto senza link di download')
             break
         stato = _json(r).get('stato')
+        try:
+            stato = int(stato)
+        except (TypeError, ValueError):
+            pass
         if stato in (4, 5) or r.status_code >= 400:
             raise FetchError(f'export non riuscito (stato {stato}, HTTP {r.status_code})')
         time.sleep(min(POLL_INTERVAL, _remaining(deadline, POLL_INTERVAL)))
@@ -424,6 +507,9 @@ def _export(urn, date, deadline=None):
         z = zipfile.ZipFile(_read_zip(s, location, deadline))
         name = pick_version(z.namelist(), folder_id(atto), date)
         if not name:
+            first = _first_start(z.namelist(), folder_id(atto))
+            if date and first and first > date:
+                raise DateError(f'nessuna versione vigente al {date}: la prima disponibile è in vigore dal {first}')
             raise FetchError('atto assente nello ZIP')
         if z.getinfo(name).file_size > MAX_XML:
             raise FetchError('XML troppo grande')
@@ -484,17 +570,19 @@ def fetch(ref, date):
             with open(path, 'wb') as f:
                 f.write(strip_attachments(xml))
             result = convert_xml(path, quiet=True, no_notes=True)
-        except (Busy, NotFound, FetchError):
+        except (Busy, NotFound, FetchError, DateError):
             raise
         except Exception as e:  # noqa: BLE001 - rete, XML non convertibile
             raise FetchError(type(e).__name__) from e
     if result is None or not result.markdown.strip():
         raise FetchError('conversione non riuscita')
-    # Dal nome del file dataGU e codice redazionale; l'inizio della versione dall'XML se c'è
-    # (nell'export vigente il nome porta la data della richiesta, non quella della versione).
+    # Dal nome del file dataGU e codice redazionale; l'inizio della versione dall'XML se c'è. Nell'export
+    # vigente il nome porta il giorno della richiesta, non l'inizio della versione: senza data nell'XML, None
+    # (chi riceve sa che la data non è nota); nel multivigente il nome porta l'inizio vero.
     xml_meta = result.metadata or {}
     meta = name_meta(name)
-    meta['dataVigenza'] = xml_meta.get('dataVigenza') or meta['dataVigenza']
+    multivigente = bool(date) and date < today()
+    meta['dataVigenza'] = xml_meta.get('dataVigenza') or (meta['dataVigenza'] if multivigente else None)
     meta['urn_nir'] = xml_meta.get('urn_nir')
     real = (meta.get('urn_nir') or '').strip().lower()
     # Un allegato (`;262:2`, codice civile) arriva dentro l'XML dell'atto che lo approva: si restituisce
@@ -502,10 +590,14 @@ def fetch(ref, date):
     if not real or (real != urn and not urn.startswith(real + ':')):
         raise NotFound(real or 'URN assente')
     urn = real
+    avvisi = []
     try:
         annexes = render_attachments(xml)
     except ET.ParseError as e:
-        raise FetchError('XML degli allegati non valido') from e
+        # Il corpo è già convertito: meglio la legge senza allegati che nessun testo.
+        log.warning('allegati di %s non leggibili: %s', urn, type(e).__name__)
+        annexes = ''
+        avvisi.append("allegati non leggibili: scaricato solo il testo dell'atto")
     md = relevel(result.markdown) + ('\n' + annexes if annexes else '')
     title = result.title or next((l[2:] for l in md.split('\n') if l.startswith('# ')), '')
     return {
@@ -517,6 +609,7 @@ def fetch(ref, date):
         'codiceRedaz': meta.get('codiceRedaz'),
         'dataVigenza': meta.get('dataVigenza'),
         'sha256': hashlib.sha256(md.encode('utf-8')).hexdigest(),
+        'avvisi': avvisi,
     }
 
 
