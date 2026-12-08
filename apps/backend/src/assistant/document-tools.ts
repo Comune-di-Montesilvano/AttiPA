@@ -18,7 +18,7 @@ const N = { type: 'integer', description: 'Numero del paragrafo (§n), riferito 
 const TESTO = {
   type: 'string',
   description:
-    'Testo del paragrafo. **grassetto**, *corsivo*, __sottolineato__. I segnaposto ⟦k⟧ dei campi del paragrafo vanno tenuti ' +
+    'Testo del paragrafo. **grassetto**, *corsivo*, __sottolineato__. I segnaposto ⟦k⟧ di campi e note del paragrafo vanno tenuti ' +
     '(si scrivono ⟦k⟧, una volta sola); non se ne possono creare di nuovi.',
 } as const;
 

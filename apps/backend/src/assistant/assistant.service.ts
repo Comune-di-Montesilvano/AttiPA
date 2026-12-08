@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { DataSource, MoreThan } from 'typeorm';
+import { DataSource, In, MoreThan } from 'typeorm';
 import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmError, type ChatMessage } from '../llm/llm.types.js';
@@ -177,6 +177,8 @@ export class AssistantService {
     )) as unknown[];
     const rows = Array.isArray(locked[0]) ? (locked[0] as unknown[]) : locked;
     if (!rows.length) throw new ConflictException(BUSY);
+    // Approvazioni valide per questo giro: quelle date durante la risposta restano per il giro dopo.
+    let approved: string[] = [];
     try {
       const repo = this.ds.getRepository(ConversationMessageRow);
       const last = await repo.findOne({ where: { conversazione: conv.id }, order: { ordine: 'DESC' } });
@@ -194,6 +196,7 @@ export class AssistantService {
       const history = toSummarize.length && previousChars > 2 * profile.historyChars ? recent : open;
 
       const docs = await this.ds.getRepository(ConversationDocument).find({ where: { conversazione: conv.id }, order: { numero: 'ASC' } });
+      approved = docs.filter((d) => d.revisioneApprovata).map((d) => d.id);
       const infos = docs.map(documentInfo);
       const context = [conv.tipo === 'chat' ? attachmentLines(infos) : interviewLines(conv.titolo, infos), conv.riassunto ? `Riassunto della conversazione: ${conv.riassunto}` : '']
         .filter(Boolean)
@@ -238,7 +241,7 @@ export class AssistantService {
     } finally {
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
       // approva di nuovo.
-      await this.ds.getRepository(ConversationDocument).update({ conversazione: conv.id, revisioneApprovata: true }, { revisioneApprovata: false });
+      if (approved.length) await this.ds.getRepository(ConversationDocument).update({ id: In(approved) }, { revisioneApprovata: false });
       await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
     }
   }

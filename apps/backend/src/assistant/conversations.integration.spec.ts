@@ -309,6 +309,35 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(m.steps[0]!.error).toBe("correzioni non ancora approvate dall'operatore: elenca le osservazioni");
     });
 
+    it("revisione: approvazione data mentre l'assistente risponde vale per il giro dopo", async () => {
+      const c = await create({ azione: 'revisionare', documenti: [{ tipo: 'determina' }] });
+      await draft(c.id, 'revisionare');
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      replies = [async () => (await gate, { content: 'Osservazioni.', toolCalls: [] })];
+      const first = send(c.id, 'rivedi');
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await anna(`/assistant/conversazioni/${c.id}/documenti/1/approva`, { method: 'POST' })).status).toBe(201);
+      release();
+      expect((await first).status).toBe(201);
+      replies = [call('documento_sostituisci', { n: 1, testo: 'Premesso che il servizio' }), text('Corretto.')];
+      expect(((await (await send(c.id, 'applica')).json()) as ConversationMessage).modifiche).toHaveLength(1);
+    });
+
+    it('strumenti di modifica offerti solo se un documento si può modificare', async () => {
+      const names = () => requests.at(-1)!.tools!.map((t) => t.name);
+      const c = await create({ azione: 'revisionare', documenti: [{ tipo: 'determina' }] });
+      await draft(c.id, 'revisionare');
+      replies = [text('Osservazioni.')];
+      await send(c.id, 'rivedi');
+      expect(names()).toContain('documento_leggi');
+      expect(names()).not.toContain('documento_sostituisci');
+      await anna(`/assistant/conversazioni/${c.id}/documenti/1/approva`, { method: 'POST' });
+      replies = [text('Pronto.')];
+      await send(c.id, 'applica');
+      expect(names()).toContain('documento_sostituisci');
+    });
+
     it("revisione: un giro fallito a metà consuma comunque l'approvazione", async () => {
       const c = await create({ azione: 'revisionare', documenti: [{ tipo: 'determina' }] });
       await draft(c.id, 'revisionare');
