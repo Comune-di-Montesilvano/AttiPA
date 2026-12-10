@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import type { LlmService } from '../llm/llm.service.js';
-import { LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
+import { LlmAbortedError, LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import type { TinnService } from '../tinn/tinn.service.js';
 import { TinnToolsService } from '../tools/tinn-tools.service.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -13,7 +13,7 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
-import { AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
+import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -432,6 +432,38 @@ describe('strumenti in parallelo', () => {
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents, edits: true, atto: true });
     expect(run).toHaveBeenCalledTimes(2);
     expect(max).toBe(1);
+  });
+});
+
+describe('interruzione', () => {
+  const def = { name: 'documento_sostituisci', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } };
+  const two: ChatResult = { content: '', toolCalls: [
+    { id: 'a', name: 'documento_sostituisci', arguments: {} },
+    { id: 'b', name: 'documento_sostituisci', arguments: {} },
+  ] };
+
+  it('fermata durante una modifica: le modifiche successive dello stesso passo non partono', async () => {
+    const stop = new AbortController();
+    const run = vi.fn(async () => {
+      stop.abort();
+      return { text: 'ok', step: { tool: 'documento_sostituisci', params: {} } };
+    });
+    const { llm } = fakeLlm([two, text('fine')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents: { definitions: [def], run }, edits: true, atto: true, signal: stop.signal });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(res.reply).toBe(INTERRUPTED);
+  });
+
+  it('fermata durante la revisione: la bozza già scritta resta, con l\'avviso', async () => {
+    const stop = new AbortController();
+    const chatFn = vi.fn(async () => {
+      if (chatFn.mock.calls.length === 1) return { content: 'bozza completa', toolCalls: [] };
+      stop.abort();
+      throw new LlmAbortedError();
+    });
+    const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, signal: stop.signal });
+    expect(res.reply).toBe(`bozza completa\n\n${INTERRUPTED}`);
   });
 });
 

@@ -158,6 +158,8 @@ async function readStream(res: Response, onDelta?: (text: string) => void, onRea
  */
 export class OpenAiCompatibleProvider implements LlmProvider {
   private readonly baseUrl: string;
+  /** Falso dopo un 400 su `stream_options` (vLLM vecchi, proxy rigidi): niente token, ma la chat funziona. */
+  private usageInStream = true;
 
   constructor(private readonly opts: OpenAiCompatibleOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
@@ -206,7 +208,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       temperature: 0.1,
       stream: true,
       // Token usati nell'ultimo frammento (vLLM, OpenAI, Ollama): mostrati all'operatore.
-      stream_options: { include_usage: true },
+      ...(this.usageInStream ? { stream_options: { include_usage: true } } : {}),
       ...(req.thinking !== undefined ? { chat_template_kwargs: { enable_thinking: req.thinking } } : {}),
       ...(req.tools?.length
         ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }
@@ -218,7 +220,16 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const aborted = (e: unknown): never => {
       throw req.signal?.aborted ? new LlmAbortedError() : e;
     };
-    const res = await this.request('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, signal).catch(aborted);
+    const post = (b: object) => this.request('/chat/completions', { method: 'POST', body: JSON.stringify(b) }, signal);
+    const res = await post(body)
+      .catch((e: unknown) => {
+        if (!(e instanceof LlmError && e.message.includes('HTTP 400') && e.message.includes('stream_options'))) throw e;
+        this.usageInStream = false;
+        const rest: Record<string, unknown> = { ...body };
+        delete rest.stream_options;
+        return post(rest);
+      })
+      .catch(aborted);
     let out: StreamResult | undefined;
     try {
       // Alcuni server ignorano stream e rispondono con un JSON unico.

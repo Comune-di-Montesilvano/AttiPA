@@ -195,6 +195,19 @@ describe('OpenAiCompatibleProvider', () => {
     await expect(p).rejects.toBeInstanceOf(LlmAbortedError);
   });
 
+  it('server che rifiuta stream_options: si riprova senza, e non lo si manda più', async () => {
+    const ok = () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"detail":"extra fields not permitted: stream_options"}', { status: 400 }))
+      .mockImplementation(async () => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new OpenAiCompatibleProvider(opts);
+    expect((await p.chat({ messages: [] })).content).toBe('Ok');
+    await p.chat({ messages: [] });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body as string) as Record<string, unknown>);
+    expect(bodies.map((b) => 'stream_options' in b)).toEqual([true, false, false]);
+  });
+
   it('streaming SSE: frammento illeggibile → errore', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {rotto\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
     await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow('non leggibile');

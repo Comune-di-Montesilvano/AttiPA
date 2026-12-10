@@ -260,7 +260,8 @@ export class AssistantService {
         creato: saved.creato.toISOString(),
       };
     } finally {
-      this.running.delete(conv.id);
+      // Solo il proprio: un giro che ha preso il lucchetto scaduto ha registrato il suo.
+      if (this.running.get(conv.id) === abort) this.running.delete(conv.id);
       // Errore qui: non deve coprire quello del giro né lasciare la conversazione bloccata.
       if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered }).catch(() => undefined);
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
@@ -479,7 +480,11 @@ export class AssistantService {
         let outs: Awaited<ReturnType<typeof runOne>>[];
         if (res.toolCalls.some((c) => c.name.startsWith('documento_'))) {
           outs = [];
-          for (const call of res.toolCalls) outs.push(await runOne(call));
+          for (const call of res.toolCalls) {
+            // Fermata a metà passo: le modifiche successive non si applicano.
+            stopIfAborted();
+            outs.push(await runOne(call));
+          }
         } else {
           outs = await Promise.all(res.toolCalls.map(runOne));
         }
@@ -508,7 +513,10 @@ export class AssistantService {
       return this.done(reply || draft || '', steps, modifiche, username, uso);
     } catch (e) {
       // Interrotta: si salva quello che c'è (passi, modifiche, token), con l'avviso al posto della risposta.
-      if (e instanceof LlmAbortedError) return this.done(INTERRUPTED, steps, modifiche, username, uso);
+      // Bozza già scritta (e a schermo): resta, con l'avviso.
+      if (e instanceof LlmAbortedError) return this.done(draft ? `${draft}
+
+${INTERRUPTED}` : INTERRUPTED, steps, modifiche, username, uso);
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;
     }

@@ -480,21 +480,25 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                     </details>
                   )}
                   {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
-                  <Button
-                    size="compact-sm"
-                    variant="light"
-                    color="red"
-                    loading={stopping}
-                    onClick={() => {
-                      setStopping(true);
-                      interruptConversation(liveId!).catch((err: unknown) => {
-                        setStopping(false);
-                        setError(errorText(err));
-                      });
-                    }}
-                  >
-                    Interrompi
-                  </Button>
+                  {/* Solo con la conversazione già creata (nuova chat: id ancora assente). */}
+                  {liveId && (
+                    <Button
+                      size="compact-sm"
+                      variant="light"
+                      color="red"
+                      loading={stopping}
+                      onClick={() => {
+                        setStopping(true);
+                        interruptConversation(liveId).catch((err: unknown) => {
+                          setStopping(false);
+                          // 409: la risposta sta finendo o non è ancora partita; arriva comunque.
+                          if (!(err instanceof ApiError && err.status === 409)) setError(errorText(err));
+                        });
+                      }}
+                    >
+                      Interrompi
+                    </Button>
+                  )}
                 </div>
               )}
               <div ref={end} />
