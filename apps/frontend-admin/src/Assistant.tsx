@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
-import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
+import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmCallInfo, LlmStatus, TipoConversazione } from '@attipa/shared-types';
 import {
   ApiError,
   addDocument,
@@ -18,6 +18,7 @@ import {
   listConversations,
   removeDocument,
   replaceDocument,
+  interruptConversation,
   sendMessageStream,
   stepText,
   undoDocument,
@@ -26,7 +27,7 @@ import {
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { FILE_ACCEPT, MAX_FILE_BYTES, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel } from './conversation-format';
+import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
 
@@ -62,6 +63,16 @@ function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDo
           ))}
         </details>
       )}
+      {m.uso.length > 0 && (
+        <details style={{ marginTop: '0.25rem', fontSize: '0.8rem', color: '#666' }}>
+          <summary>Modello: {usoSummary(m.uso)}</summary>
+          <ol>
+            {m.uso.map((c, j) => (
+              <li key={j}>{callLine(c)}</li>
+            ))}
+          </ol>
+        </details>
+      )}
       {canDownload && m.ruolo === 'assistant' && (
         <Button size="compact-xs" variant="subtle" mt={4} onClick={onDownload}>
           Scarica RTF
@@ -70,6 +81,14 @@ function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDo
     </div>
   );
 }
+
+interface Live {
+  passi: string[];
+  testo: string;
+  ragionamento: string;
+  chiamate: LlmCallInfo[];
+}
+const EMPTY_LIVE: Live = { passi: [], testo: '', ragionamento: '', chiamate: [] };
 
 const LABELS: Record<TipoConversazione, { title: string; list: string; empty: string }> = {
   chat: { title: 'Conversazioni', list: 'Le mie conversazioni', empty: 'Nessuna conversazione.' },
@@ -89,8 +108,9 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [interview, setInterview] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  // Risposta in corso: passi e testo man mano che arrivano.
-  const [live, setLive] = useState<{ passi: string[]; testo: string }>({ passi: [], testo: '' });
+  // Risposta in corso: passi, testo, ragionamento e chiamate al modello man mano che arrivano.
+  const [live, setLive] = useState<Live>(EMPTY_LIVE);
+  const [stopping, setStopping] = useState(false);
   // Conversazione che sta ricevendo la risposta e quella a video: si può cambiare conversazione nel frattempo.
   const [liveId, setLiveId] = useState<string | null>(null);
   const shown = useRef<string | null>(null);
@@ -255,10 +275,10 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       setBusy(false);
       return;
     }
-    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], creato: new Date().toISOString() };
+    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], uso: [], creato: new Date().toISOString() };
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
-      setLive({ passi: [], testo: '' });
+      setLive(EMPTY_LIVE);
       setLiveId(current.id);
       await sendMessageStream(current.id, text, (ev) =>
         setLive((l) =>
@@ -268,7 +288,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
               ? { ...l, testo: l.testo + ev.delta }
               : ev.tipo === 'ricomincia'
                 ? { ...l, testo: '' }
-                : l,
+                : ev.tipo === 'ragionamento'
+                  ? { ...l, ragionamento: l.ragionamento + ev.delta }
+                  : ev.tipo === 'chiamata'
+                    ? { ...l, chiamate: [...l.chiamate, ev.chiamata], ragionamento: '' }
+                    : l,
         ),
       );
     } catch (err) {
@@ -283,8 +307,9 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       } catch {
         // resta la vista corrente
       }
-      setLive({ passi: [], testo: '' });
+      setLive(EMPTY_LIVE);
       setLiveId(null);
+      setStopping(false);
       setBusy(false);
     }
   };
@@ -441,7 +466,35 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                       ))}
                     </ul>
                   )}
+                  {live.chiamate.length > 0 && (
+                    <ol style={{ margin: 0, paddingLeft: '1.25rem', opacity: 0.7, fontSize: '0.8rem' }}>
+                      {live.chiamate.map((c, i) => (
+                        <li key={i}>Modello: {callLine(c)}</li>
+                      ))}
+                    </ol>
+                  )}
+                  {live.ragionamento && (
+                    <details open style={{ fontSize: '0.8rem', color: '#666' }}>
+                      <summary>Ragionamento in corso ({live.ragionamento.length.toLocaleString('it-IT')} caratteri)</summary>
+                      <div style={{ whiteSpace: 'pre-wrap', maxHeight: '12rem', overflowY: 'auto' }}>{live.ragionamento.slice(-4000)}</div>
+                    </details>
+                  )}
                   {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
+                  <Button
+                    size="compact-sm"
+                    variant="light"
+                    color="red"
+                    loading={stopping}
+                    onClick={() => {
+                      setStopping(true);
+                      interruptConversation(liveId!).catch((err: unknown) => {
+                        setStopping(false);
+                        setError(errorText(err));
+                      });
+                    }}
+                  >
+                    Interrompi
+                  </Button>
                 </div>
               )}
               <div ref={end} />

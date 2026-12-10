@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConversationDocumentInfo, ConversationSummary } from '@attipa/shared-types';
-import { ATTIVITA, TIPI_ATTO, attachmentLabel, changeLine, chatAttachment, convertChat, documentLabel, interviewErrors, sortConversations, type InterviewState } from '../src/conversation-format';
+import { ATTIVITA, TIPI_ATTO, attachmentLabel, callLine, changeLine, chatAttachment, convertChat, documentLabel, interviewErrors, sortConversations, usoSummary, type InterviewState } from '../src/conversation-format';
 
 describe('scelte dell\'intervista', () => {
   it('tipi di atto e attività', () => {
@@ -128,5 +128,21 @@ describe('convertChat', () => {
     const add = vi.fn();
     await expect(convertChat('c1', r, { convertToAct: () => Promise.reject(new Error('no')), addDocument: add })).rejects.toThrow('no');
     expect(add).not.toHaveBeenCalled();
+  });
+});
+
+describe('token delle chiamate al modello', () => {
+  const c = { durataMs: 45_200, promptTokens: 12_345, completionTokens: 2_100, reasoningTokens: 1_900, fine: 'stop' };
+  it('riga di una chiamata: token in/out, ragionamento, durata, fine', () => {
+    expect(callLine(c)).toBe('12.345 in · 2.100 out (1.900 ragionamento) · 45 s · stop');
+  });
+  it('limite di token in evidenza; token non dichiarati', () => {
+    expect(callLine({ ...c, fine: 'length' })).toContain('LIMITE DI TOKEN');
+    expect(callLine({ durataMs: 3_000, promptTokens: null, completionTokens: null, reasoningTokens: null, fine: null })).toBe('token non dichiarati · 3 s');
+  });
+  it('riepilogo della risposta; vuoto senza chiamate', () => {
+    const d = { ...c, durataMs: 80_000, reasoningTokens: null };
+    expect(usoSummary([c, d])).toBe('2 chiamate · 24.690 in · 4.200 out (1.900 ragionamento) · 2 min 5 s');
+    expect(usoSummary([])).toBe('');
   });
 });

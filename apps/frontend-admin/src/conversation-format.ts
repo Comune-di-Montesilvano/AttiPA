@@ -1,4 +1,4 @@
-import type { AttivitaAtto, ConversationDocumentInfo, Intervista, ConversationSummary, DocumentChange, TipoAtto } from '@attipa/shared-types';
+import type { AttivitaAtto, ConversationDocumentInfo, Intervista, ConversationSummary, DocumentChange, LlmCallInfo, TipoAtto } from '@attipa/shared-types';
 
 export const TIPI_ATTO: { value: TipoAtto; label: string }[] = [
   { value: 'determina', label: 'Determina' },
@@ -112,4 +112,30 @@ export async function convertChat(
     }
   }
   return problems;
+}
+
+/** Interi con il punto delle migliaia anche a 4 cifre («2.100»: it-IT non raggruppa sotto 10.000). */
+const num = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const seconds = (ms: number): string => {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+const tokens = (prompt: number, completion: number, reasoning: number | null): string =>
+  `${num(prompt)} in · ${num(completion)} out${reasoning !== null ? ` (${num(reasoning)} ragionamento)` : ''}`;
+
+/** Una chiamata al modello: «12.345 in · 2.100 out (1.900 ragionamento) · 45 s · stop». */
+export function callLine(c: LlmCallInfo): string {
+  const t = c.promptTokens !== null && c.completionTokens !== null ? tokens(c.promptTokens, c.completionTokens, c.reasoningTokens) : 'token non dichiarati';
+  const fine = c.fine === 'length' ? 'LIMITE DI TOKEN raggiunto' : c.fine;
+  return [t, seconds(c.durataMs), fine].filter(Boolean).join(' · ');
+}
+
+/** Totale delle chiamate di una risposta; vuoto se non ce ne sono (domande, messaggi precedenti). */
+export function usoSummary(uso: LlmCallInfo[]): string {
+  if (!uso.length) return '';
+  const sum = (f: (c: LlmCallInfo) => number | null) => uso.reduce<number | null>((t, c) => (f(c) === null ? t : (t ?? 0) + f(c)!), null);
+  const prompt = sum((c) => c.promptTokens);
+  const completion = sum((c) => c.completionTokens);
+  const t = prompt !== null && completion !== null ? tokens(prompt, completion, sum((c) => c.reasoningTokens)) : 'token non dichiarati';
+  return [`${uso.length} ${uso.length === 1 ? 'chiamata' : 'chiamate'}`, t, seconds(uso.reduce((n, c) => n + c.durataMs, 0))].join(' · ');
 }
