@@ -47,6 +47,8 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     '  PdC se noto; settore necessario e ignoto: chiedilo prima. Al più 3 proposte, una riga ciascuna (capitolo, descrizione,',
     '  disponibile, vincolo), poi le domande per decidere. Guarda la storia del capitolo proposto (chi pagato, contratti ricorrenti).',
     "- tinn_disponibilita_capitoli solo per l'elenco di un settore. Parametri «%» = tutti.",
+    '- Precedenti di un fornitore (rotazione): tinn_impegni_fornitore con la partita IVA, poi con una parte del nome.',
+    '  Anagrafiche diverse dello stesso fornitore: 0 righe non provano assenza di precedenti, scrivi «non trovati in Tinn».',
     '',
     'NORME',
     '- norme_cerca = estratti brevi; testo con norme_articolo (per comma se lungo); struttura e allegati con norme_indice;',
@@ -57,9 +59,10 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     '',
     'PREMESSE DEGLI ATTI',
     '- Estremi di approvazione (atto, numero, data) di bilancio, DUP, PEG, PIAO, statuto, regolamenti e incarichi (dirigenti,',
-    "  segretario, RPCT…) solo da fonti_vigenti alla data dell'atto, con la citazione restituita; testo dei regolamenti da",
-    '  norme_cerca/norme_articolo. Mai inventare numeri o date. Fonte mancante dal sistema: «non verificabile», non errore;',
-    '  in continuità (es. esercizio provvisorio): segnalalo.',
+    "  segretario, RPCT…) solo da fonti_vigenti alla data dell'atto, con la citazione restituita per intero (atto di",
+    '  approvazione e successive modifiche); testo dei regolamenti da norme_cerca/norme_articolo. Mai inventare numeri o date.',
+    "  Atto citato nell'atto in esame e presente nella citazione: non toglierlo. Fonte mancante dal sistema: «non verificabile»,",
+    '  non errore; in continuità (es. esercizio provvisorio): segnalalo.',
     tinnAvailable ? '' : '- ATTENZIONE: il DB Tinn ora non è raggiungibile, nessun dato contabile disponibile.',
   ]
     .filter((l, i, a) => l !== '' || a[i - 1] !== '')

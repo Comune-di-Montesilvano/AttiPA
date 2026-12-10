@@ -13,6 +13,7 @@ import {
   groupByArea,
   itDate,
   parseItDate,
+  replacesField,
   versionFormFrom,
   linkTextDto,
   versionFormToDto,
@@ -148,5 +149,19 @@ describe('revisione: numeri e date', () => {
   it('data vuota → oggi (gli incarichi «in vigore» non diventano tutti)', () => {
     expect(dateOrToday('2026-03-10')).toBe('2026-03-10');
     expect(dateOrToday('')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe('replacesField', () => {
+  it('regolamenti e statuto: «modifica» con la citazione della catena', () => {
+    expect(replacesField('continua')).toMatchObject({ label: 'Modifica la versione' });
+    expect(replacesField('continua')!.description).toMatch(/vuoto = nuovo testo/);
+  });
+  it('piani e atti annuali: aggiorna o sostituisce; incarichi: nessun campo', () => {
+    expect(replacesField('periodo')!.label).toBe('Aggiorna o sostituisce');
+    expect(replacesField('atto_annuale')!.label).toBe('Aggiorna o sostituisce');
+    expect(replacesField('periodo')!.description).toMatch(/stesso periodo/);
+    expect(replacesField('atto_annuale')!.description).toMatch(/solo l'atto che sostituisce/);
+    expect(replacesField('incarico')).toBeNull();
   });
 });

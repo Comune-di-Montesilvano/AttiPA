@@ -524,6 +524,16 @@ describe('regole contro le conclusioni in negativo', () => {
     expect(systemPrompt('03/12/2026', true)).toMatch(/senza aver letto l'articolo con norme_articolo/);
   });
 
+  it('rotazione: precedenti del fornitore anche per partita IVA, 0 righe non provano assenza', () => {
+    const p = systemPrompt('10/12/2026', true);
+    expect(p).toMatch(/tinn_impegni_fornitore.*partita IVA/);
+    expect(p).toMatch(/0 righe non provano/);
+  });
+
+  it('premesse: citazione intera con le modifiche, atti del modello non tolti', () => {
+    expect(systemPrompt('10/12/2026', true)).toMatch(/citazione restituita per intero.*modifiche/s);
+  });
+
   it("revisione: prima il capitolo citato nell'atto", () => {
     expect(interviewLines('Determina', [])).toMatch(/capitolo citato.*tinn_disponibilita_capitolo/);
   });

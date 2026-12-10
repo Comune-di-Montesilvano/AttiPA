@@ -164,4 +164,83 @@ describe('buildVigenti', () => {
     expect(r.fonti[0]!.citazione).toBe('deliberazione del Consiglio comunale n. 80 del 20/12/2024 di approvazione del bilancio di previsione 2025-2027');
     expect(r.incarichi[0]!.citazione).toBe("decreto del Sindaco n. 7 del 02/01/2025 di conferimento dell'incarico di dirigente del settore «Opere pubbliche» a Mario Rossi");
   });
+
+  it("versione che modifica un'altra: citazione dall'atto di approvazione con le modifiche in ordine", () => {
+    const s = src('piao', { validity: 'periodo', area: 'performance' });
+    const g = 'deliberazione della Giunta comunale';
+    const p = { periodFrom: 2026, periodTo: 2028, organ: g };
+    const versions = [
+      ver(s.id, { ...p, id: 'a', number: '143', actDate: '2026-01-18', validFrom: '2026-01-18' }),
+      ver(s.id, { ...p, id: 'b', number: '243', actDate: '2026-02-01', validFrom: '2026-02-01', replacesId: 'a' }),
+      ver(s.id, { ...p, id: 'c', number: '293', actDate: '2026-03-01', validFrom: '2026-03-01', replacesId: 'b' }),
+    ];
+    const f = buildVigenti(input({ sources: [s], versions }), D).fonti[0]!;
+    expect(f.versione.number).toBe('293');
+    expect(f.citazione).toBe(
+      `${g} n. 143 del 18/01/2026 di approvazione del Piano integrato di attività e organizzazione 2026-2028, ` +
+        `e successive modifiche approvate con ${g} n. 243 del 01/02/2026 e n. 293 del 01/03/2026`,
+    );
+  });
+
+  it('modifiche di organi diversi e statuto: organo per ogni atto, niente doppio «successive modificazioni»', () => {
+    const s = src('statuto', { area: 'organizzazione' });
+    const versions = [
+      ver(s.id, { id: 'a', number: '13', actDate: '2025-03-20', validFrom: '2025-03-20', validTo: '2026-01-31' }),
+      ver(s.id, { id: 'b', number: '4', actDate: '2026-02-01', validFrom: '2026-02-01', replacesId: 'a', organ: 'deliberazione del Commissario straordinario' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions }), D).fonti[0]!.citazione).toBe(
+      'Statuto approvato con deliberazione del Consiglio comunale n. 13 del 20/03/2025, ' +
+        'e successive modifiche approvate con deliberazione del Commissario straordinario n. 4 del 01/02/2026',
+    );
+  });
+
+  it('piano collegato al periodo precedente: la catena si ferma al periodo della versione vigente', () => {
+    const s = src('piao', { validity: 'periodo', area: 'performance' });
+    const g = 'deliberazione della Giunta comunale';
+    const versions = [
+      ver(s.id, { id: 'a', organ: g, number: '50', actDate: '2025-03-01', validFrom: '2025-03-01', periodFrom: 2025, periodTo: 2027 }),
+      ver(s.id, { id: 'b', organ: g, number: '20', actDate: '2026-01-20', validFrom: '2026-01-20', periodFrom: 2026, periodTo: 2028, replacesId: 'a' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions }), D).fonti[0]!.citazione).toBe(
+      `${g} n. 20 del 20/01/2026 di approvazione del Piano integrato di attività e organizzazione 2026-2028`,
+    );
+  });
+
+  it('atto annuale che sostituisce un altro: citato da solo, non come modifica', () => {
+    const s = src('rendiconto', { validity: 'atto_annuale', area: 'bilancio' });
+    const versions = [
+      ver(s.id, { id: 'a', number: '10', actDate: '2025-04-28', validFrom: '2025-04-28', periodFrom: 2024 }),
+      ver(s.id, { id: 'b', number: '30', actDate: '2025-06-10', validFrom: '2025-06-10', periodFrom: 2024, replacesId: 'a' }),
+    ];
+    const f = buildVigenti(input({ sources: [s], versions }), '2025-07-01').fonti[0]!;
+    expect(f.citazione).toContain('n. 30 del 10/06/2025');
+    expect(f.citazione).not.toMatch(/n\. 10|successive modifiche/);
+  });
+
+  it('collegamento a una versione successiva (dati invertiti): ignorato', () => {
+    const s = src('regolamento_contabilita', { area: 'organizzazione' });
+    const versions = [
+      ver(s.id, { id: 'a', number: '73', validFrom: '2022-11-28', replacesId: 'b' }),
+      ver(s.id, { id: 'b', number: '99', actDate: '2026-05-01', validFrom: '2026-05-01' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions }), D).fonti[0]!.citazione).toBe(
+      'Regolamento di contabilità approvato con deliberazione del Consiglio comunale n. 73 del 01/01/2024',
+    );
+  });
+
+  it('nuova versione senza «sostituisce» e catena circolare: solo la versione vigente', () => {
+    const s = src('regolamento_contabilita', { area: 'organizzazione' });
+    const nuova = [ver(s.id, { id: 'a', number: '73', validFrom: '2022-11-28', validTo: '2026-01-31' }), ver(s.id, { id: 'b', number: '12', actDate: '2026-02-01', validFrom: '2026-02-01' })];
+    expect(buildVigenti(input({ sources: [s], versions: nuova }), D).fonti[0]!.citazione).toBe(
+      'Regolamento di contabilità approvato con deliberazione del Consiglio comunale n. 12 del 01/02/2026',
+    );
+    const giro = [
+      ver(s.id, { id: 'a', number: '73', validFrom: '2022-11-28', validTo: '2026-01-31', replacesId: 'b' }),
+      ver(s.id, { id: 'b', number: '12', actDate: '2026-02-01', validFrom: '2026-02-01', replacesId: 'a' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions: giro }), D).fonti[0]!.citazione).toBe(
+      'Regolamento di contabilità approvato con deliberazione del Consiglio comunale n. 73 del 01/01/2024, ' +
+        'e successive modifiche approvate con deliberazione del Consiglio comunale n. 12 del 01/02/2026',
+    );
+  });
 });
