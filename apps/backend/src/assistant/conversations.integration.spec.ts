@@ -5,12 +5,14 @@ import { Logger, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
-import type { ConversationDetail, ConversationMessage, ConversationSummary, JwtOperatorPayload, RetentionSettings } from '@attipa/shared-types';
+import type { AssistantRun, ConversationDetail, ConversationMessage, ConversationSummary, JwtOperatorPayload, QueuedMessage, RetentionSettings } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmAbortedError, LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
+import { AssistantRunRow } from '../entities/assistant-run.entity.js';
+import { RunsService } from './runs.service.js';
 import { Conversation } from '../entities/conversation.entity.js';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { ConversationsService, fallbackTitle } from './conversations.service.js';
@@ -523,6 +525,176 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       const res = await anna(`/assistant/conversazioni/${c.id}/messaggi/stream`, { method: 'POST', body: JSON.stringify({ testo: 'x' }) });
       expect(res.status).toBe(409);
       await app.get(DataSource).query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [c.id]);
+    });
+
+    describe('coda e giri sul server', () => {
+      const until = async (cond: () => Promise<boolean>, ms = 5000) => {
+        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await cond()) return;
+        throw new Error('condizione non raggiunta');
+      };
+      const detail = async (id: string) => (await (await anna(`/assistant/conversazioni/${id}`)).json()) as ConversationDetail;
+      const enqueue = async (id: string, testo: string, who = anna) => who(`/assistant/conversazioni/${id}/coda`, { method: 'POST', body: JSON.stringify({ testo }) });
+      const fixedChat = async () => {
+        const c = await chat();
+        await app.get(DataSource).getRepository(Conversation).update(c.id, { titolo: 'Fissato' });
+        return c;
+      };
+      /** Risposta che resta in attesa finché il test non la sblocca (o l'operatore interrompe). */
+      const gate = (content: string, reasoning?: string) => {
+        let open!: () => void;
+        const opened = new Promise<void>((r) => (open = r));
+        const reply = (req: ChatRequest) =>
+          new Promise<ChatResult>((resolve, reject) => {
+            if (reasoning) req.onReasoning?.(reasoning);
+            req.signal?.addEventListener('abort', () => reject(new LlmAbortedError()));
+            void opened.then(() => resolve({ content, toolCalls: [] }));
+          });
+        return { reply, open: () => open() };
+      };
+      const started = (n: number) => until(async () => requests.length > n);
+
+      it('modello libero: il messaggio in coda parte subito; giro salvato con il ragionamento', async () => {
+        const c = await fixedChat();
+        replies = [(req) => (req.onReasoning?.('Penso al capitolo'), { content: 'Ciao', toolCalls: [] })];
+        const res = await enqueue(c.id, 'Domanda');
+        expect(res.status).toBe(201);
+        expect(await res.json()).toMatchObject({ testo: 'Domanda' });
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        const d = await detail(c.id);
+        expect(d.coda).toEqual([]);
+        expect(d.messaggi.map((m) => m.contenuto)).toEqual(['Domanda', 'Ciao']);
+        const giroId = d.messaggi[1]!.giroId!;
+        const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${giroId}`)).json()) as AssistantRun;
+        expect(giro).toMatchObject({ stato: 'finito', domanda: 'Domanda', messaggioId: d.messaggi[1]!.id, errore: null });
+        expect(giro.chiamate[0]).toMatchObject({ ragionamento: 'Penso al capitolo', info: { fine: null } });
+        expect((await bruno(`/assistant/conversazioni/${c.id}/giri/${giroId}`)).status).toBe(404);
+      });
+
+      it('durante un giro i messaggi aspettano, poi partono uniti in uno solo', async () => {
+        const c = await fixedChat();
+        const g = gate('Prima');
+        replies = [g.reply, text('Seconda')];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        await enqueue(c.id, 'B');
+        await enqueue(c.id, 'C');
+        expect((await detail(c.id)).coda.map((q) => q.testo)).toEqual(['B', 'C']);
+        g.open();
+        await until(async () => (await detail(c.id)).messaggi.length === 4);
+        const d = await detail(c.id);
+        expect(d.messaggi.map((m) => m.contenuto)).toEqual(['A', 'Prima', 'B\n\nC', 'Seconda']);
+        expect(d.coda).toEqual([]);
+      });
+
+      it('togli dalla coda: solo il proprietario; già tolto → 404', async () => {
+        const c = await fixedChat();
+        const g = gate('Prima');
+        replies = [g.reply];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        const q = (await (await enqueue(c.id, 'B')).json()) as QueuedMessage;
+        expect((await bruno(`/assistant/conversazioni/${c.id}/coda/${q.id}`, { method: 'DELETE' })).status).toBe(404);
+        expect((await anna(`/assistant/conversazioni/${c.id}/coda/${q.id}`, { method: 'DELETE' })).status).toBe(204);
+        expect((await anna(`/assistant/conversazioni/${c.id}/coda/${q.id}`, { method: 'DELETE' })).status).toBe(404);
+        g.open();
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        await new Promise((r) => setTimeout(r, 100));
+        expect((await detail(c.id)).messaggi).toHaveLength(2);
+      });
+
+      it('invia subito: il giro in corso si interrompe e parte la coda', async () => {
+        const c = await fixedChat();
+        replies = [gate('mai').reply, text('Risposta a B')];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        await enqueue(c.id, 'B');
+        expect((await bruno(`/assistant/conversazioni/${c.id}/coda/invia-subito`, { method: 'POST' })).status).toBe(404);
+        expect((await anna(`/assistant/conversazioni/${c.id}/coda/invia-subito`, { method: 'POST' })).status).toBe(204);
+        await until(async () => (await detail(c.id)).messaggi.length === 4);
+        const d = await detail(c.id);
+        expect(d.messaggi.map((m) => m.contenuto)).toEqual(['A', "Risposta interrotta dall'operatore.", 'B', 'Risposta a B']);
+        const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${d.messaggi[1]!.giroId}`)).json()) as AssistantRun;
+        expect(giro.stato).toBe('interrotto');
+      });
+
+      it('interrompi con messaggi in coda: la coda resta finché non si invia', async () => {
+        const c = await fixedChat();
+        replies = [gate('mai').reply, text('Risposta a B')];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        await enqueue(c.id, 'B');
+        expect((await anna(`/assistant/conversazioni/${c.id}/interrompi`, { method: 'POST' })).status).toBe(204);
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        await new Promise((r) => setTimeout(r, 150));
+        expect((await detail(c.id)).coda.map((q) => q.testo)).toEqual(['B']);
+        expect((await anna(`/assistant/conversazioni/${c.id}/coda/invia-subito`, { method: 'POST' })).status).toBe(204);
+        await until(async () => (await detail(c.id)).messaggi.length === 4);
+        expect((await detail(c.id)).messaggi.at(-1)!.contenuto).toBe('Risposta a B');
+      });
+
+      it('modello caduto: il messaggio torna in coda (non riparte da solo), il giro in errore resta visibile', async () => {
+        const c = await fixedChat();
+        replies = [(req) => (req.onReasoning?.('Inizio'), Promise.reject(new LlmError('Modello non raggiungibile (UND_ERR_SOCKET)')))];
+        await enqueue(c.id, 'A');
+        await until(async () => (await detail(c.id)).giriFalliti.length === 1);
+        const n = requests.length;
+        await new Promise((r) => setTimeout(r, 150));
+        expect(requests.length).toBe(n);
+        const d = await detail(c.id);
+        expect(d.messaggi).toEqual([]);
+        expect(d.coda.map((q) => q.testo)).toEqual(['A']);
+        expect(d.giriFalliti[0]).toMatchObject({ stato: 'errore', domanda: 'A', errore: expect.stringContaining('non raggiungibile') });
+        const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${d.giriFalliti[0]!.id}`)).json()) as AssistantRun;
+        expect(giro.chiamate[0]!.ragionamento).toBe('Inizio');
+      });
+
+      it('canale live: chi si collega a giro in corso riceve coda, stato completo e poi la fine', async () => {
+        const c = await fixedChat();
+        const g = gate('Fatto', 'Ragiono');
+        replies = [g.reply];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        expect((await bruno(`/assistant/conversazioni/${c.id}/live`)).status).toBe(404);
+        const stop = new AbortController();
+        const res = await anna(`/assistant/conversazioni/${c.id}/live`, { signal: stop.signal });
+        expect(res.headers.get('content-type')).toContain('text/event-stream');
+        const reader = res.body!.getReader();
+        const events: { tipo: string; [k: string]: unknown }[] = [];
+        let buf = '';
+        const reading = (async () => {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            buf += new TextDecoder().decode(value);
+            for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+              const line = buf.slice(0, i);
+              if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)) as { tipo: string });
+            }
+            if (events.some((e) => e.tipo === 'fine')) return;
+          }
+        })();
+        await until(async () => events.some((e) => e.tipo === 'giro'));
+        g.open();
+        await reading;
+        stop.abort();
+        expect(events[0]).toEqual({ tipo: 'coda', coda: [] });
+        expect(events[1]).toMatchObject({ tipo: 'giro', giro: { stato: 'in_corso', domanda: 'A', chiamate: [{ info: null, ragionamento: 'Ragiono' }] } });
+        expect(events.at(-1)).toMatchObject({ tipo: 'fine', messaggio: { contenuto: 'Fatto' } });
+      });
+
+      it('backend riavviato: un giro rimasto in corso risulta in errore', async () => {
+        const c = await fixedChat();
+        const id = randomUUID();
+        await app.get(DataSource).getRepository(AssistantRunRow).insert({ id, conversazione: c.id, stato: 'in_corso', domanda: 'A' });
+        await app.get(RunsService).onApplicationBootstrap();
+        const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${id}`)).json()) as AssistantRun;
+        expect(giro).toMatchObject({ stato: 'errore', errore: 'Backend riavviato durante la risposta' });
+      });
     });
 
     it('atto: nessuna chiamata per il titolo', async () => {

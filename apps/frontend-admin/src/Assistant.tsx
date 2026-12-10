@@ -307,7 +307,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       setBusy(false);
       return;
     }
-    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], uso: [], creato: new Date().toISOString() };
+    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], uso: [], giroId: null, creato: new Date().toISOString() };
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
       liveRef.current = startRun(Date.now());

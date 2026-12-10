@@ -1,6 +1,6 @@
-import { Body, Controller, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Request, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Request, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import type { AssistantStreamEvent, ConversationMessage, JwtOperatorPayload } from '@attipa/shared-types';
+import type { AssistantRun, AssistantStreamEvent, ConversationMessage, JwtOperatorPayload, QueuedMessage } from '@attipa/shared-types';
 import { AssistantService } from './assistant.service.js';
 import { SendMessageDto } from './dto/chat.dto.js';
 
@@ -12,6 +12,61 @@ export class AssistantController {
   @Post('messaggi')
   send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto, @Request() req: { user: JwtOperatorPayload }): Promise<ConversationMessage> {
     return this.assistant.send(req.user.username, id, dto.testo);
+  }
+
+  /** Messaggio in coda: parte appena il modello è libero (subito, se lo è), anche senza nessuno collegato. */
+  @Post('coda')
+  enqueue(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto, @Request() req: { user: JwtOperatorPayload }): Promise<QueuedMessage> {
+    return this.assistant.enqueue(req.user.username, id, dto.testo);
+  }
+
+  /** Interrompe il giro in corso e manda la coda (o la manda subito se il modello è libero). */
+  @Post('coda/invia-subito')
+  @HttpCode(204)
+  sendNow(@Param('id', ParseUUIDPipe) id: string, @Request() req: { user: JwtOperatorPayload }): Promise<void> {
+    return this.assistant.sendNow(req.user.username, id);
+  }
+
+  @Delete('coda/:itemId')
+  @HttpCode(204)
+  dequeue(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Request() req: { user: JwtOperatorPayload },
+  ): Promise<void> {
+    return this.assistant.dequeue(req.user.username, id, itemId);
+  }
+
+  /** Dettaglio di un giro: chiamate con il ragionamento, passi, esito. */
+  @Get('giri/:giroId')
+  run(@Param('id', ParseUUIDPipe) id: string, @Param('giroId', ParseUUIDPipe) giroId: string, @Request() req: { user: JwtOperatorPayload }): Promise<AssistantRun> {
+    return this.assistant.getRun(req.user.username, id, giroId);
+  }
+
+  /**
+   * Canale live (SSE) della conversazione: coda, giro in corso completo, poi i suoi eventi e quelli dei giri dopo.
+   * Resta aperto finché il client non chiude.
+   */
+  @Get('live')
+  async live(@Param('id', ParseUUIDPipe) id: string, @Request() req: { user: JwtOperatorPayload }, @Res() res: Response): Promise<void> {
+    const pending: AssistantStreamEvent[] = [];
+    let ready = false;
+    const write = (e: AssistantStreamEvent) => {
+      if (!ready) pending.push(e);
+      else if (!res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`);
+    };
+    // 404 prima degli header se la conversazione non è dell'operatore.
+    const unsubscribe = await this.assistant.subscribe(req.user.username, id, write);
+    res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    ready = true;
+    for (const e of pending) write(e);
+    // Commento periodico: i proxy non chiudono il canale inattivo.
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
+    res.on('close', () => {
+      clearInterval(ping);
+      unsubscribe();
+    });
   }
 
   /** Ferma la risposta in corso: 204; nessuna in corso: 409; conversazione di altri: 404. */
