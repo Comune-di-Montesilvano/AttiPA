@@ -157,6 +157,18 @@ describe('OpenAiCompatibleProvider', () => {
     expect(deltas).toEqual(['Ciao ', 'mondo']);
   });
 
+  it('streaming SSE interrotto prima della fine (connessione caduta durante il ragionamento) → errore, non risposta vuota', async () => {
+    const sse = `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Penso…' } }] })}\n\n`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
+    await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow(/interrott/);
+  });
+
+  it('streaming SSE: finish_reason senza [DONE] basta come fine', async () => {
+    const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] })}\n\n`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
+    expect((await new OpenAiCompatibleProvider(opts).chat({ messages: [] })).content).toBe('Ok');
+  });
+
   it('streaming SSE: frammento illeggibile → errore', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {rotto\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
     await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow('non leggibile');

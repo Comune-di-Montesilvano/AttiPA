@@ -56,7 +56,7 @@ function parseArguments(raw: unknown): Record<string, unknown> {
 }
 
 interface StreamChunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: (WireToolCall & { index?: number })[] } }[];
+  choices?: { delta?: { content?: string | null; tool_calls?: (WireToolCall & { index?: number })[] }; finish_reason?: string | null }[];
 }
 
 /**
@@ -68,9 +68,13 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
   const calls = new Map<number, { id?: string; name: string; args: string; obj?: Record<string, unknown> }>();
   const decoder = new TextDecoder();
   let buffer = '';
+  // Fine regolare: [DONE] o finish_reason. Senza, la connessione è caduta (es. durante il ragionamento, che non arriva
+  // in `content`) e il testo raccolto è parziale o vuoto: errore, non una risposta vuota.
+  let finished = false;
   const handle = (line: string) => {
     if (!line.startsWith('data:')) return;
     const data = line.slice(5).trim();
+    if (data === '[DONE]') finished = true;
     if (data === '' || data === '[DONE]') return;
     let chunk: StreamChunk;
     try {
@@ -78,6 +82,7 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
     } catch {
       throw new LlmError('Frammento di risposta del modello non leggibile');
     }
+    if (chunk.choices?.[0]?.finish_reason) finished = true;
     const delta = chunk.choices?.[0]?.delta;
     if (!delta) return;
     if (delta.content) {
@@ -105,6 +110,7 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
     }
   }
   handle((buffer + decoder.decode()).trim());
+  if (!finished) throw new LlmError('Connessione al modello interrotta prima della fine della risposta');
   const tool_calls: WireToolCall[] = [...calls.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, c]) => ({ ...(c.id ? { id: c.id } : {}), type: 'function', function: { name: c.name, arguments: c.obj ?? c.args } }));
