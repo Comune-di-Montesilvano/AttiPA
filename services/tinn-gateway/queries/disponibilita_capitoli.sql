@@ -1,5 +1,5 @@
 -- Disponibilità dei capitoli di spesa in competenza per un anno.
--- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (es. 2026; > ESERCIZIO = pluriennale), TITOLO (1, 2, ... o % = tutti), SETTORE (01..07 o % = tutti),
+-- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (es. 2026; > ESERCIZIO = pluriennale), TITOLO (1 = spese correnti, 2 = investimenti in conto capitale, ... o % = tutti), SETTORE (01..07 o % = tutti),
 --            MINIMO (disponibile minimo, 0 = tutti).
 -- assestato   = PREV_COMP_RES + variazioni GFVASTN1 (regola verificata)
 -- impegnato   = impegni non annullati di competenza (ESERCIZIO = ANNO), IMPORTO + V_VAR_P - V_VAR_N, tutte le SIGLA
