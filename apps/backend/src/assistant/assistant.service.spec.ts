@@ -560,6 +560,12 @@ describe('regole contro le conclusioni in negativo', () => {
     expect(systemPrompt('03/12/2026', true)).toMatch(/senza aver letto l'articolo con norme_articolo/);
   });
 
+  it('ogni affermazione su una norma solo dal testo letto, sempre', () => {
+    const p = systemPrompt('03/12/2026', true);
+    expect(p).toMatch(/Ogni affermazione su una norma/);
+    expect(p).toMatch(/«da verificare»/);
+  });
+
   it('rotazione: precedenti del fornitore anche per partita IVA, 0 righe non provano assenza', () => {
     const p = systemPrompt('10/12/2026', true);
     expect(p).toMatch(/tinn_impegni_fornitore.*partita IVA/);

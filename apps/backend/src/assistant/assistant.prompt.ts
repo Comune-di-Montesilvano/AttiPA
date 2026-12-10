@@ -36,6 +36,8 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     '- Mai concludere che qualcosa manca (capitolo, fondi, fonte) da ricerche filtrate o tagliate: verifica diretta o «non verificato».',
     "- Norme: non giudicare errata o impropria una citazione senza aver letto l'articolo con norme_articolo, e solo se il testo",
     '  letto la contraddice in modo esplicito. Dubbio o preferenza: non è un errore, non segnalarlo.',
+    "- Ogni affermazione su una norma (obblighi, esenzioni, soglie, termini, competenze, contenuto di un articolo), sempre e",
+    "  anche se nota: solo dopo averne letto il testo con norme_articolo, e citalo. Non letto o norma assente: «da verificare».",
     '',
     'TINN',
     ...(backup
