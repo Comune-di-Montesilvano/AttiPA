@@ -1,12 +1,13 @@
 -- Impegni di competenza con un CIG: estremi della determina e liquidato.
 -- Parametri: CIG (codice esatto).
 -- DET_SETT/DATA_SETT = determina di settore, DET_RG/DATA_RG = registro generale; annullati esclusi.
--- VALIDO = IMPORTO + V_VAR_P - V_VAR_N; LIQUIDATO = liquidazioni non annullate dell'anno.
-SELECT I.ANNO, I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO AS IMPEGNO,
+-- VALIDO = importo di competenza (IMPORTO + V_VAR_P - V_VAR_N); LIQUIDATO = liquidazioni non annullate di tutti gli esercizi.
+SELECT I.ANNO, I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO
+         || CASE WHEN COALESCE(I.SIGLA, 1) <> 1 THEN ' sigla ' || I.SIGLA ELSE '' END AS IMPEGNO,
        I.CAPITOLO || '/' || I.ARTICOLO AS CAP,
        ROUND(I.IMPORTO + I.V_VAR_P - I.V_VAR_N, 2) AS VALIDO,
        (SELECT COALESCE(SUM(L.IMPORTO), 0) FROM GFLIQUN1 L
-         WHERE L.IM_ESERCIZIO = I.ESERCIZIO AND L.IM_ANNO_CREA = I.ANNO_CREA AND L.IM_SIGLA = I.SIGLA
+         WHERE L.IM_ANNO_CREA = I.ANNO_CREA AND L.IM_SIGLA = I.SIGLA
            AND L.IM_NUMERAZIONE = I.NUMERAZIONE AND L.IM_PROGRESSIVO = I.PROGRESSIVO
            AND COALESCE(L.ANNULLATO, '') <> 'A') AS LIQUIDATO,
        TRIM(A.RAGIONE_SOC) AS CREDITORE,

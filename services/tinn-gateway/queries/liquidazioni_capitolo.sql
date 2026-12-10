@@ -1,8 +1,10 @@
 -- Liquidazioni su impegni di un capitolo, più recenti prima: determina di liquidazione, creditore, mandati.
 -- Parametri: CAPITOLO, ARTICOLO, DAL, AL = esercizi della liquidazione.
 -- DET_LIQ = numero di settore nel registro delle liquidazioni; PAGATO = mandati non annullati; annullate escluse.
-SELECT L.ESERCIZIO, L.ANNO_CREA || '/' || L.NUMERAZIONE || '/' || L.PROGRESSIVO AS LIQUIDAZIONE,
-       I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO AS IMPEGNO,
+SELECT L.ESERCIZIO, L.ANNO_CREA || '/' || L.NUMERAZIONE || '/' || L.PROGRESSIVO
+         || CASE WHEN COALESCE(L.SIGLA, 1) <> 1 THEN ' sigla ' || L.SIGLA ELSE '' END AS LIQUIDAZIONE,
+       I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO
+         || CASE WHEN COALESCE(I.SIGLA, 1) <> 1 THEN ' sigla ' || I.SIGLA ELSE '' END AS IMPEGNO,
        ROUND(L.IMPORTO, 2) AS IMPORTO, M.PAGATO, M.DATA_MANDATO, M.MANDATI,
        L.N_DELIBERA AS DET_LIQ, CAST(L.D_DELIBERA AS DATE) AS DATA_LIQ,
        TRIM(A.RAGIONE_SOC) AS CREDITORE, TRIM(I.CODICE_CIG) AS CIG,

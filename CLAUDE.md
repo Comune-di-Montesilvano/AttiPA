@@ -177,6 +177,10 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   `IM_*` = chiave della riga (`IM_ESERCIZIO` = suo esercizio); pagato/incassato = `IMPORTO` di mandati/reversali non
   annullati (`IMP_PAGATO`/`IMP_RISCOSSO` spesso vuoti o 0; dove valorizzato `IMP_RISCOSSO` = `IMPORTO`); annullamenti con
   `COALESCE(x, '') <> 'A'`. Preimpegni non ancora: regole da verificare.
+  Chiave di impegni/accertamenti (`ESERCIZIO, ANNO_CREA, SIGLA, NUMERAZIONE, PROGRESSIVO`) unica (verificato 2026-12-10),
+  ma lo stesso numero si ripete su sigle diverse (~5.500 casi): etichetta `anno/numero/progressivo` + « sigla N » se ≠ 1.
+  Ordine per il taglio a 40 righe del backend: competenza, residui dal più recente, pluriennale; liste di reversali
+  e liquidazioni dalla più recente.
 - Date: nel dialect 1 `DATE` è un timestamp; `to_json` restituisce solo la data quando l'ora è mezzanotte.
 - Test delle query: `tests/test_firebird.py`, schema minimo fittizio per gruppo di query (fixture `capitoli_db`,
   `spesa_db`, `entrata_db`). Nel driver un parametro `None` su CHAR(1) fallisce: NULL con un UPDATE dopo l'insert.

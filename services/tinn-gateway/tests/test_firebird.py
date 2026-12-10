@@ -210,10 +210,16 @@ def spesa_db(tinn_db):
         # Pluriennale 2027 e impegno annullato.
         cur.execute(imp, (2026, 2027, 2026, 11, 500, 0, 0, 'N', 'CIG0000001', d, d, 'CANONE 2027'))
         cur.execute(imp, (2026, 2026, 2026, 12, 999, 0, 0, 'A', 'CIG0000001', d, d, 'ANNULLATO'))
+        # Stesso numero di 2026/10/1 ma sigla 501 (stipendi): etichetta distinta.
+        cur.execute(imp, (2026, 2026, 2026, 10, 70, 0, 0, 'N', 'CIG0000009', d, d, 'STIPENDI'))
+        cur.execute('UPDATE GFIMDEN1 SET SIGLA = 501 WHERE CODICE_CIG = ?', ('CIG0000009',))
         liq = 'INSERT INTO GFLIQUN1 VALUES (2026, 2026, 1, ?, 1, 2026, ?, 1, ?, 1, 2026, ?, 7, ?, ?, 88, ?, ?, ?)'
         cur.execute(liq, (1, 2026, 10, 501, 400, 'N', d, '2026-04-01 00:00:00', 'FATTURA 1'))
         cur.execute(liq, (2, 2026, 10, 502, 200, 'A', d, '2026-04-02 00:00:00', 'ANNULLATA'))
         cur.execute(liq, (3, 2025, 20, 503, 100, 'N', d, '2026-04-03 00:00:00', 'RESIDUO'))
+        # Liquidazione del 2027 sul residuo dell'impegno 2026/10/1: conta nel liquidato del CIG.
+        cur.execute(liq, (4, 2026, 10, 505, 30, 'N', d, '2027-02-01 00:00:00', 'RESIDUO 2027'))
+        cur.execute('UPDATE GFLIQUN1 SET ESERCIZIO = 2027, ANNO_CREA = 2027, IM_ESERCIZIO = 2027 WHERE NUMERAZIONE = 4')
         cur.execute("INSERT INTO GFMATEN1 VALUES (2026, 900, 'S', '2026-04-10 00:00:00')")
         cur.execute("INSERT INTO GFMATEN1 VALUES (2026, 901, 'A', '2026-04-11 00:00:00')")
         cur.execute('INSERT INTO GFMARIN1 VALUES (2026, 900, 2026, 1, 1, 1, 400)')
@@ -235,14 +241,16 @@ def spesa_db(tinn_db):
 def test_impegni_capitolo_residui_e_liquidato(spesa_db):
     r = rows('impegni_capitolo', ESERCIZIO=2026, CAPITOLO=100, ARTICOLO=0)
     got = [(x['TIPO'], x['IMPEGNO'], x['VALIDO'], x['LIQUIDATO'], x['DA_LIQUIDARE']) for x in r]
-    assert got == [('R', '2025/20/1', 300, 100, 200), ('C', '2026/10/1', 1030, 400, 630), ('P', '2026/11/1', 500, 0, 500)]
-    assert r[1]['CREDITORE'] == "TELEFONIA D'ITALIA SPA" and r[1]['CIG'] == 'CIG0000001'
+    # Competenza prima, poi residui dal più recente, poi pluriennale (il backend taglia le ultime righe).
+    assert got == [('C', '2026/10/1', 1030, 400, 630), ('C', '2026/10/1 sigla 501', 70, 0, 70),
+                   ('R', '2025/20/1', 300, 100, 200), ('P', '2026/11/1', 500, 0, 500)]
+    assert r[0]['CREDITORE'] == "TELEFONIA D'ITALIA SPA" and r[0]['CIG'] == 'CIG0000001'
 
 
 def test_impegni_cig(spesa_db):
     r = rows('impegni_cig', CIG='cig0000001')
     assert [(x['IMPEGNO'], x['CAP'], x['VALIDO'], x['LIQUIDATO'], x['DET_SETT'], x['DET_RG']) for x in r] == [
-        ('2026/10/1', '100/0', 1030, 400, 12, 345)]
+        ('2026/10/1', '100/0', 1030, 430, 12, 345)]  # liquidato di tutti gli esercizi
 
 
 def test_fatture_fornitore_pagato(spesa_db):
@@ -305,8 +313,8 @@ def entrata_db(tinn_db):
 def test_accertamenti_capitolo_incassato(entrata_db):
     r = rows('accertamenti_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0)
     got = [(x['TIPO'], x['ACCERTAMENTO'], x['VALIDO'], x['INCASSATO'], x['DA_INCASSARE']) for x in r]
-    assert got == [('R', '2025/40/1', 400, 150, 250), ('C', '2026/30/1', 1100, 255, 845)]
-    assert r[1]['DEBITORE'] == 'CONTRIBUENTI VARI'
+    assert got == [('C', '2026/30/1', 1100, 255, 845), ('R', '2025/40/1', 400, 150, 250)]
+    assert r[0]['DEBITORE'] == 'CONTRIBUENTI VARI'
 
 
 def test_reversali_capitolo_filtro(entrata_db):

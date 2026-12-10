@@ -1,9 +1,10 @@
--- Impegni di un capitolo nell'esercizio, con liquidato e da liquidare: residui, impegno insufficiente, fatture da pagare.
+-- Impegni di un capitolo nell'esercizio, con liquidato e da liquidare: residui, impegno insufficiente.
 -- Parametri: ESERCIZIO, CAPITOLO, ARTICOLO.
--- TIPO: R residuo (anno precedente, importo già al netto del liquidato degli anni prima), C competenza, P pluriennale.
+-- TIPO: C competenza, R residuo (anni precedenti, importo al netto del liquidato prima), P pluriennale; in quest'ordine.
 -- VALIDO = IMPORTO + V_VAR_P - V_VAR_N; LIQUIDATO = liquidazioni non annullate dell'esercizio; annullati esclusi.
 SELECT CASE WHEN I.ANNO < I.ESERCIZIO THEN 'R' WHEN I.ANNO = I.ESERCIZIO THEN 'C' ELSE 'P' END AS TIPO,
-       I.ANNO, I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO AS IMPEGNO,
+       I.ANNO, I.ANNO_CREA || '/' || I.NUMERAZIONE || '/' || I.PROGRESSIVO
+         || CASE WHEN COALESCE(I.SIGLA, 1) <> 1 THEN ' sigla ' || I.SIGLA ELSE '' END AS IMPEGNO,
        ROUND(I.IMPORTO + I.V_VAR_P - I.V_VAR_N, 2) AS VALIDO,
        COALESCE(L.LIQ, 0) AS LIQUIDATO,
        ROUND(I.IMPORTO + I.V_VAR_P - I.V_VAR_N - COALESCE(L.LIQ, 0), 2) AS DA_LIQUIDARE,
@@ -19,4 +20,5 @@ LEFT JOIN (SELECT IM_ESERCIZIO, IM_ANNO_CREA, IM_SIGLA, IM_NUMERAZIONE, IM_PROGR
  AND L.IM_NUMERAZIONE = I.NUMERAZIONE AND L.IM_PROGRESSIVO = I.PROGRESSIVO
 WHERE I.ESERCIZIO = {ESERCIZIO} AND I.CAPITOLO = {CAPITOLO} AND I.ARTICOLO = {ARTICOLO}
   AND COALESCE(I.ANNULLATO, '') <> 'A'
-ORDER BY I.ANNO, I.ANNO_CREA, I.NUMERAZIONE, I.PROGRESSIVO
+ORDER BY CASE WHEN I.ANNO = I.ESERCIZIO THEN 0 WHEN I.ANNO < I.ESERCIZIO THEN 1 ELSE 2 END, I.ANNO DESC,
+         I.ANNO_CREA, I.NUMERAZIONE, I.SIGLA, I.PROGRESSIVO

@@ -1,6 +1,7 @@
 -- Fatture di un fornitore dal registro, più recenti prima: liquidate, pagate, note di credito compensate.
 -- Parametri: FORNITORE = pattern LIKE sulla ragione sociale (maiuscolo, % jolly), DAL = primo esercizio.
--- LIQUIDATO vuoto = non ancora liquidata (non è un'anomalia); PAGATO = mandati non annullati; TD04 = nota di credito.
+-- LIQUIDATO vuoto = non ancora liquidata (non è un'anomalia); PAGATO = mandati non annullati.
+-- TD04 = nota di credito, già compensata nella fattura (NOTE_CREDITO): non sottrarla due volte.
 SELECT F.ESERCIZIO, F.NUMERO AS REGISTRO, TRIM(F.NUMERO_DOCUMENTO) AS DOCUMENTO,
        CAST(F.DOC_DATA AS DATE) AS DATA, TRIM(F.PCC_TIPO_DOCUMENTO) AS TD,
        ROUND(F.TOTALE_DOCUMENTO, 2) AS TOTALE,
