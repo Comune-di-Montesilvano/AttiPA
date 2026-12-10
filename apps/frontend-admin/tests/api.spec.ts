@@ -11,7 +11,12 @@ import {
   login,
   loginErrorMessage,
   revokeToken,
+  dequeueMessage,
+  enqueueMessage,
+  followConversation,
+  getRun,
   sendMessageStream,
+  sendQueueNow,
   stepText,
 } from '../src/api';
 import { saveSession } from '../src/session';
@@ -166,6 +171,34 @@ describe('risposta in streaming', () => {
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse));
     await expect(sendMessageStream('abc', 'x', () => undefined)).rejects.toThrow('Modello non raggiungibile');
+  });
+
+  it('canale live: eventi fino alla chiusura (anche fine ed errore passano, il canale resta)', async () => {
+    browser();
+    const sse = 'data: {"tipo":"coda","coda":[]}NLNLdata: {"tipo":"fine","messaggio":{"id":"m"}}NLNL: pingNLNLdata: {"tipo":"errore","messaggio":"x"}NLNL'.replace(/NL/g, '\n');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const seen: string[] = [];
+    await followConversation('abc', (e) => seen.push(e.tipo), new AbortController().signal);
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/assistant/conversazioni/abc/live');
+    expect(seen).toEqual(['coda', 'fine', 'errore']);
+  });
+
+  it('coda e giri: rotte e metodi', async () => {
+    browser();
+    const fetchMock = vi.fn().mockImplementation(async () => json(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    await enqueueMessage('abc', 'ciao');
+    await dequeueMessage('abc', 'q1');
+    await sendQueueNow('abc');
+    await getRun('abc', 'g1');
+    expect(fetchMock.mock.calls.map((c) => [c[0], (c[1] as RequestInit | undefined)?.method ?? 'GET'])).toEqual([
+      ['/api/assistant/conversazioni/abc/coda', 'POST'],
+      ['/api/assistant/conversazioni/abc/coda/q1', 'DELETE'],
+      ['/api/assistant/conversazioni/abc/coda/invia-subito', 'POST'],
+      ['/api/assistant/conversazioni/abc/giri/g1', 'GET'],
+    ]);
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ testo: 'ciao' });
   });
 
   it('passo leggibile: strumento e parametri in breve', () => {

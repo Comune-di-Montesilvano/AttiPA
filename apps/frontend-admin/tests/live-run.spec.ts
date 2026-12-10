@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AssistantStreamEvent, LlmCallInfo } from '@attipa/shared-types';
-import { applyEvent, currentLine, looksLooping, startRun } from '../src/live-run';
+import { applyEvent, currentLine, fromRun, looksLooping, openCallLabel, pendingQuestion, startRun, timeline } from '../src/live-run';
 
 const call = (fine: string): LlmCallInfo => ({ durataMs: 5_000, promptTokens: 100, completionTokens: 20, reasoningTokens: 10, fine });
 const run = (events: AssistantStreamEvent[], t0 = 0) => events.reduce((r, e, i) => applyEvent(r, e, t0 + i * 1000), startRun(t0));
@@ -58,5 +58,51 @@ describe('ragionamento che gira a vuoto', () => {
   it('ragionamento normale o frasi brevi ripetute → no', () => {
     expect(looksLooping(`${frase}.\nOra leggo l'articolo 3 con lo strumento.\n${frase}.`)).toBe(false);
     expect(looksLooping('Let me think.\nLet me think.\nLet me think.\nLet me think.')).toBe(false);
+  });
+});
+
+describe('giro dal server', () => {
+  it('stato completo del giro → pagina: domanda, passi leggibili, chiamate, testo; fase dalla chiamata in corso', () => {
+    const r = fromRun(
+      {
+        id: 'g', stato: 'in_corso', domanda: 'Quanto resta?', inizio: '', fine: null, errore: null, messaggioId: null,
+        passi: [{ strumento: 'tinn_info', parametri: {} }],
+        testo: '',
+        chiamate: [{ info: call('tool_calls'), ragionamento: 'a' }, { info: null, ragionamento: 'sto pensando' }],
+      },
+      5_000,
+    );
+    expect(r).toMatchObject({ domanda: 'Quanto resta?', passi: ['tinn_info'], testo: '', inizio: 5_000, pezzi: 0, fase: 'ragiona' });
+    expect(r.chiamate).toHaveLength(2);
+  });
+  it('giro finito: nessuna chiamata in corso aggiunta', () => {
+    const r = fromRun({ id: 'g', stato: 'finito', domanda: 'd', inizio: '', fine: '', errore: null, messaggioId: 'm', passi: [], testo: 'ok', chiamate: [{ info: call('stop'), ragionamento: 'x' }] }, 0);
+    expect(r.chiamate).toEqual([{ info: call('stop'), ragionamento: 'x' }]);
+    expect(r.fase).toBe('attesa');
+  });
+});
+
+describe('conversazione a video', () => {
+  const msg = (id: string, ruolo: 'user' | 'assistant', contenuto: string, creato: string) => ({ id, ruolo, contenuto, steps: [], modifiche: [], uso: [], giroId: null, creato });
+  it('messaggi e giri falliti in ordine di tempo', () => {
+    const t = timeline(
+      [msg('1', 'user', 'a', '2026-12-10T10:00:00Z'), msg('2', 'assistant', 'b', '2026-12-10T10:01:00Z'), msg('3', 'user', 'c', '2026-12-10T10:05:00Z')],
+      [{ id: 'g', stato: 'errore', domanda: 'x', inizio: '2026-12-10T10:02:00Z', errore: 'giù' }],
+    );
+    expect(t.map((x) => ('m' in x ? x.m.id : x.g.id))).toEqual(['1', '2', 'g', '3']);
+  });
+  it('domanda del giro in corso: mostrata solo se la conversazione non la contiene già come ultimo messaggio', () => {
+    const run = startRun(0, 'Quanto resta?');
+    expect(pendingQuestion(run, [msg('1', 'assistant', 'ciao', '')])).toBe('Quanto resta?');
+    expect(pendingQuestion(run, [msg('1', 'user', 'Quanto resta?', '')])).toBeNull();
+    expect(pendingQuestion(null, [])).toBeNull();
+  });
+});
+
+describe('chiamata senza statistiche', () => {
+  it('giro in corso: riga dal vivo; giro finito: interrotta, non «in corso»', () => {
+    const r = startRun(0);
+    expect(openCallLabel(r, 3_000, true)).toBe('In corso: in attesa del modello · 3 s');
+    expect(openCallLabel(r, 3_000, false)).toBe('Chiamata interrotta prima della fine');
   });
 });
