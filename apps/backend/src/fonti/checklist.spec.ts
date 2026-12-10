@@ -166,7 +166,7 @@ describe('buildVigenti', () => {
   });
 
   it("versione che modifica un'altra: citazione dall'atto di approvazione con le modifiche in ordine", () => {
-    const s = src('piao', { validity: 'periodo', area: 'programmazione' });
+    const s = src('piao', { validity: 'periodo', area: 'performance' });
     const g = 'deliberazione della Giunta comunale';
     const p = { periodFrom: 2026, periodTo: 2028, organ: g };
     const versions = [
@@ -195,7 +195,7 @@ describe('buildVigenti', () => {
   });
 
   it('piano collegato al periodo precedente: la catena si ferma al periodo della versione vigente', () => {
-    const s = src('piao', { validity: 'periodo', area: 'programmazione' });
+    const s = src('piao', { validity: 'periodo', area: 'performance' });
     const g = 'deliberazione della Giunta comunale';
     const versions = [
       ver(s.id, { id: 'a', organ: g, number: '50', actDate: '2025-03-01', validFrom: '2025-03-01', periodFrom: 2025, periodTo: 2027 }),
