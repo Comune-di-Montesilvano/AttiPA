@@ -1,4 +1,4 @@
-import { LlmError, type ChatMessage, type ChatRequest, type ChatResult, type LlmProvider, type ToolCall } from './llm.types.js';
+import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult, type ChatUsage, type LlmProvider, type ToolCall } from './llm.types.js';
 
 export interface OpenAiCompatibleOptions {
   baseUrl: string;
@@ -55,15 +55,37 @@ function parseArguments(raw: unknown): Record<string, unknown> {
   }
 }
 
+interface WireUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
+}
+
 interface StreamChunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: (WireToolCall & { index?: number })[] }; finish_reason?: string | null }[];
+  choices?: {
+    delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: (WireToolCall & { index?: number })[] };
+    finish_reason?: string | null;
+  }[];
+  usage?: WireUsage | null;
+}
+
+function toUsage(u: WireUsage | null | undefined): ChatUsage | undefined {
+  if (!u || typeof u.prompt_tokens !== 'number' || typeof u.completion_tokens !== 'number') return undefined;
+  const reasoning = u.completion_tokens_details?.reasoning_tokens;
+  return { prompt: u.prompt_tokens, completion: u.completion_tokens, ...(typeof reasoning === 'number' ? { reasoning } : {}) };
+}
+
+interface StreamResult {
+  message: WireMessage;
+  usage?: ChatUsage;
+  finishReason?: string;
 }
 
 /**
  * Server-Sent Events di Chat Completions: testo e tool call arrivano a pezzi (`delta`); gli
  * argomenti di una tool call sono frammenti di stringa da concatenare, per `index`.
  */
-async function readStream(res: Response, onDelta?: (text: string) => void): Promise<WireMessage> {
+async function readStream(res: Response, onDelta?: (text: string) => void, onReasoning?: (text: string) => void): Promise<StreamResult> {
   let content = '';
   const calls = new Map<number, { id?: string; name: string; args: string; obj?: Record<string, unknown> }>();
   const decoder = new TextDecoder();
@@ -71,6 +93,8 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
   // Fine regolare: [DONE] o finish_reason. Senza, la connessione è caduta (es. durante il ragionamento, che non arriva
   // in `content`) e il testo raccolto è parziale o vuoto: errore, non una risposta vuota.
   let finished = false;
+  let usage: ChatUsage | undefined;
+  let finishReason: string | undefined;
   const handle = (line: string) => {
     if (!line.startsWith('data:')) return;
     const data = line.slice(5).trim();
@@ -82,9 +106,16 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
     } catch {
       throw new LlmError('Frammento di risposta del modello non leggibile');
     }
-    if (chunk.choices?.[0]?.finish_reason) finished = true;
+    const reason = chunk.choices?.[0]?.finish_reason;
+    if (reason) {
+      finished = true;
+      finishReason = reason;
+    }
+    usage = toUsage(chunk.usage) ?? usage;
     const delta = chunk.choices?.[0]?.delta;
     if (!delta) return;
+    const thought = delta.reasoning_content ?? delta.reasoning;
+    if (thought) onReasoning?.(thought);
     if (delta.content) {
       content += delta.content;
       onDelta?.(delta.content);
@@ -114,7 +145,11 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
   const tool_calls: WireToolCall[] = [...calls.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, c]) => ({ ...(c.id ? { id: c.id } : {}), type: 'function', function: { name: c.name, arguments: c.obj ?? c.args } }));
-  return { role: 'assistant', content, ...(tool_calls.length ? { tool_calls } : {}) };
+  return {
+    message: { role: 'assistant', content, ...(tool_calls.length ? { tool_calls } : {}) },
+    ...(usage ? { usage } : {}),
+    ...(finishReason ? { finishReason } : {}),
+  };
 }
 
 /**
@@ -123,6 +158,8 @@ async function readStream(res: Response, onDelta?: (text: string) => void): Prom
  */
 export class OpenAiCompatibleProvider implements LlmProvider {
   private readonly baseUrl: string;
+  /** Falso dopo un 400 su `stream_options` (vLLM vecchi, proxy rigidi): niente token, ma la chat funziona. */
+  private usageInStream = true;
 
   constructor(private readonly opts: OpenAiCompatibleOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
@@ -170,30 +207,52 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       messages: req.messages.map(toWire),
       temperature: 0.1,
       stream: true,
+      // Token usati nell'ultimo frammento (vLLM, OpenAI, Ollama): mostrati all'operatore.
+      ...(this.usageInStream ? { stream_options: { include_usage: true } } : {}),
       ...(req.thinking !== undefined ? { chat_template_kwargs: { enable_thinking: req.thinking } } : {}),
       ...(req.tools?.length
         ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }
         : {}),
       ...(req.tools?.length && req.toolChoice ? { tool_choice: req.toolChoice } : {}),
     };
-    const signal = AbortSignal.timeout(this.opts.timeoutMs);
-    const res = await this.request('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, signal);
-    let message: WireMessage | undefined;
+    const signal = req.signal ? AbortSignal.any([AbortSignal.timeout(this.opts.timeoutMs), req.signal]) : AbortSignal.timeout(this.opts.timeoutMs);
+    // Interruzione dell'operatore: errore proprio, non «non raggiungibile» né timeout.
+    const aborted = (e: unknown): never => {
+      throw req.signal?.aborted ? new LlmAbortedError() : e;
+    };
+    const post = (b: object) => this.request('/chat/completions', { method: 'POST', body: JSON.stringify(b) }, signal);
+    const res = await post(body)
+      .catch((e: unknown) => {
+        if (!(e instanceof LlmError && e.message.includes('HTTP 400') && e.message.includes('stream_options'))) throw e;
+        this.usageInStream = false;
+        const rest: Record<string, unknown> = { ...body };
+        delete rest.stream_options;
+        return post(rest);
+      })
+      .catch(aborted);
+    let out: StreamResult | undefined;
     try {
       // Alcuni server ignorano stream e rispondono con un JSON unico.
-      message = (res.headers.get('content-type') ?? '').includes('text/event-stream')
-        ? await readStream(res, req.onDelta)
-        : ((await res.json()) as { choices?: { message?: WireMessage }[] }).choices?.[0]?.message;
+      if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+        out = await readStream(res, req.onDelta, req.onReasoning);
+      } else {
+        const json = (await res.json()) as { choices?: { message?: WireMessage; finish_reason?: string | null }[]; usage?: WireUsage };
+        const choice = json.choices?.[0];
+        const usage = toUsage(json.usage);
+        if (choice?.message) out = { message: choice.message, ...(usage ? { usage } : {}), ...(choice.finish_reason ? { finishReason: choice.finish_reason } : {}) };
+      }
     } catch (e) {
+      aborted(e);
       throw this.networkError(e);
     }
-    if (!message) throw new LlmError('Risposta del modello senza messaggio');
+    if (!out) throw new LlmError('Risposta del modello senza messaggio');
+    const { message } = out;
     const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((c, i) => ({
       id: c.id || `call_${i}`,
       name: c.function?.name ?? '',
       arguments: parseArguments(c.function?.arguments),
     }));
-    return { content: message.content ?? '', toolCalls };
+    return { content: message.content ?? '', toolCalls, ...(out.usage ? { usage: out.usage } : {}), ...(out.finishReason ? { finishReason: out.finishReason } : {}) };
   }
 
   async embed(model: string, texts: string[], timeoutMs = this.opts.timeoutMs): Promise<number[][]> {

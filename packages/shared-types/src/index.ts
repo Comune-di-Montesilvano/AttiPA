@@ -715,12 +715,27 @@ export interface DocumentChange {
   dopo: string;
 }
 
+/** Una chiamata al modello in un giro dell'assistente; token null se il server non li dichiara. */
+export interface LlmCallInfo {
+  durataMs: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  /** Parte di completionTokens spesa nel ragionamento. */
+  reasoningTokens: number | null;
+  /** stop, length (limite di token raggiunto), tool_calls… */
+  fine: string | null;
+}
+
 /** Eventi di `POST …/messaggi/stream` (SSE, una riga `data:` JSON per evento). */
 export type AssistantStreamEvent =
   | { tipo: 'passo'; strumento: string; parametri: Record<string, unknown> }
   | { tipo: 'testo'; delta: string }
   /** Il testo mostrato finora era una bozza: si riparte da capo. */
   | { tipo: 'ricomincia' }
+  /** Ragionamento del modello man mano (solo a schermo, non salvato). */
+  | { tipo: 'ragionamento'; delta: string }
+  /** Fine di una chiamata al modello: token e durata. */
+  | { tipo: 'chiamata'; chiamata: LlmCallInfo }
   | { tipo: 'fine'; messaggio: ConversationMessage }
   | { tipo: 'errore'; messaggio: string };
 
@@ -730,6 +745,8 @@ export interface ConversationMessage {
   contenuto: string;
   steps: AssistantStep[];
   modifiche: DocumentChange[];
+  /** Chiamate al modello della risposta (vuoto per le domande e i messaggi precedenti). */
+  uso: LlmCallInfo[];
   creato: string;
 }
 

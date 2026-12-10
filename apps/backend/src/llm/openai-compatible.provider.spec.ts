@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
-import { LlmError } from './llm.types.js';
+import { LlmAbortedError, LlmError } from './llm.types.js';
 
 const opts = { baseUrl: 'http://ollama:11434/v1/', model: 'qwen3:8b', apiKey: '', timeoutMs: 1000 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -167,6 +167,45 @@ describe('OpenAiCompatibleProvider', () => {
     const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] })}\n\n`;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
     expect((await new OpenAiCompatibleProvider(opts).chat({ messages: [] })).content).toBe('Ok');
+  });
+
+  it('streaming SSE: ragionamento a onReasoning, uso dei token e motivo di fine nel risultato', async () => {
+    const events = [
+      { choices: [{ delta: { reasoning_content: 'Penso ' } }] },
+      { choices: [{ delta: { reasoning: 'ancora' } }] },
+      { choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 40, completion_tokens_details: { reasoning_tokens: 30 } } },
+    ];
+    const sse = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+    const fetchMock = vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const reasoning: string[] = [];
+    const res = await new OpenAiCompatibleProvider(opts).chat({ messages: [], onReasoning: (t) => reasoning.push(t) });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+    expect(reasoning).toEqual(['Penso ', 'ancora']);
+    expect(res).toMatchObject({ content: 'Ok', finishReason: 'stop', usage: { prompt: 100, completion: 40, reasoning: 30 } });
+  });
+
+  it('interruzione dal chiamante: LlmAbortedError, distinto da timeout e rete', async () => {
+    const ctrl = new AbortController();
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_u: string, init: RequestInit) =>
+      new Promise((_r, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)))));
+    const p = new OpenAiCompatibleProvider({ ...opts, timeoutMs: 60_000 }).chat({ messages: [], signal: ctrl.signal });
+    ctrl.abort();
+    await expect(p).rejects.toBeInstanceOf(LlmAbortedError);
+  });
+
+  it('server che rifiuta stream_options: si riprova senza, e non lo si manda più', async () => {
+    const ok = () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"detail":"extra fields not permitted: stream_options"}', { status: 400 }))
+      .mockImplementation(async () => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new OpenAiCompatibleProvider(opts);
+    expect((await p.chat({ messages: [] })).content).toBe('Ok');
+    await p.chat({ messages: [] });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body as string) as Record<string, unknown>);
+    expect(bodies.map((b) => 'stream_options' in b)).toEqual([true, false, false]);
   });
 
   it('streaming SSE: frammento illeggibile → errore', async () => {

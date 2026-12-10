@@ -110,6 +110,7 @@ export const getConversation = (id: string) => request<ConversationDetail>(conv(
 export const updateConversation = (id: string, p: { titolo?: string; fissata?: boolean }) =>
   request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
 export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
+export const interruptConversation = (id: string) => request<void>(`${conv(id)}/interrompi`, { method: 'POST' });
 /**
  * Messaggio con risposta in streaming (SSE su POST): `onEvent` riceve passi, testo, «ricomincia»; restituisce il
  * messaggio salvato. Errori prima dello stream (409…) come `request`; evento `errore` → Error.

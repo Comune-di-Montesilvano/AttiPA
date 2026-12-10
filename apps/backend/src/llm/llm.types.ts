@@ -40,6 +40,18 @@ export interface ChatRequest {
   toolChoice?: 'none';
   /** Frammenti del testo man mano che il modello lo scrive (risposta in streaming all'operatore). */
   onDelta?: (text: string) => void;
+  /** Frammenti del ragionamento (vLLM `reasoning_content`, Ollama/vLLM recenti `reasoning`). */
+  onReasoning?: (text: string) => void;
+  /** Interruzione dal chiamante (operatore): LlmAbortedError. */
+  signal?: AbortSignal;
+}
+
+/** Token usati da una chiamata, se il server li dichiara. */
+export interface ChatUsage {
+  prompt: number;
+  completion: number;
+  /** Parte di `completion` spesa nel ragionamento. */
+  reasoning?: number;
 }
 
 /** LLM_THINKING: `auto` ragiona quando serve, `off` mai, `server` non invia il parametro. */
@@ -48,6 +60,9 @@ export type ThinkingMode = 'auto' | 'off' | 'server';
 export interface ChatResult {
   content: string;
   toolCalls: ToolCall[];
+  usage?: ChatUsage;
+  /** stop, length (limite di token), tool_calls… */
+  finishReason?: string;
 }
 
 /** Un fornitore di modelli: il resto del backend non sa quale c'è dietro. */
@@ -63,5 +78,13 @@ export class LlmError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'LlmError';
+  }
+}
+
+/** Risposta interrotta dall'operatore: non è un guasto del modello. */
+export class LlmAbortedError extends LlmError {
+  constructor() {
+    super('Risposta interrotta');
+    this.name = 'LlmAbortedError';
   }
 }

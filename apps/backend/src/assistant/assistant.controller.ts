@@ -1,4 +1,4 @@
-import { Body, Controller, HttpException, Param, ParseUUIDPipe, Post, Request, Res } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Request, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { AssistantStreamEvent, ConversationMessage, JwtOperatorPayload } from '@attipa/shared-types';
 import { AssistantService } from './assistant.service.js';
@@ -12,6 +12,13 @@ export class AssistantController {
   @Post('messaggi')
   send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto, @Request() req: { user: JwtOperatorPayload }): Promise<ConversationMessage> {
     return this.assistant.send(req.user.username, id, dto.testo);
+  }
+
+  /** Ferma la risposta in corso: 204; nessuna in corso: 409; conversazione di altri: 404. */
+  @Post('interrompi')
+  @HttpCode(204)
+  interrupt(@Param('id', ParseUUIDPipe) id: string, @Request() req: { user: JwtOperatorPayload }): Promise<void> {
+    return this.assistant.interrupt(req.user.username, id);
   }
 
   /**

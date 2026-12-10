@@ -1,5 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
-import type { AssistantStep, DocumentChange } from '@attipa/shared-types';
+import type { AssistantStep, DocumentChange, LlmCallInfo } from '@attipa/shared-types';
 import { Conversation } from './conversation.entity.js';
 
 @Entity('conversation_messages')
@@ -29,6 +29,10 @@ export class ConversationMessageRow {
 
   @Column({ type: 'jsonb', nullable: true })
   modifiche!: DocumentChange[] | null;
+
+  /** Chiamate al modello della risposta: token e durata. */
+  @Column({ type: 'jsonb', nullable: true })
+  uso!: LlmCallInfo[] | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   creato!: Date;

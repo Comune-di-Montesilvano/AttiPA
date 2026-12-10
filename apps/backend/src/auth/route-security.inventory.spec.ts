@@ -60,6 +60,7 @@ describe('Inventario sicurezza route', () => {
       POST /assistant/conversazioni/:id/documenti/:numero/annulla | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/documenti/:numero/approva | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id/documenti/:numero/rtf | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/interrompi | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/messaggi | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id/messaggi/:mid/rtf | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/messaggi/stream | auth | roles=- | guards=-

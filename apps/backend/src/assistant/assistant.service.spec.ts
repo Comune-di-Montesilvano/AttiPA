@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import type { LlmService } from '../llm/llm.service.js';
-import { LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
+import { LlmAbortedError, LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import type { TinnService } from '../tinn/tinn.service.js';
 import { TinnToolsService } from '../tools/tinn-tools.service.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -13,7 +13,7 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
-import { AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
+import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
 import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -74,7 +74,9 @@ describe('AssistantService', () => {
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
     const { llm, requests } = fakeLlm([text('Ciao')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
-    expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [] });
+    // Una chiamata; token null: il finto modello non li dichiara.
+    const call = { durataMs: expect.any(Number), promptTokens: null, completionTokens: null, reasoningTokens: null, fine: null };
+    expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [], uso: [call] });
     expect(requests[0]!.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('27/11/2026') });
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
     expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
@@ -99,7 +101,8 @@ describe('AssistantService', () => {
     const tinn = fakeTinn();
     const res = await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
     expect(tinn.runQuery).toHaveBeenCalledWith('storia_capitolo', { CAPITOLO: 10565 }, 500);
-    expect(res).toEqual({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }], modifiche: [] });
+    expect(res).toMatchObject({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }], modifiche: [] });
+    expect(res.uso).toHaveLength(2);
     const second = requests[1]!.messages;
     expect(second.at(-2)).toMatchObject({ role: 'assistant', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo' }] });
     expect(second.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c1' });
@@ -432,6 +435,38 @@ describe('strumenti in parallelo', () => {
   });
 });
 
+describe('interruzione', () => {
+  const def = { name: 'documento_sostituisci', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } };
+  const two: ChatResult = { content: '', toolCalls: [
+    { id: 'a', name: 'documento_sostituisci', arguments: {} },
+    { id: 'b', name: 'documento_sostituisci', arguments: {} },
+  ] };
+
+  it('fermata durante una modifica: le modifiche successive dello stesso passo non partono', async () => {
+    const stop = new AbortController();
+    const run = vi.fn(async () => {
+      stop.abort();
+      return { text: 'ok', step: { tool: 'documento_sostituisci', params: {} } };
+    });
+    const { llm } = fakeLlm([two, text('fine')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents: { definitions: [def], run }, edits: true, atto: true, signal: stop.signal });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(res.reply).toBe(INTERRUPTED);
+  });
+
+  it('fermata durante la revisione: la bozza già scritta resta, con l\'avviso', async () => {
+    const stop = new AbortController();
+    const chatFn = vi.fn(async () => {
+      if (chatFn.mock.calls.length === 1) return { content: 'bozza completa', toolCalls: [] };
+      stop.abort();
+      throw new LlmAbortedError();
+    });
+    const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, signal: stop.signal });
+    expect(res.reply).toBe(`bozza completa\n\n${INTERRUPTED}`);
+  });
+});
+
 describe('chiamata finale che vorrebbe ancora strumenti', () => {
   it('tool call come testo grezzo: tolta, resta la bozza', async () => {
     const raw = text('<tool_call>{"name": "tinn_info", "arguments": {}}</tool_call>');
@@ -463,7 +498,8 @@ describe('eventi in streaming', () => {
     const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
     expect(res.reply).toBe('finale');
-    expect(events).toEqual([
+    expect(events.filter((e) => (e as { tipo: string }).tipo === 'chiamata')).toHaveLength(3);
+    expect(events.filter((e) => (e as { tipo: string }).tipo !== 'chiamata')).toEqual([
       { tipo: 'passo', strumento: 'tinn_storia_capitolo', parametri: { CAPITOLO: 10565 } },
       { tipo: 'testo', delta: 'bozza' },
       { tipo: 'ricomincia' },
