@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
-import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmCallInfo, LlmStatus, TipoConversazione } from '@attipa/shared-types';
+import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
 import {
   ApiError,
   addDocument,
@@ -20,14 +20,14 @@ import {
   replaceDocument,
   interruptConversation,
   sendMessageStream,
-  stepText,
   undoDocument,
   updateConversation,
 } from './api';
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
+import { applyEvent, currentLine, looksLooping, startRun, type LiveRun } from './live-run';
+import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, num, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
 
@@ -82,13 +82,36 @@ function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDo
   );
 }
 
-interface Live {
-  passi: string[];
-  testo: string;
-  ragionamento: string;
-  chiamate: LlmCallInfo[];
+/** Chiamate al modello con il loro ragionamento; quella in corso con fase, tempo e token stimati. */
+function RunDetail({ run, now, running }: { run: LiveRun; now: number; running: boolean }) {
+  const calls = running ? run.chiamate : run.chiamate.filter((c) => c.info || c.ragionamento);
+  const current = run.chiamate[run.chiamate.length - 1]!;
+  // Solo la coda: basta a vedere un giro a vuoto e resta veloce a ogni frammento.
+  const looping = running && looksLooping(current.ragionamento.slice(-20_000));
+  return (
+    <ol style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.8rem', color: '#555' }}>
+      {calls.map((c, i) => {
+        const inCorso = running && i === calls.length - 1;
+        return (
+          <li key={i}>
+            <details open={inCorso}>
+              <summary>
+                {c.info ? `Modello: ${callLine(c.info)}` : `In corso: ${currentLine(run, now)}`}
+                {c.ragionamento && ` · ragionamento ${num(c.ragionamento.length)} caratteri`}
+              </summary>
+              {inCorso && looping && (
+                <Alert color="orange" p="xs" my={4}>
+                  Il modello sembra girare a vuoto: ripete le stesse frasi. Valuta Interrompi.
+                </Alert>
+              )}
+              {c.ragionamento && <div style={{ whiteSpace: 'pre-wrap', maxHeight: '16rem', overflowY: 'auto', background: '#fafafa', padding: '0.25rem' }}>{c.ragionamento}</div>}
+            </details>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
-const EMPTY_LIVE: Live = { passi: [], testo: '', ragionamento: '', chiamate: [] };
 
 const LABELS: Record<TipoConversazione, { title: string; list: string; empty: string }> = {
   chat: { title: 'Conversazioni', list: 'Le mie conversazioni', empty: 'Nessuna conversazione.' },
@@ -108,8 +131,17 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [interview, setInterview] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  // Risposta in corso: passi, testo, ragionamento e chiamate al modello man mano che arrivano.
-  const [live, setLive] = useState<Live>(EMPTY_LIVE);
+  // Risposta in corso: passi, testo, chiamate al modello e ragionamento man mano che arrivano (solo a video).
+  const [live, setLive] = useState<LiveRun>(() => startRun(Date.now()));
+  const liveRef = useRef(live);
+  // Dettaglio dell'ultima risposta finita, per conversazione: resta finché non se ne manda un'altra.
+  const [lastRun, setLastRun] = useState<{ convId: string; run: LiveRun } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [busy]);
   const [stopping, setStopping] = useState(false);
   // Conversazione che sta ricevendo la risposta e quella a video: si può cambiare conversazione nel frattempo.
   const [liveId, setLiveId] = useState<string | null>(null);
@@ -278,23 +310,14 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], uso: [], creato: new Date().toISOString() };
     setDetail({ ...current, messaggi: [...current.messaggi, pending] });
     try {
-      setLive(EMPTY_LIVE);
+      liveRef.current = startRun(Date.now());
+      setLive(liveRef.current);
+      setLastRun(null);
       setLiveId(current.id);
-      await sendMessageStream(current.id, text, (ev) =>
-        setLive((l) =>
-          ev.tipo === 'passo'
-            ? { ...l, passi: [...l.passi, stepText(ev)] }
-            : ev.tipo === 'testo'
-              ? { ...l, testo: l.testo + ev.delta }
-              : ev.tipo === 'ricomincia'
-                ? { ...l, testo: '' }
-                : ev.tipo === 'ragionamento'
-                  ? { ...l, ragionamento: l.ragionamento + ev.delta }
-                  : ev.tipo === 'chiamata'
-                    ? { ...l, chiamate: [...l.chiamate, ev.chiamata], ragionamento: '' }
-                    : l,
-        ),
-      );
+      await sendMessageStream(current.id, text, (ev) => {
+        liveRef.current = applyEvent(liveRef.current, ev, Date.now());
+        setLive(liveRef.current);
+      });
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? BUSY_409 : errorText(err));
       setInput(text);
@@ -307,7 +330,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
       } catch {
         // resta la vista corrente
       }
-      setLive(EMPTY_LIVE);
+      setLastRun({ convId: current.id, run: liveRef.current });
       setLiveId(null);
       setStopping(false);
       setBusy(false);
@@ -466,19 +489,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                       ))}
                     </ul>
                   )}
-                  {live.chiamate.length > 0 && (
-                    <ol style={{ margin: 0, paddingLeft: '1.25rem', opacity: 0.7, fontSize: '0.8rem' }}>
-                      {live.chiamate.map((c, i) => (
-                        <li key={i}>Modello: {callLine(c)}</li>
-                      ))}
-                    </ol>
-                  )}
-                  {live.ragionamento && (
-                    <details open style={{ fontSize: '0.8rem', color: '#666' }}>
-                      <summary>Ragionamento in corso ({live.ragionamento.length.toLocaleString('it-IT')} caratteri)</summary>
-                      <div style={{ whiteSpace: 'pre-wrap', maxHeight: '12rem', overflowY: 'auto' }}>{live.ragionamento.slice(-4000)}</div>
-                    </details>
-                  )}
+                  <RunDetail run={live} now={now} running />
                   {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
                   {/* Solo con la conversazione già creata (nuova chat: id ancora assente). */}
                   {liveId && (
@@ -500,6 +511,12 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                     </Button>
                   )}
                 </div>
+              )}
+              {!busy && lastRun && lastRun.convId === detail?.id && (
+                <details style={{ fontSize: '0.8rem', color: '#555' }}>
+                  <summary>Dettaglio dell&apos;ultima risposta (ragionamento solo a video, non salvato)</summary>
+                  <RunDetail run={lastRun.run} now={now} running={false} />
+                </details>
               )}
               <div ref={end} />
               <form onSubmit={(e) => void send(e)} style={{ display: 'grid', gap: '0.5rem' }}>
