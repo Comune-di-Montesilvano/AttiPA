@@ -194,6 +194,40 @@ describe('buildVigenti', () => {
     );
   });
 
+  it('piano collegato al periodo precedente: la catena si ferma al periodo della versione vigente', () => {
+    const s = src('piao', { validity: 'periodo', area: 'programmazione' });
+    const g = 'deliberazione della Giunta comunale';
+    const versions = [
+      ver(s.id, { id: 'a', organ: g, number: '50', actDate: '2025-03-01', validFrom: '2025-03-01', periodFrom: 2025, periodTo: 2027 }),
+      ver(s.id, { id: 'b', organ: g, number: '20', actDate: '2026-01-20', validFrom: '2026-01-20', periodFrom: 2026, periodTo: 2028, replacesId: 'a' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions }), D).fonti[0]!.citazione).toBe(
+      `${g} n. 20 del 20/01/2026 di approvazione del Piano integrato di attività e organizzazione 2026-2028`,
+    );
+  });
+
+  it('atto annuale che sostituisce un altro: citato da solo, non come modifica', () => {
+    const s = src('rendiconto', { validity: 'atto_annuale', area: 'bilancio' });
+    const versions = [
+      ver(s.id, { id: 'a', number: '10', actDate: '2025-04-28', validFrom: '2025-04-28', periodFrom: 2024 }),
+      ver(s.id, { id: 'b', number: '30', actDate: '2025-06-10', validFrom: '2025-06-10', periodFrom: 2024, replacesId: 'a' }),
+    ];
+    const f = buildVigenti(input({ sources: [s], versions }), '2025-07-01').fonti[0]!;
+    expect(f.citazione).toContain('n. 30 del 10/06/2025');
+    expect(f.citazione).not.toMatch(/n\. 10|successive modifiche/);
+  });
+
+  it('collegamento a una versione successiva (dati invertiti): ignorato', () => {
+    const s = src('regolamento_contabilita', { area: 'organizzazione' });
+    const versions = [
+      ver(s.id, { id: 'a', number: '73', validFrom: '2022-11-28', replacesId: 'b' }),
+      ver(s.id, { id: 'b', number: '99', actDate: '2026-05-01', validFrom: '2026-05-01' }),
+    ];
+    expect(buildVigenti(input({ sources: [s], versions }), D).fonti[0]!.citazione).toBe(
+      'Regolamento di contabilità approvato con deliberazione del Consiglio comunale n. 73 del 01/01/2024',
+    );
+  });
+
   it('nuova versione senza «sostituisce» e catena circolare: solo la versione vigente', () => {
     const s = src('regolamento_contabilita', { area: 'organizzazione' });
     const nuova = [ver(s.id, { id: 'a', number: '73', validFrom: '2022-11-28', validTo: '2026-01-31' }), ver(s.id, { id: 'b', number: '12', actDate: '2026-02-01', validFrom: '2026-02-01' })];

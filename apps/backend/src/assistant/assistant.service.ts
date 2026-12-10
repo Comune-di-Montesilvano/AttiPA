@@ -32,6 +32,8 @@ export interface ChatOptions {
   edits?: boolean;
   /** Eventi per la risposta in streaming: passi, frammenti di testo, «ricomincia» quando la bozza si riscrive. */
   onEvent?: (e: AssistantStreamEvent) => void;
+  /** Una modifica a un documento è stata applicata (anche se poi il giro fallisce). */
+  onChange?: () => void;
 }
 
 /** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
@@ -214,6 +216,8 @@ export class AssistantService {
           atto: conv.tipo === 'atto',
           edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
           onEvent,
+          // Documento già modificato: la domanda resta, spiega la modifica (un reinvio la ripeterebbe).
+          onChange: () => (unanswered = null),
         },
       );
 
@@ -243,7 +247,8 @@ export class AssistantService {
         creato: saved.creato.toISOString(),
       };
     } finally {
-      if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered });
+      // Errore qui: non deve coprire quello del giro né lasciare la conversazione bloccata.
+      if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered }).catch(() => undefined);
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
       // approva di nuovo.
       if (approved.length) await this.ds.getRepository(ConversationDocument).update({ id: In(approved) }, { revisioneApprovata: false });
@@ -433,7 +438,10 @@ export class AssistantService {
         }
         for (const [k, call] of res.toolCalls.entries()) {
           const out = outs[k]!;
-          if (out.change) modifiche.push(out.change);
+          if (out.change) {
+            modifiche.push(out.change);
+            options.onChange?.();
+          }
           steps.push(out.step);
           messages.push({ role: 'tool', toolCallId: call.id, content: out.text });
         }

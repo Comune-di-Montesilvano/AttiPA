@@ -282,15 +282,20 @@ export function buildChecklist(input: ChecklistInput, d: string): { items: Check
   return { items: evaluateAll(input, d).map((e) => e.item), avvisi };
 }
 
-/** Dall'atto di approvazione alla versione vigente, seguendo «sostituisce» all'indietro (cicli interrotti). */
-function chainOf(v: VersionRow, all: VersionRow[]): VersionRow[] {
+/**
+ * Dall'atto di approvazione alla versione vigente, seguendo «sostituisce» all'indietro. Solo piani (`periodo`, stesso
+ * periodo) e regolamenti (`continua`): negli atti annuali il collegamento è una sostituzione, non una modifica.
+ * Ogni anello deve essere anteriore al successivo (così anche i cicli si interrompono).
+ */
+function chainOf(v: VersionRow, all: VersionRow[], validity: FonteValidita | undefined): VersionRow[] {
+  if (validity !== 'periodo' && validity !== 'continua') return [v];
   const byId = new Map(all.map((x) => [x.id, x]));
   const chain = [v];
-  const seen = new Set([v.id]);
-  for (let cur = v; cur.replacesId && !seen.has(cur.replacesId) && byId.has(cur.replacesId); ) {
-    cur = byId.get(cur.replacesId)!;
-    seen.add(cur.id);
-    chain.unshift(cur);
+  for (let cur = v; cur.replacesId; ) {
+    const prev = byId.get(cur.replacesId);
+    if (!prev || prev.validFrom >= cur.validFrom || prev.periodFrom !== v.periodFrom || prev.periodTo !== v.periodTo) break;
+    chain.unshift(prev);
+    cur = prev;
   }
   return chain;
 }
@@ -309,7 +314,8 @@ export function buildVigenti(input: ChecklistInput, d: string, area?: FonteArea)
     if (!version || (item.stato !== 'presente' && item.stato !== 'continuita')) continue;
     if (area && item.area !== area) continue;
     const template = byCatalog.get(item.key)?.citazione ?? `{atto} n. {numero} del {data} di approvazione di «${item.nome}»`;
-    const [root, ...modifiche] = chainOf(version, input.versions);
+    const validity = byCatalog.get(item.key)?.validita ?? input.sources.find((s) => s.id === version.sourceId)?.validity;
+    const [root, ...modifiche] = chainOf(version, input.versions, validity);
     const periodo = root.periodFrom ? (root.periodTo && root.periodTo !== root.periodFrom ? `${root.periodFrom}-${root.periodTo}` : String(root.periodFrom)) : '';
     const base = fill(template, { atto: root.organ, numero: root.number, data: itDate(root.actDate), periodo, esercizio: root.periodFrom ? String(root.periodFrom) : '' });
     fonti.push({

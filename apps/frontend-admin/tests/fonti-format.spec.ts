@@ -160,6 +160,8 @@ describe('replacesField', () => {
   it('piani e atti annuali: aggiorna o sostituisce; incarichi: nessun campo', () => {
     expect(replacesField('periodo')!.label).toBe('Aggiorna o sostituisce');
     expect(replacesField('atto_annuale')!.label).toBe('Aggiorna o sostituisce');
+    expect(replacesField('periodo')!.description).toMatch(/stesso periodo/);
+    expect(replacesField('atto_annuale')!.description).toMatch(/solo l'atto che sostituisce/);
     expect(replacesField('incarico')).toBeNull();
   });
 });

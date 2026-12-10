@@ -297,6 +297,26 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
       expect(got.messaggi.map((x) => x.ruolo)).toEqual(['user', 'assistant']);
     });
 
+    it('modello caduto dopo una modifica al documento: la domanda resta (spiega la modifica, niente reinvio doppio)', async () => {
+      const c = await create();
+      await draft(c.id, 'scrivere');
+      replies = [call('documento_sostituisci', { n: 2, testo: 'Visto il bilancio' }), () => { throw new LlmError('Modello non raggiungibile'); }];
+      expect((await send(c.id, 'cambia il secondo paragrafo')).status).toBe(503);
+      const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(got.messaggi.map((x) => [x.ruolo, x.contenuto])).toEqual([['user', 'cambia il secondo paragrafo']]);
+    });
+
+    it('cancellazione della domanda fallita: resta il 503 originale e la conversazione non resta bloccata', async () => {
+      const c = await create();
+      const repo = app.get(DataSource).getRepository(ConversationMessageRow);
+      const spy = vi.spyOn(repo, 'delete').mockRejectedValueOnce(new Error('DB giù'));
+      replies = [() => { throw new LlmError('Modello non raggiungibile'); }];
+      expect((await send(c.id, 'prima')).status).toBe(503);
+      spy.mockRestore();
+      replies = [text('ok')];
+      expect((await send(c.id, 'seconda')).status).toBe(201);
+    });
+
     it('documento_sostituisci: modifica nel messaggio e nel registro', async () => {
       const c = await create();
       await draft(c.id, 'scrivere');

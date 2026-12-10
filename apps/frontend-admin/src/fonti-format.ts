@@ -114,7 +114,10 @@ export function replacesField(validity: FonteValidita): { label: string; descrip
   if (validity === 'continua') {
     return { label: 'Modifica la versione', description: "vuoto = nuovo testo approvato; se valorizzato, la citazione riporta l'atto di approvazione e le modifiche" };
   }
-  return { label: 'Aggiorna o sostituisce', description: "la citazione riporta l'atto di approvazione e gli aggiornamenti" };
+  if (validity === 'periodo') {
+    return { label: 'Aggiorna o sostituisce', description: "stesso periodo: la citazione riporta l'atto di approvazione e gli aggiornamenti" };
+  }
+  return { label: 'Aggiorna o sostituisce', description: "si cita solo l'atto che sostituisce" };
 }
 
 const nullIfEmpty = (s: string): string | null => (s.trim() === '' ? null : s.trim());

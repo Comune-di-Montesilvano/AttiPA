@@ -1,5 +1,5 @@
 -- Fatture di un fornitore dal registro, più recenti prima: liquidate, pagate, note di credito compensate.
--- Parametri: FORNITORE = parte della ragione sociale (% jolly facoltativi, maiuscole indifferenti) o partita IVA, DAL = primo esercizio.
+-- Parametri: FORNITORE = parte della ragione sociale (% jolly facoltativi, maiuscole indifferenti) o partita IVA / codice fiscale (almeno 3 caratteri), DAL = primo esercizio.
 -- LIQUIDATO vuoto = non ancora liquidata (non è un'anomalia); PAGATO = mandati non annullati.
 -- TD04 = nota di credito, già compensata nella fattura (NOTE_CREDITO): non sottrarla due volte.
 SELECT F.ESERCIZIO, F.NUMERO AS REGISTRO, TRIM(F.NUMERO_DOCUMENTO) AS DOCUMENTO,
@@ -23,6 +23,8 @@ SELECT F.ESERCIZIO, F.NUMERO AS REGISTRO, TRIM(F.NUMERO_DOCUMENTO) AS DOCUMENTO,
        TRIM(F.CODICE_CIG) AS CIG, TRIM(A.RAGIONE_SOC) AS FORNITORE
 FROM GFPNCGN1 F
 JOIN GFANCON1 A ON A.CODICE = F.ANAGRAFICA
-WHERE (UPPER(A.RAGIONE_SOC) LIKE '%' || UPPER(CAST('{FORNITORE}' AS VARCHAR(100))) || '%'
-       OR TRIM(A.PARTITA_IVA) = CAST('{FORNITORE}' AS VARCHAR(100))) AND F.ESERCIZIO >= {DAL}
+WHERE CHAR_LENGTH(TRIM(REPLACE(CAST('{FORNITORE}' AS VARCHAR(200)), '%', ''))) >= 3
+  AND (UPPER(A.RAGIONE_SOC) LIKE '%' || UPPER(CAST('{FORNITORE}' AS VARCHAR(200))) || '%'
+       OR TRIM(A.PARTITA_IVA) = CAST('{FORNITORE}' AS VARCHAR(200))
+       OR UPPER(TRIM(A.COD_FISCALE)) = UPPER(CAST('{FORNITORE}' AS VARCHAR(200)))) AND F.ESERCIZIO >= {DAL}
 ORDER BY F.DOC_DATA DESC, F.NUMERO DESC

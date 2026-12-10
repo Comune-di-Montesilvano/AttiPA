@@ -196,7 +196,7 @@ def spesa_db(tinn_db):
             'CREATE TABLE GFPNCGN1 (ESERCIZIO INTEGER, NUMERO INTEGER, NUMERO_DOCUMENTO VARCHAR(30), DOC_DATA TIMESTAMP,'
             ' ANAGRAFICA INTEGER, TOTALE_DOCUMENTO DOUBLE PRECISION, PCC_TIPO_DOCUMENTO CHAR(4), CODICE_CIG CHAR(10))',
             'CREATE TABLE GFRIPNC (FA_ESERCIZIO INTEGER, FA_NUMERO INTEGER, IMPORTO DOUBLE PRECISION)',
-            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80), PARTITA_IVA CHAR(11))',
+            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80), PARTITA_IVA CHAR(11), COD_FISCALE CHAR(16))',
         ]:
             con.execute_immediate(ddl)
         con.commit()
@@ -230,7 +230,7 @@ def spesa_db(tinn_db):
         cur.execute(fat, (503, 'A-3', '2026-03-22 00:00:00', 100, 'TD01'))
         cur.execute(fat, (504, 'A-4', '2026-03-23 00:00:00', 50, 'TD04'))
         cur.execute('INSERT INTO GFRIPNC VALUES (2026, 502, -50)')
-        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'TELEFONIA D''ITALIA SPA', '01234567890')")
+        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'TELEFONIA D''ITALIA SPA', '01234567890', 'RSSMRA80A01H501U')")
         # ANNULLATO NULL (il driver non accetta None su CHAR(1) come parametro): la riga deve restare.
         cur.execute('UPDATE GFIMDEN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 10')
         cur.execute('UPDATE GFLIQUN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 3')
@@ -255,11 +255,19 @@ def test_impegni_cig(spesa_db):
         ('2026/10/1', '100/0', 1030, 430, 12, 345)]  # liquidato di tutti gli esercizi
 
 
-@pytest.mark.parametrize('cerca', ['telefonia', 'TELEFONIA D', '%ITALIA%', '01234567890'])
+@pytest.mark.parametrize('cerca', ['telefonia', 'TELEFONIA D', '%ITALIA%', '01234567890', 'rssmra80a01h501u', 'X' * 150 + '|'])
 def test_impegni_fornitore_nome_parziale_o_partita_iva(spesa_db, cerca):
     """Il modello cerca spesso senza jolly o con la partita IVA: 0 righe sarebbe un falso «nessun precedente»."""
     r = rows('impegni_fornitore', FORNITORE=cerca, DAL=2026)
-    assert sorted((x['NUMERAZIONE'], x['IMPORTO']) for x in r) == [(10, 70), (10, 1030)]
+    expected = [] if cerca.endswith('|') else [(10, 70), (10, 1030)]
+    assert sorted((x['NUMERAZIONE'], x['IMPORTO']) for x in r) == expected
+
+
+@pytest.mark.parametrize('cerca', ['', '  ', 'te', '%'])
+def test_fornitore_ricerca_troppo_corta_nessuna_riga(spesa_db, cerca):
+    """Un testo vuoto o di 1-2 caratteri non deve restituire tutti i fornitori come «precedenti»."""
+    assert rows('impegni_fornitore', FORNITORE=cerca, DAL=2026) == []
+    assert rows('fatture_fornitore', FORNITORE=cerca, DAL=2026) == []
 
 
 @pytest.mark.parametrize('cerca', ['telefonia', '01234567890'])
