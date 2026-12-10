@@ -3,7 +3,7 @@
 -- Al più 30, per disponibile; TROVATI = capitoli trovati in tutto (se > 30, restringi la ricerca).
 -- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (> ESERCIZIO = pluriennale); TESTO = radici separate da | (es. TELEVIS|ATTREZZ|ARRED; % = tutti;
 --            solo lettere, spazi e |: vietati % _ ( ) [ ] * + ? { } ^ - che in SIMILAR TO sono operatori);
---            TITOLO (1, 2, %); SETTORE (01..07, %); PDC (prefisso, es. 2.02.01.05%, % = tutti).
+--            TITOLO (1 = spese correnti, 2 = investimenti in conto capitale, % = tutti); SETTORE (01..07, %); PDC (prefisso, es. 2.02.01.05%, % = tutti).
 -- Calcoli come disponibilita_capitoli: assestato = PREV_COMP_RES + variazioni, impegnato = impegni non annullati.
 -- VINCOLATO = 'S': «CAP. E», PNRR o CUP nella descrizione intera (fondi vincolati, anche oltre i 120 caratteri mostrati).
 SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE, COUNT(*) OVER () AS TROVATI FROM (
