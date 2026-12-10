@@ -54,13 +54,18 @@ describe('Inventario sicurezza route', () => {
       GET /assistant/conversazioni/:id | auth | roles=- | guards=-
       PATCH /assistant/conversazioni/:id | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/atto | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/coda | auth | roles=- | guards=-
+      DELETE /assistant/conversazioni/:id/coda/:itemId | auth | roles=- | guards=-
+      POST /assistant/conversazioni/:id/coda/invia-subito | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/documenti | auth | roles=- | guards=-
       DELETE /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-
       PUT /assistant/conversazioni/:id/documenti/:numero | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/documenti/:numero/annulla | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/documenti/:numero/approva | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id/documenti/:numero/rtf | auth | roles=- | guards=-
+      GET /assistant/conversazioni/:id/giri/:giroId | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/interrompi | auth | roles=- | guards=-
+      GET /assistant/conversazioni/:id/live | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/messaggi | auth | roles=- | guards=-
       GET /assistant/conversazioni/:id/messaggi/:mid/rtf | auth | roles=- | guards=-
       POST /assistant/conversazioni/:id/messaggi/stream | auth | roles=- | guards=-

@@ -726,18 +726,90 @@ export interface LlmCallInfo {
   fine: string | null;
 }
 
-/** Eventi di `POST …/messaggi/stream` (SSE, una riga `data:` JSON per evento). */
+/** Una chiamata al modello in un giro: `info` null finché è in corso. */
+export interface RunCall {
+  info: LlmCallInfo | null;
+  ragionamento: string;
+}
+
+export type RunStato = 'in_corso' | 'finito' | 'interrotto' | 'errore';
+
+/** Un giro dell'assistente (domanda → risposta), salvato sul server con ragionamento e passi. */
+export interface AssistantRun {
+  id: string;
+  stato: RunStato;
+  /** Testo mandato al modello (più messaggi in coda uniti). */
+  domanda: string;
+  inizio: string;
+  fine: string | null;
+  passi: { strumento: string; parametri: Record<string, unknown> }[];
+  /** Testo scritto finora (l'ultima stesura). */
+  testo: string;
+  /** L'ultima, se `info` è null, è quella in corso. */
+  chiamate: RunCall[];
+  errore: string | null;
+  /** Risposta salvata del giro. */
+  messaggioId: string | null;
+}
+
+/** Giro senza risposta salvata (errore): mostrato nella conversazione con il suo dettaglio. */
+export interface RunSummary {
+  id: string;
+  stato: RunStato;
+  domanda: string;
+  inizio: string;
+  errore: string | null;
+}
+
+/** Messaggio dell'operatore in attesa: parte quando il modello è libero. */
+export interface QueuedMessage {
+  id: string;
+  testo: string;
+  creato: string;
+}
+
+/**
+ * Eventi del giro (SSE, una riga `data:` JSON per evento): `POST …/messaggi/stream` e il canale `GET …/live`,
+ * che all'apertura manda `coda` e, se un giro è in corso, `giro` con lo stato completo.
+ */
 export type AssistantStreamEvent =
   | { tipo: 'passo'; strumento: string; parametri: Record<string, unknown> }
   | { tipo: 'testo'; delta: string }
   /** Il testo mostrato finora era una bozza: si riparte da capo. */
   | { tipo: 'ricomincia' }
-  /** Ragionamento del modello man mano (solo a schermo, non salvato). */
+  /** Ragionamento del modello man mano (salvato nel giro). */
   | { tipo: 'ragionamento'; delta: string }
   /** Fine di una chiamata al modello: token e durata. */
   | { tipo: 'chiamata'; chiamata: LlmCallInfo }
   | { tipo: 'fine'; messaggio: ConversationMessage }
-  | { tipo: 'errore'; messaggio: string };
+  | { tipo: 'errore'; messaggio: string }
+  /** Inizio di un giro o stato completo di quello in corso (canale live). */
+  | { tipo: 'giro'; giro: AssistantRun }
+  /** Messaggi in coda, a ogni cambiamento. */
+  | { tipo: 'coda'; coda: QueuedMessage[] };
+
+/** Applica un evento al giro (server e interfaccia tengono lo stesso stato). */
+export function applyRunEvent(r: AssistantRun, e: AssistantStreamEvent): AssistantRun {
+  const current = (f: (c: RunCall) => RunCall): RunCall[] => {
+    const calls = r.chiamate.length ? r.chiamate : [{ info: null, ragionamento: '' }];
+    const last = calls[calls.length - 1]!;
+    return last.info ? [...calls, f({ info: null, ragionamento: '' })] : [...calls.slice(0, -1), f(last)];
+  };
+  switch (e.tipo) {
+    case 'passo':
+      return { ...r, passi: [...r.passi, { strumento: e.strumento, parametri: e.parametri }] };
+    case 'testo':
+      return { ...r, testo: r.testo + e.delta };
+    case 'ricomincia':
+      return { ...r, testo: '' };
+    case 'ragionamento':
+      return { ...r, chiamate: current((c) => ({ ...c, ragionamento: c.ragionamento + e.delta })) };
+    case 'chiamata':
+      return { ...r, chiamate: current((c) => ({ ...c, info: e.chiamata })) };
+    default:
+      return r;
+  }
+}
 
 export interface ConversationMessage {
   id: string;
@@ -747,6 +819,8 @@ export interface ConversationMessage {
   modifiche: DocumentChange[];
   /** Chiamate al modello della risposta (vuoto per le domande e i messaggi precedenti). */
   uso: LlmCallInfo[];
+  /** Giro che ha prodotto la risposta (dettaglio con il ragionamento); null per domande e risposte precedenti. */
+  giroId: string | null;
   creato: string;
 }
 
@@ -755,6 +829,9 @@ export interface ConversationDetail extends ConversationSummary {
   intervista: Intervista | null;
   messaggi: ConversationMessage[];
   documenti: ConversationDocumentInfo[];
+  coda: QueuedMessage[];
+  /** Giri finiti in errore, senza risposta (in ordine di inizio). */
+  giriFalliti: RunSummary[];
 }
 
 /** Mesi di conservazione delle conversazioni non fissate (dall'ultima attività). */

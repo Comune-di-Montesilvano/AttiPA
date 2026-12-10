@@ -34,6 +34,10 @@ export class ConversationMessageRow {
   @Column({ type: 'jsonb', nullable: true })
   uso!: LlmCallInfo[] | null;
 
+  /** Giro che ha prodotto la risposta. */
+  @Column({ type: 'uuid', nullable: true })
+  giro!: string | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   creato!: Date;
 }

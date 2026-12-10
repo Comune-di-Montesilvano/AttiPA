@@ -18,6 +18,7 @@ import { attachmentLines, interviewLines, systemPrompt } from './assistant.promp
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
 import type { DocumentsService } from './documents.service.js';
+import type { RunsService } from './runs.service.js';
 import type { DataSource } from 'typeorm';
 
 /** Servizio con i veri ToolsService/TinnToolsService/NormeToolsService sopra servizi finti. */
@@ -29,6 +30,7 @@ class AssistantService extends Svc {
       { profile: () => Promise.resolve(DEFAULT_CONTEXT_PROFILE) } as unknown as ContextSettingsService,
       {} as ConversationsService,
       {} as DocumentsService,
+      {} as RunsService,
       {} as DataSource,
     );
   }

@@ -1,12 +1,13 @@
-import { ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, In, MoreThan } from 'typeorm';
-import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo } from '@attipa/shared-types';
+import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantRun, type QueuedMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
+import { ConversationQueueRow } from '../entities/conversation-queue.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -15,6 +16,7 @@ import { TITLE_PROMPT, attachmentLines, interviewLines, systemPrompt } from './a
 import { ConversationsService, cleanTitle, documentInfo, fallbackTitle } from './conversations.service.js';
 import { DocumentsService, type DocumentToolset } from './documents.service.js';
 import { historyWindow } from './history.js';
+import { RunsService, type RunHandle } from './runs.service.js';
 
 const BUSY = "l'assistente sta già rispondendo in questa conversazione";
 const SUMMARY_MAX = 1500;
@@ -152,12 +154,14 @@ export interface ChatOutcome {
 export const INTERRUPTED = "Risposta interrotta dall'operatore.";
 
 @Injectable()
-export class AssistantService {
+export class AssistantService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AssistantService.name);
   /** Conversazioni con un riassunto in corso (in questo processo). */
   private readonly summarizing = new Set<string>();
   /** Giri in corso (in questo processo), per interromperli. */
   private readonly running = new Map<string, AbortController>();
+  /** Conversazioni fermate con «Interrompi»: alla fine del giro la coda non parte. */
+  private readonly noDrain = new Set<string>();
 
   constructor(
     private readonly llm: LlmService,
@@ -165,12 +169,13 @@ export class AssistantService {
     private readonly settings: ContextSettingsService,
     private readonly conversations: ConversationsService,
     private readonly documents: DocumentsService,
+    private readonly runs: RunsService,
     @InjectDataSource() private readonly ds: DataSource,
   ) {}
 
   /**
    * Messaggio dell'operatore in una sua conversazione: salvato, mandato al modello con la storia recente (i più
-   * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione.
+   * vecchi riassunti), risposta salvata. Un solo invio alla volta per conversazione; finito il giro parte la coda.
    */
   async send(
     owner: string,
@@ -180,21 +185,64 @@ export class AssistantService {
     onEvent?: (e: AssistantStreamEvent) => void,
   ): Promise<ConversationMessage> {
     const conv = await this.conversations.entity(owner, convId);
-    // Lucchetto: un invio rimasto appeso (processo caduto) scade dopo 15 minuti.
+    if (!(await this.lock(conv.id))) throw new ConflictException(BUSY);
+    let ok = false;
+    try {
+      const m = await this.turn(conv, owner, text, now, onEvent);
+      ok = true;
+      return m;
+    } finally {
+      // Riuscito con messaggi in attesa: la coda parte tenendo il lucchetto (nessun invio si infila prima).
+      const waiting = ok && (await this.ds.getRepository(ConversationQueueRow).exists({ where: { conversazione: conv.id } }).catch(() => false));
+      if (waiting) void this.continueQueue(conv.id);
+      else {
+        this.noDrain.delete(conv.id);
+        await this.unlock(conv.id);
+        // Messaggio arrivato mentre si liberava (la sua partenza ha trovato il lucchetto): parte ora.
+        if (ok) void this.drain(conv.id);
+      }
+    }
+  }
+
+  private async unlock(convId: string): Promise<void> {
+    await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [convId]);
+  }
+
+  /** Lucchetto della conversazione: un invio rimasto appeso (processo caduto) scade dopo 15 minuti. */
+  private async lock(convId: string): Promise<boolean> {
     const locked = (await this.ds.query(
       `UPDATE conversations SET in_corso_dal = now() WHERE id = $1 AND (in_corso_dal IS NULL OR in_corso_dal < now() - interval '15 minutes') RETURNING id`,
-      [conv.id],
+      [convId],
     )) as unknown[];
     const rows = Array.isArray(locked[0]) ? (locked[0] as unknown[]) : locked;
-    if (!rows.length) throw new ConflictException(BUSY);
+    return rows.length > 0;
+  }
+
+  /** Un giro con il lucchetto già preso: domanda, modello, risposta; tutto registrato nel giro. */
+  private async turn(
+    conv: Conversation,
+    owner: string,
+    text: string,
+    now: Date,
+    onEvent?: (e: AssistantStreamEvent) => void,
+    track?: { questionKept: boolean },
+  ): Promise<ConversationMessage> {
     const abort = new AbortController();
     this.running.set(conv.id, abort);
+    let handle: RunHandle | null = null;
+    let replySaved = false;
     // Approvazioni valide per questo giro: quelle date durante la risposta restano per il giro dopo.
     let approved: string[] = [];
     // Domanda senza risposta (modello caduto, errore): tolta, l'interfaccia la rimette nel campo per il reinvio.
     let unanswered: string | null = null;
     try {
       const repo = this.ds.getRepository(ConversationMessageRow);
+      handle = await this.runs.start(conv.id, text);
+      const run = handle;
+      const emit = (e: AssistantStreamEvent) => {
+        run.publish(e);
+        onEvent?.(e);
+      };
       const last = await repo.findOne({ where: { conversazione: conv.id }, order: { ordine: 'DESC' } });
       const ordine = (last?.ordine ?? 0) + 1;
       unanswered = randomUUID();
@@ -225,7 +273,7 @@ export class AssistantService {
           documents: docs.length ? await this.documents.tools(conv) : null,
           atto: conv.tipo === 'atto',
           edits: conv.tipo === 'atto' && docs.some((d) => d.azione !== 'parere'),
-          onEvent,
+          onEvent: emit,
           // Documento già modificato: la domanda resta, spiega la modifica (un reinvio la ripeterebbe).
           onChange: () => (unanswered = null),
           signal: abort.signal,
@@ -241,41 +289,166 @@ export class AssistantService {
         steps: out.steps,
         modifiche: out.modifiche,
         uso: out.uso,
+        giro: handle.id,
       });
       await repo.save(reply);
       unanswered = null;
+      replySaved = true;
+      // Da qui la risposta c'è: un errore di contorno non deve far fallire il giro (né farlo rimandare dalla coda).
+      const soft = (what: string) => (e: unknown) => this.logger.warn(`${what} non riuscito dopo la risposta (${e instanceof Error ? e.name : 'errore'})`);
       // Titolo in background: la risposta non aspetta una seconda generazione. Ritenta finché è quello provvisorio
       // (un primo invio fallito non lascia la chat senza nome).
       if (conv.tipo === 'chat' && conv.titolo === CHAT_TITLE_PLACEHOLDER) void this.nameChat(conv.id).catch(() => undefined);
       if (toSummarize.length) void this.summarizeLater(conv.id, conv.riassunto, conv.riassuntoFinoA, toSummarize);
-      await this.conversations.touch(conv.id);
-      const saved = await repo.findOneByOrFail({ id: reply.id });
-      return {
+      await this.conversations.touch(conv.id).catch(soft('Aggiornamento dell\'ultima attività'));
+      const saved = (await repo.findOneBy({ id: reply.id }).catch(() => null)) ?? reply;
+      const result: ConversationMessage = {
         id: saved.id,
         ruolo: 'assistant',
         contenuto: saved.contenuto,
         steps: saved.steps ?? [],
         modifiche: saved.modifiche ?? [],
         uso: saved.uso ?? [],
-        creato: saved.creato.toISOString(),
+        giroId: handle.id,
+        creato: (saved.creato ?? now).toISOString(),
       };
+      await handle.finish(abort.signal.aborted ? 'interrotto' : 'finito', { messaggio: result }).catch(soft('Salvataggio del giro'));
+      return result;
+    } catch (e) {
+      // Il giro fallito resta salvato (ragionamento compreso) con il motivo.
+      if (!replySaved) await handle?.finish('errore', { errore: e instanceof HttpException ? e.message : 'Errore interno' }).catch(() => undefined);
+      throw e;
     } finally {
       // Solo il proprio: un giro che ha preso il lucchetto scaduto ha registrato il suo.
       if (this.running.get(conv.id) === abort) this.running.delete(conv.id);
+      // Domanda rimasta (risposta salvata o documento già modificato): chi rimanda dalla coda non deve ripeterla.
+      if (track) track.questionKept = unanswered === null;
       // Errore qui: non deve coprire quello del giro né lasciare la conversazione bloccata.
       if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered }).catch(() => undefined);
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
       // approva di nuovo.
       if (approved.length) await this.ds.getRepository(ConversationDocument).update({ id: In(approved) }, { revisioneApprovata: false });
-      await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
     }
   }
 
-  /** L'operatore ferma la risposta in corso della sua conversazione; la risposta salvata dice che è interrotta. */
+  /** Coda con la conversazione libera: prende il lucchetto (se la coda non è vuota) e la manda. */
+  private async drain(convId: string): Promise<void> {
+    // Coda vuota: niente lucchetto (un invio appena arrivato non deve trovare la conversazione occupata).
+    if (!(await this.ds.getRepository(ConversationQueueRow).exists({ where: { conversazione: convId } }).catch(() => false))) return;
+    if (!(await this.lock(convId).catch(() => false))) return;
+    await this.continueQueue(convId);
+  }
+
+  /**
+   * Con il lucchetto già preso: messaggi in coda → un giro (uniti), finché ce ne sono; poi libera la conversazione.
+   * Gira sul server anche senza nessuno collegato. «Interrompi» ferma anche la coda. Se un giro fallisce i messaggi
+   * tornano in coda (salvo domanda rimasta, es. documento già modificato) e non ripartono da soli: modello giù,
+   * niente tentativi a vuoto.
+   */
+  private async continueQueue(convId: string): Promise<void> {
+    const queue = this.ds.getRepository(ConversationQueueRow);
+    try {
+      for (;;) {
+        if (this.noDrain.delete(convId)) return;
+        const conv = await this.ds.getRepository(Conversation).findOneBy({ id: convId });
+        if (!conv) return;
+        const deleted = (await this.ds.query('DELETE FROM conversation_queue WHERE conversazione = $1 RETURNING id, testo, creato', [convId])) as unknown[];
+        const items = ((Array.isArray(deleted[0]) ? deleted[0] : deleted) as { id: string; testo: string; creato: Date }[])
+          .map((r) => ({ id: r.id, conversazione: convId, testo: r.testo, creato: new Date(r.creato) }))
+          .sort((a, b) => a.creato.getTime() - b.creato.getTime());
+        if (!items.length) return;
+        await this.publishQueue(convId);
+        const track = { questionKept: false };
+        try {
+          await this.turn(conv, conv.proprietario, items.map((i) => i.testo).join('\n\n'), new Date(), undefined, track);
+        } catch (e) {
+          if (!track.questionKept) await queue.insert(items).catch(() => this.logger.error('Coda non ripristinata dopo un giro fallito'));
+          await this.publishQueue(convId).catch(() => undefined);
+          this.logger.warn(`Giro dalla coda non riuscito (${e instanceof Error ? e.name : 'errore'})`);
+          this.noDrain.delete(convId);
+          return;
+        }
+      }
+    } catch (e) {
+      this.logger.error(`Coda della conversazione non elaborata (${e instanceof Error ? e.name : 'errore'})`);
+    } finally {
+      await this.unlock(convId).catch(() => this.logger.error('Conversazione non liberata dopo la coda'));
+    }
+  }
+
+  /**
+   * Avvio: le conversazioni occupate da un processo caduto si liberano (un solo backend: nessun altro giro è in
+   * corso) e le code rimaste ripartono.
+   */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE in_corso_dal IS NOT NULL');
+      const rows = (await this.ds.query('SELECT DISTINCT conversazione FROM conversation_queue')) as { conversazione: string }[];
+      for (const r of rows) void this.drain(r.conversazione);
+    } catch (e) {
+      this.logger.error(`Code non riprese all'avvio (${e instanceof Error ? e.name : 'errore'})`);
+    }
+  }
+
+  private async queueOf(convId: string): Promise<QueuedMessage[]> {
+    const rows = await this.ds.getRepository(ConversationQueueRow).find({ where: { conversazione: convId }, order: { creato: 'ASC' } });
+    return rows.map((r) => ({ id: r.id, testo: r.testo, creato: r.creato.toISOString() }));
+  }
+
+  private async publishQueue(convId: string): Promise<void> {
+    this.runs.publish(convId, { tipo: 'coda', coda: await this.queueOf(convId) });
+  }
+
+  /** Messaggio in coda: parte subito se il modello è libero, altrimenti alla fine del giro in corso. */
+  async enqueue(owner: string, convId: string, testo: string): Promise<QueuedMessage> {
+    const conv = await this.conversations.entity(owner, convId);
+    const repo = this.ds.getRepository(ConversationQueueRow);
+    const id = randomUUID();
+    await repo.insert({ id, conversazione: conv.id, testo });
+    const row = await repo.findOneByOrFail({ id });
+    // Un messaggio nuovo dopo «Interrompi»: l'operatore vuole proseguire.
+    this.noDrain.delete(conv.id);
+    await this.publishQueue(conv.id);
+    if (!this.running.has(conv.id)) void this.drain(conv.id);
+    return { id: row.id, testo: row.testo, creato: row.creato.toISOString() };
+  }
+
+  async dequeue(owner: string, convId: string, itemId: string): Promise<void> {
+    const conv = await this.conversations.entity(owner, convId);
+    const res = await this.ds.getRepository(ConversationQueueRow).delete({ id: itemId, conversazione: conv.id });
+    if (!res.affected) throw new NotFoundException('messaggio non in coda');
+    await this.publishQueue(conv.id);
+  }
+
+  /** «Invia subito»: interrompe il giro in corso (la coda parte alla sua fine) o, se libero, manda la coda. */
+  async sendNow(owner: string, convId: string): Promise<void> {
+    const conv = await this.conversations.entity(owner, convId);
+    // Coda vuota (tolta da un'altra scheda o già partita): niente da mandare, il giro in corso continua.
+    if (!(await this.ds.getRepository(ConversationQueueRow).exists({ where: { conversazione: conv.id } }))) return;
+    this.noDrain.delete(conv.id);
+    const run = this.running.get(conv.id);
+    if (run) run.abort();
+    else void this.drain(conv.id);
+  }
+
+  /** Canale live: prima la coda, poi (se c'è) il giro in corso completo, poi gli eventi. */
+  async subscribe(owner: string, convId: string, fn: (e: AssistantStreamEvent) => void): Promise<() => void> {
+    const conv = await this.conversations.entity(owner, convId);
+    fn({ tipo: 'coda', coda: await this.queueOf(conv.id) });
+    return this.runs.subscribe(conv.id, fn);
+  }
+
+  async getRun(owner: string, convId: string, runId: string): Promise<AssistantRun> {
+    const conv = await this.conversations.entity(owner, convId);
+    return this.runs.get(conv.id, runId);
+  }
+
+  /** L'operatore ferma la risposta in corso (e la coda); la risposta salvata dice che è interrotta. */
   async interrupt(owner: string, convId: string): Promise<void> {
     const conv = await this.conversations.entity(owner, convId);
     const run = this.running.get(conv.id);
     if (!run) throw new ConflictException('Nessuna risposta in corso');
+    this.noDrain.add(conv.id);
     run.abort();
   }
 

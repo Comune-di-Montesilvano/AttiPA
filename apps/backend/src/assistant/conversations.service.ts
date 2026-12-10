@@ -13,8 +13,10 @@ import type {
 } from '@attipa/shared-types';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
+import { ConversationQueueRow } from '../entities/conversation-queue.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
+import { RunsService } from './runs.service.js';
 
 export const MAX_PINNED = 20;
 
@@ -88,6 +90,7 @@ const message = (m: ConversationMessageRow): ConversationMessage => ({
   steps: m.steps ?? [],
   modifiche: m.modifiche ?? [],
   uso: m.uso ?? [],
+  giroId: m.giro ?? null,
   creato: m.creato.toISOString(),
 });
 
@@ -97,6 +100,7 @@ export class ConversationsService {
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
     private readonly settings: ContextSettingsService,
+    private readonly runs: RunsService,
   ) {}
 
   private get repo() {
@@ -153,11 +157,20 @@ export class ConversationsService {
 
   async get(owner: string, id: string): Promise<ConversationDetail> {
     const c = await this.entity(owner, id);
-    const [messages, documents] = await Promise.all([
+    const [messages, documents, queue, giriFalliti] = await Promise.all([
       this.ds.getRepository(ConversationMessageRow).find({ where: { conversazione: id }, order: { ordine: 'ASC' } }),
       this.ds.getRepository(ConversationDocument).find({ where: { conversazione: id }, order: { numero: 'ASC' } }),
+      this.ds.getRepository(ConversationQueueRow).find({ where: { conversazione: id }, order: { creato: 'ASC' } }),
+      this.runs.failed(id),
     ]);
-    return { ...summary(c), intervista: c.intervista, messaggi: messages.map(message), documenti: documents.map(documentInfo) };
+    return {
+      ...summary(c),
+      intervista: c.intervista,
+      messaggi: messages.map(message),
+      documenti: documents.map(documentInfo),
+      coda: queue.map((q) => ({ id: q.id, testo: q.testo, creato: q.creato.toISOString() })),
+      giriFalliti,
+    };
   }
 
   async update(owner: string, id: string, p: { titolo?: string; fissata?: boolean }): Promise<ConversationSummary> {

@@ -1,4 +1,4 @@
-import { CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile, normalizeRetention } from './index';
+import { applyRunEvent, type AssistantRun, CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile, normalizeRetention } from './index';
 
 describe('formatEuro', () => {
   it('punto per le migliaia (anche sotto 10.000) e virgola per i decimali', () => {
@@ -63,5 +63,34 @@ describe('normalizeRetention', () => {
     expect(normalizeRetention({ mesi: 0 })).toEqual({ mesi: 1 });
     expect(normalizeRetention({ mesi: 99 })).toEqual({ mesi: 36 });
     expect(normalizeRetention({ mesi: 12.4 })).toEqual({ mesi: 12 });
+  });
+});
+
+describe('applyRunEvent', () => {
+  const run: AssistantRun = { id: 'g', stato: 'in_corso', domanda: 'd', inizio: '', fine: null, passi: [], testo: '', chiamate: [], errore: null, messaggioId: null };
+  const info = (fine: string) => ({ durataMs: 1, promptTokens: 1, completionTokens: 1, reasoningTokens: 0, fine });
+
+  it('ragionamento legato alla sua chiamata; dopo la fine di una chiamata ne apre una nuova', () => {
+    const r = [
+      { tipo: 'ragionamento', delta: 'pen' },
+      { tipo: 'ragionamento', delta: 'so' },
+      { tipo: 'chiamata', chiamata: info('tool_calls') },
+      { tipo: 'passo', strumento: 'norme_articolo', parametri: { articolo: '3' } },
+      { tipo: 'chiamata', chiamata: info('tool_calls') },
+      { tipo: 'ragionamento', delta: 'letto' },
+    ].reduce((x, e) => applyRunEvent(x, e as never), run);
+    expect(r.chiamate).toEqual([
+      { info: info('tool_calls'), ragionamento: 'penso' },
+      { info: info('tool_calls'), ragionamento: '' },
+      { info: null, ragionamento: 'letto' },
+    ]);
+    expect(r.passi).toEqual([{ strumento: 'norme_articolo', parametri: { articolo: '3' } }]);
+  });
+
+  it('testo a pezzi; ricomincia lo azzera; altri eventi non cambiano nulla', () => {
+    const r = applyRunEvent(applyRunEvent(run, { tipo: 'testo', delta: 'bo' }), { tipo: 'testo', delta: 'zza' });
+    expect(r.testo).toBe('bozza');
+    expect(applyRunEvent(r, { tipo: 'ricomincia' }).testo).toBe('');
+    expect(applyRunEvent(r, { tipo: 'coda', coda: [] })).toBe(r);
   });
 });
