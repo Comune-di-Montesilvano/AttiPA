@@ -7,7 +7,7 @@ import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import type { ConversationDetail, ConversationMessage, ConversationSummary, JwtOperatorPayload, RetentionSettings } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
-import { LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
+import { LlmAbortedError, LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import { ContextSettingsService } from '../tools/context-settings.service.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
@@ -253,7 +253,7 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         if (last?.role === 'user' && last.content.startsWith('Revisione della bozza')) {
           return { content: req.messages.at(-2)!.content, toolCalls: [] };
         }
-        requests.push(structuredClone({ ...req, onDelta: undefined }));
+        requests.push(structuredClone({ ...req, onDelta: undefined, onReasoning: undefined, signal: undefined }));
         const next = replies.shift();
         if (!next) throw new Error('nessuna risposta preparata');
         return next(req);
@@ -473,10 +473,48 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         .split('\n\n')
         .filter((b) => b.startsWith('data: '))
         .map((b) => JSON.parse(b.slice(6)) as { tipo: string; messaggio?: ConversationMessage });
-      expect(events.map((e) => e.tipo)).toEqual(['passo', 'testo', 'fine']);
-      expect(events[2]!.messaggio).toMatchObject({ ruolo: 'assistant', contenuto: 'Risposta.' });
+      // Una «chiamata» (token, durata) dopo ogni chiamata al modello.
+      expect(events.map((e) => e.tipo)).toEqual(['chiamata', 'passo', 'testo', 'chiamata', 'fine']);
+      expect(events[4]!.messaggio).toMatchObject({ ruolo: 'assistant', contenuto: 'Risposta.' });
       const detail = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
       expect(detail.messaggi.at(-1)).toMatchObject({ contenuto: 'Risposta.' });
+    });
+
+    it('streaming: ragionamento live e token per chiamata, salvati sul messaggio', async () => {
+      const c = await chat();
+      await app.get(DataSource).getRepository(Conversation).update(c.id, { titolo: 'Fissato' });
+      replies = [
+        (req) => (req.onReasoning?.('Penso'), { content: 'Ok.', toolCalls: [], usage: { prompt: 10, completion: 5, reasoning: 3 }, finishReason: 'stop' }),
+      ];
+      const res = await anna(`/assistant/conversazioni/${c.id}/messaggi/stream`, { method: 'POST', body: JSON.stringify({ testo: 'ciao' }) });
+      const events = (await res.text())
+        .split('\n\n')
+        .filter((b) => b.startsWith('data: '))
+        .map((b) => JSON.parse(b.slice(6)) as Record<string, unknown>);
+      expect(events).toContainEqual({ tipo: 'ragionamento', delta: 'Penso' });
+      const uso = { promptTokens: 10, completionTokens: 5, reasoningTokens: 3, fine: 'stop' };
+      expect(events.find((e) => e.tipo === 'chiamata')).toMatchObject({ chiamata: uso });
+      const detail = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(detail.messaggi.at(-1)!.uso).toEqual([{ ...uso, durataMs: expect.any(Number) }]);
+    });
+
+    it('interrompi: la chiamata in corso si ferma, resta la domanda con «risposta interrotta»', async () => {
+      const c = await chat();
+      await app.get(DataSource).getRepository(Conversation).update(c.id, { titolo: 'Fissato' });
+      replies = [call('tinn_info', {}), (req) => new Promise<ChatResult>((_r, reject) => req.signal!.addEventListener('abort', () => reject(new LlmAbortedError())))];
+      const n = requests.length;
+      const pending = send(c.id, 'domanda lunga');
+      for (let i = 0; i < 100 && requests.length < n + 2; i++) await new Promise((r) => setTimeout(r, 20));
+      expect((await bruno(`/assistant/conversazioni/${c.id}/interrompi`, { method: 'POST' })).status).toBe(404);
+      expect((await anna(`/assistant/conversazioni/${c.id}/interrompi`, { method: 'POST' })).status).toBe(204);
+      const res = await pending;
+      expect(res.status).toBe(201);
+      const m = (await res.json()) as ConversationMessage;
+      expect(m.contenuto).toBe("Risposta interrotta dall'operatore.");
+      expect(m.steps.map((s) => s.tool)).toEqual(['tinn_info']);
+      const got = (await (await anna(`/assistant/conversazioni/${c.id}`)).json()) as ConversationDetail;
+      expect(got.messaggi.map((x) => x.ruolo)).toEqual(['user', 'assistant']);
+      expect((await anna(`/assistant/conversazioni/${c.id}/interrompi`, { method: 'POST' })).status).toBe(409);
     });
 
     it('streaming: conversazione occupata → 409 prima dello stream', async () => {

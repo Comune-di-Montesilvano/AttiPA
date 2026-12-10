@@ -2,9 +2,9 @@ import { ConflictException, Injectable, Logger, ServiceUnavailableException } fr
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, In, MoreThan } from 'typeorm';
-import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange } from '@attipa/shared-types';
+import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
-import { LlmError, type ChatMessage } from '../llm/llm.types.js';
+import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
@@ -34,6 +34,8 @@ export interface ChatOptions {
   onEvent?: (e: AssistantStreamEvent) => void;
   /** Una modifica a un documento è stata applicata (anche se poi il giro fallisce). */
   onChange?: () => void;
+  /** Interruzione dell'operatore: si ferma la chiamata in corso e non partono altri passi. */
+  signal?: AbortSignal;
 }
 
 /** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
@@ -143,13 +145,19 @@ export interface ChatOutcome {
   reply: string;
   steps: AssistantStep[];
   modifiche: DocumentChange[];
+  uso: LlmCallInfo[];
 }
+
+/** Risposta salvata quando l'operatore interrompe. */
+export const INTERRUPTED = "Risposta interrotta dall'operatore.";
 
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger(AssistantService.name);
   /** Conversazioni con un riassunto in corso (in questo processo). */
   private readonly summarizing = new Set<string>();
+  /** Giri in corso (in questo processo), per interromperli. */
+  private readonly running = new Map<string, AbortController>();
 
   constructor(
     private readonly llm: LlmService,
@@ -179,6 +187,8 @@ export class AssistantService {
     )) as unknown[];
     const rows = Array.isArray(locked[0]) ? (locked[0] as unknown[]) : locked;
     if (!rows.length) throw new ConflictException(BUSY);
+    const abort = new AbortController();
+    this.running.set(conv.id, abort);
     // Approvazioni valide per questo giro: quelle date durante la risposta restano per il giro dopo.
     let approved: string[] = [];
     // Domanda senza risposta (modello caduto, errore): tolta, l'interfaccia la rimette nel campo per il reinvio.
@@ -218,6 +228,7 @@ export class AssistantService {
           onEvent,
           // Documento già modificato: la domanda resta, spiega la modifica (un reinvio la ripeterebbe).
           onChange: () => (unanswered = null),
+          signal: abort.signal,
         },
       );
 
@@ -229,6 +240,7 @@ export class AssistantService {
         contenuto: out.reply,
         steps: out.steps,
         modifiche: out.modifiche,
+        uso: out.uso,
       });
       await repo.save(reply);
       unanswered = null;
@@ -244,9 +256,11 @@ export class AssistantService {
         contenuto: saved.contenuto,
         steps: saved.steps ?? [],
         modifiche: saved.modifiche ?? [],
+        uso: saved.uso ?? [],
         creato: saved.creato.toISOString(),
       };
     } finally {
+      this.running.delete(conv.id);
       // Errore qui: non deve coprire quello del giro né lasciare la conversazione bloccata.
       if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered }).catch(() => undefined);
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
@@ -254,6 +268,14 @@ export class AssistantService {
       if (approved.length) await this.ds.getRepository(ConversationDocument).update({ id: In(approved) }, { revisioneApprovata: false });
       await this.ds.query('UPDATE conversations SET in_corso_dal = NULL WHERE id = $1', [conv.id]);
     }
+  }
+
+  /** L'operatore ferma la risposta in corso della sua conversazione; la risposta salvata dice che è interrotta. */
+  async interrupt(owner: string, convId: string): Promise<void> {
+    const conv = await this.conversations.entity(owner, convId);
+    const run = this.running.get(conv.id);
+    if (!run) throw new ConflictException('Nessuna risposta in corso');
+    run.abort();
   }
 
   /** Chiamate di servizio (titolo, riassunto): mai ragionamento, salvo LLM_THINKING=server. */
@@ -389,13 +411,37 @@ export class AssistantService {
     };
     const think = (on: boolean): { thinking?: boolean } => (mode === 'server' ? {} : { thinking: mode === 'auto' && on });
     const finalNeeded = () => draft !== null || (!stepThinking && focusedNow());
+    // Ogni chiamata al modello: interruzione, ragionamento a schermo, token e durata (a schermo e salvati).
+    const uso: LlmCallInfo[] = [];
+    const stopIfAborted = () => {
+      if (options.signal?.aborted) throw new LlmAbortedError();
+    };
+    const ask = async (req: ChatRequest): Promise<ChatResult> => {
+      stopIfAborted();
+      const t0 = Date.now();
+      const res = await this.llm.chat({
+        ...req,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(emit ? { onReasoning: (delta: string) => emit({ tipo: 'ragionamento', delta }) } : {}),
+      });
+      const info: LlmCallInfo = {
+        durataMs: Date.now() - t0,
+        promptTokens: res.usage?.prompt ?? null,
+        completionTokens: res.usage?.completion ?? null,
+        reasoningTokens: res.usage?.reasoning ?? null,
+        fine: res.finishReason ?? null,
+      };
+      uso.push(info);
+      emit?.({ tipo: 'chiamata', chiamata: info });
+      return res;
+    };
 
     // Primo messaggio del passo corrente: i risultati da lì in poi non si accorciano.
     let stepStart = messages.length;
 
     try {
       for (let i = 0; i < this.llm.maxSteps; i++) {
-        const res = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking || draft !== null), ...live() });
+        const res = await ask({ messages: trimToolResults(messages, stepStart), tools, ...think(stepThinking || draft !== null), ...live() });
         if (res.toolCalls.length === 0) {
           const answer = visible(res.content);
           if (draft === null && answer && mode !== 'off' && focusedNow()) {
@@ -409,7 +455,7 @@ export class AssistantService {
           }
           // Revisione vuota (tutto nel ragionamento): resta la bozza, a schermo.
           if (!answer) showDraft();
-          return this.done(answer || draft || '', steps, modifiche, username);
+          return this.done(answer || draft || '', steps, modifiche, username, uso);
         }
         restart();
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
@@ -429,6 +475,7 @@ export class AssistantService {
             step: { tool: call.name, params: call.arguments } as AssistantStep,
           }));
         // Query, norme e fonti dello stesso passo insieme; con un documento_* in fila (modificano lo stesso file).
+        stopIfAborted();
         let outs: Awaited<ReturnType<typeof runOne>>[];
         if (res.toolCalls.some((c) => c.name.startsWith('documento_'))) {
           outs = [];
@@ -448,26 +495,28 @@ export class AssistantService {
       }
       // Passi finiti: ultima chiamata con gli strumenti non usabili, il modello risponde con quello che ha.
       messages.push(ANSWER_NOW);
-      const last = await this.llm.chat({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()), ...live() });
+      const last = await ask({ messages: trimToolResults(messages, stepStart), tools, toolChoice: 'none', ...think(stepThinking || finalNeeded()), ...live() });
       let reply = visible(last.content);
       if (!reply) {
         // Il modello voleva altri strumenti (vLLM con tool_choice none restituisce testo vuoto): ultima chiamata
         // senza strumenti, l'inizio della richiesta cambia ma succede di rado.
         restart();
-        const plain = await this.llm.chat({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()), ...live() });
+        const plain = await ask({ messages: trimToolResults(messages, stepStart), ...think(stepThinking || finalNeeded()), ...live() });
         reply = visible(plain.content);
       }
       if (!reply) showDraft();
-      return this.done(reply || draft || '', steps, modifiche, username);
+      return this.done(reply || draft || '', steps, modifiche, username, uso);
     } catch (e) {
+      // Interrotta: si salva quello che c'è (passi, modifiche, token), con l'avviso al posto della risposta.
+      if (e instanceof LlmAbortedError) return this.done(INTERRUPTED, steps, modifiche, username, uso);
       if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
       throw e;
     }
   }
 
-  private done(content: string, steps: AssistantStep[], modifiche: DocumentChange[], username: string): ChatOutcome {
+  private done(content: string, steps: AssistantStep[], modifiche: DocumentChange[], username: string, uso: LlmCallInfo[] = []): ChatOutcome {
     // Nel log chi e quali strumenti, mai domande, risultati o testo dei documenti (possono contenere dati personali).
     this.logger.log(`assistente: ${username}, strumenti ${steps.map((s) => s.tool).join(',') || '-'}`);
-    return { reply: content.trim() || 'Il modello non ha prodotto una risposta.', steps, modifiche };
+    return { reply: content.trim() || 'Il modello non ha prodotto una risposta.', steps, modifiche, uso };
   }
 }

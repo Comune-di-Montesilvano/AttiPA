@@ -74,7 +74,9 @@ describe('AssistantService', () => {
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
     const { llm, requests } = fakeLlm([text('Ciao')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
-    expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [] });
+    // Una chiamata; token null: il finto modello non li dichiara.
+    const call = { durataMs: expect.any(Number), promptTokens: null, completionTokens: null, reasoningTokens: null, fine: null };
+    expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [], uso: [call] });
     expect(requests[0]!.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('27/11/2026') });
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
     expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
@@ -99,7 +101,8 @@ describe('AssistantService', () => {
     const tinn = fakeTinn();
     const res = await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
     expect(tinn.runQuery).toHaveBeenCalledWith('storia_capitolo', { CAPITOLO: 10565 }, 500);
-    expect(res).toEqual({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }], modifiche: [] });
+    expect(res).toMatchObject({ reply: 'Assestato 1.500,50 €', steps: [{ tool: 'tinn_storia_capitolo', params: { CAPITOLO: 10565 }, rows: 1, truncated: false }], modifiche: [] });
+    expect(res.uso).toHaveLength(2);
     const second = requests[1]!.messages;
     expect(second.at(-2)).toMatchObject({ role: 'assistant', toolCalls: [{ id: 'c1', name: 'tinn_storia_capitolo' }] });
     expect(second.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c1' });
@@ -463,7 +466,8 @@ describe('eventi in streaming', () => {
     const llm = { chat: chatFn, maxSteps: 6, thinking: 'auto' } as unknown as LlmService;
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true, onEvent: (e) => events.push(e) });
     expect(res.reply).toBe('finale');
-    expect(events).toEqual([
+    expect(events.filter((e) => (e as { tipo: string }).tipo === 'chiamata')).toHaveLength(3);
+    expect(events.filter((e) => (e as { tipo: string }).tipo !== 'chiamata')).toEqual([
       { tipo: 'passo', strumento: 'tinn_storia_capitolo', parametri: { CAPITOLO: 10565 } },
       { tipo: 'testo', delta: 'bozza' },
       { tipo: 'ricomincia' },

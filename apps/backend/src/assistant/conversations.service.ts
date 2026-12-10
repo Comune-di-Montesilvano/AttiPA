@@ -87,6 +87,7 @@ const message = (m: ConversationMessageRow): ConversationMessage => ({
   contenuto: m.contenuto,
   steps: m.steps ?? [],
   modifiche: m.modifiche ?? [],
+  uso: m.uso ?? [],
   creato: m.creato.toISOString(),
 });
 
