@@ -27,7 +27,9 @@ import type {
   CatalogResponse,
   ConversationDetail,
   ConversationDocumentInfo,
+  AssistantRun,
   AssistantStreamEvent,
+  QueuedMessage,
   ConversationMessage,
   ConversationSummary,
   Intervista,
@@ -111,36 +113,32 @@ export const updateConversation = (id: string, p: { titolo?: string; fissata?: b
   request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
 export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
 export const interruptConversation = (id: string) => request<void>(`${conv(id)}/interrompi`, { method: 'POST' });
-/**
- * Messaggio con risposta in streaming (SSE su POST): `onEvent` riceve passi, testo, «ricomincia»; restituisce il
- * messaggio salvato. Errori prima dello stream (409…) come `request`; evento `errore` → Error.
- */
-export async function sendMessageStream(id: string, testo: string, onEvent: (e: AssistantStreamEvent) => void): Promise<ConversationMessage> {
+/** POST/GET con risposta SSE: errori prima dello stream (401, 404, 409…) come `request`. */
+async function openStream(path: string, init: RequestInit): Promise<ReadableStreamDefaultReader<Uint8Array>> {
   const session = loadSession(localStorage);
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
   if (session) headers.set('Authorization', `Bearer ${session.token}`);
-  const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${conv(id)}/messaggi/stream`, { method: 'POST', headers, body: JSON.stringify({ testo }) });
+  const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${path}`, { ...init, headers });
   if (res.status === 401 && session) {
     clearSession(localStorage);
     window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
   if (!res.body) throw new Error('Risposta vuota');
-  const reader = res.body.getReader();
+  return res.body.getReader();
+}
+
+/** Legge eventi SSE fino alla chiusura; i commenti (`: ping`) si ignorano. Un blocco finale senza riga vuota è troncato. */
+async function readEvents(reader: ReadableStreamDefaultReader<Uint8Array>, onEvent: (e: AssistantStreamEvent) => void): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = '';
-  let done: ConversationMessage | null = null;
   const handle = (block: string) => {
     const data = block
       .split('\n')
       .filter((l) => l.startsWith('data:'))
       .map((l) => l.slice(5).trim())
       .join('');
-    if (!data) return;
-    const e = JSON.parse(data) as AssistantStreamEvent;
-    if (e.tipo === 'fine') done = e.messaggio;
-    else if (e.tipo === 'errore') throw new Error(e.messaggio);
-    else onEvent(e);
+    if (data) onEvent(JSON.parse(data) as AssistantStreamEvent);
   };
   for (;;) {
     const { value, done: end } = await reader.read();
@@ -153,10 +151,39 @@ export async function sendMessageStream(id: string, testo: string, onEvent: (e: 
     }
     if (end) break;
   }
-  // Un blocco finale senza riga vuota è uno stream troncato: si ignora (→ «Risposta interrotta»).
+}
+
+/**
+ * Messaggio con risposta in streaming (SSE su POST): `onEvent` riceve passi, testo, «ricomincia»; restituisce il
+ * messaggio salvato. Errori prima dello stream (409…) come `request`; evento `errore` → Error.
+ */
+export async function sendMessageStream(id: string, testo: string, onEvent: (e: AssistantStreamEvent) => void): Promise<ConversationMessage> {
+  const reader = await openStream(`${conv(id)}/messaggi/stream`, { method: 'POST', body: JSON.stringify({ testo }) });
+  let done: ConversationMessage | null = null;
+  await readEvents(reader, (e) => {
+    if (e.tipo === 'fine') done = e.messaggio;
+    else if (e.tipo === 'errore') throw new Error(e.messaggio);
+    else onEvent(e);
+  });
   if (!done) throw new Error('Risposta interrotta');
   return done;
 }
+
+/**
+ * Canale live della conversazione: coda, giro in corso, i suoi eventi e quelli dei giri successivi (anche `fine` ed
+ * `errore`, che qui non chiudono). Termina quando il server chiude o `signal` interrompe.
+ */
+export async function followConversation(id: string, onEvent: (e: AssistantStreamEvent) => void, signal: AbortSignal): Promise<void> {
+  await readEvents(await openStream(`${conv(id)}/live`, { signal }), onEvent);
+}
+
+/** Messaggio in coda sul server: parte appena il modello è libero. */
+export const enqueueMessage = (id: string, testo: string) => request<QueuedMessage>(`${conv(id)}/coda`, { method: 'POST', body: JSON.stringify({ testo }) });
+export const dequeueMessage = (id: string, itemId: string) => request<void>(`${conv(id)}/coda/${itemId}`, { method: 'DELETE' });
+/** Interrompe la risposta in corso e manda la coda (o la manda subito se il modello è libero). */
+export const sendQueueNow = (id: string) => request<void>(`${conv(id)}/coda/invia-subito`, { method: 'POST' });
+/** Giro dell'assistente con il ragionamento completo. */
+export const getRun = (id: string, giroId: string) => request<AssistantRun>(`${conv(id)}/giri/${giroId}`);
 
 /** Passo in corso, leggibile: «strumento: PARAM=valore, …», al più 120 caratteri. */
 export function stepText(e: { strumento: string; parametri: Record<string, unknown> }): string {

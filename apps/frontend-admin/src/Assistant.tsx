@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionIcon, Alert, Button, Grid, Group, Loader, Paper, Stack, Text, Textarea, Title, UnstyledButton } from '@mantine/core';
-import type { ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, TipoConversazione } from '@attipa/shared-types';
+import type { AssistantStreamEvent, ConversationDetail, ConversationMessage, ConversationSummary, LlmStatus, QueuedMessage, RunSummary, TipoConversazione } from '@attipa/shared-types';
 import {
   ApiError,
   addDocument,
@@ -10,33 +10,68 @@ import {
   createChat,
   createConversation,
   deleteConversation,
+  dequeueMessage,
   downloadDocument,
   downloadMessageRtf,
+  enqueueMessage,
   errorText,
+  followConversation,
+  formatDateTime,
   getConversation,
   getLlmStatus,
+  getRun,
   listConversations,
   removeDocument,
   replaceDocument,
   interruptConversation,
-  sendMessageStream,
+  sendQueueNow,
   undoDocument,
   updateConversation,
 } from './api';
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { applyEvent, currentLine, looksLooping, startRun, type LiveRun } from './live-run';
+import { applyEvent, fromRun, looksLooping, openCallLabel, pendingQuestion, timeline, type LiveRun } from './live-run';
 import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, num, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
 
-const BUSY_409 = "L'assistente sta già rispondendo in questa conversazione: attendi la risposta.";
 
 const bubble = (ruolo: ConversationMessage['ruolo']) =>
   ({ background: ruolo === 'user' ? '#eef3fb' : '#f6f6f6', borderRadius: 8, padding: '0.5rem 0.75rem', margin: '0.5rem 0' }) as const;
 
-function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDownload: boolean; onDownload: () => void }) {
+/** Dettaglio di un giro (chiamate e ragionamento completi), caricato dal server quando si apre. */
+function RunLazy({ convId, giroId, summary }: { convId: string; giroId: string; summary: string }) {
+  const [run, setRun] = useState<LiveRun | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <details
+      style={{ marginTop: '0.25rem', fontSize: '0.8rem', color: '#666' }}
+      onToggle={(e) => {
+        if (!e.currentTarget.open || run) return;
+        getRun(convId, giroId)
+          .then((g) => setRun(fromRun(g, Date.now())))
+          .catch((x: unknown) => setErr(errorText(x)));
+      }}
+    >
+      <summary>{summary}</summary>
+      {err ? <Text c="red" size="xs">{err}</Text> : run ? <RunDetail run={run} now={0} running={false} /> : <Loader size="xs" />}
+    </details>
+  );
+}
+
+/** Giro finito in errore: resta nella conversazione con il motivo e il suo dettaglio. */
+function FailedRun({ convId, g }: { convId: string; g: RunSummary }) {
+  return (
+    <div style={{ ...bubble('assistant'), background: '#fff4e6' }}>
+      <strong>Risposta non riuscita</strong> ({formatDateTime(g.inizio)}){g.errore ? `: ${g.errore}` : ''}
+      <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.85rem', color: '#555' }}>Domanda: {g.domanda}</div>
+      <RunLazy convId={convId} giroId={g.id} summary="Dettaglio del giro" />
+    </div>
+  );
+}
+
+function Message({ m, convId, canDownload, onDownload }: { m: ConversationMessage; convId: string; canDownload: boolean; onDownload: () => void }) {
   return (
     <div style={bubble(m.ruolo)}>
       <strong>{m.ruolo === 'user' ? 'Tu' : 'Assistente'}</strong>
@@ -63,7 +98,9 @@ function Message({ m, canDownload, onDownload }: { m: ConversationMessage; canDo
           ))}
         </details>
       )}
-      {m.uso.length > 0 && (
+      {m.giroId ? (
+        <RunLazy convId={convId} giroId={m.giroId} summary={m.uso.length ? `Modello: ${usoSummary(m.uso)}` : 'Dettaglio del giro'} />
+      ) : m.uso.length > 0 && (
         <details style={{ marginTop: '0.25rem', fontSize: '0.8rem', color: '#666' }}>
           <summary>Modello: {usoSummary(m.uso)}</summary>
           <ol>
@@ -96,7 +133,7 @@ function RunDetail({ run, now, running }: { run: LiveRun; now: number; running: 
           <li key={i}>
             <details open={inCorso}>
               <summary>
-                {c.info ? `Modello: ${callLine(c.info)}` : `In corso: ${currentLine(run, now)}`}
+                {c.info ? `Modello: ${callLine(c.info)}` : openCallLabel(run, now, running)}
                 {c.ragionamento && ` · ragionamento ${num(c.ragionamento.length)} caratteri`}
               </summary>
               {inCorso && looping && (
@@ -131,20 +168,19 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [interview, setInterview] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  // Risposta in corso: passi, testo, chiamate al modello e ragionamento man mano che arrivano (solo a video).
-  const [live, setLive] = useState<LiveRun>(() => startRun(Date.now()));
-  const liveRef = useRef(live);
-  // Dettaglio dell'ultima risposta finita, per conversazione: resta finché non se ne manda un'altra.
-  const [lastRun, setLastRun] = useState<{ convId: string; run: LiveRun } | null>(null);
+  // Giro in corso della conversazione a video, dal canale live del server (null = modello libero).
+  const [live, setLive] = useState<LiveRun | null>(null);
+  const liveRef = useRef<LiveRun | null>(null);
+  // Messaggi in coda sul server.
+  const [queue, setQueue] = useState<QueuedMessage[]>([]);
+  const running = live !== null;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!busy) return;
+    if (!running) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [busy]);
+  }, [running]);
   const [stopping, setStopping] = useState(false);
-  // Conversazione che sta ricevendo la risposta e quella a video: si può cambiare conversazione nel frattempo.
-  const [liveId, setLiveId] = useState<string | null>(null);
   const shown = useRef<string | null>(null);
   shown.current = detail?.id ?? null;
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +201,60 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
         }),
     [mode],
   );
+
+  // Canale live: coda, giro in corso (anche partito da un'altra scheda o dalla coda a pagina chiusa), fine ed errori.
+  // Si ricollega da solo; all'apertura la conversazione si ricarica (può essere cambiata mentre si era scollegati).
+  const convId = detail?.id ?? null;
+  useEffect(() => {
+    if (!convId) return;
+    const stop = new AbortController();
+    const set = (r: LiveRun | null) => {
+      liveRef.current = r;
+      setLive(r);
+    };
+    setQueue([]);
+    const refresh = () =>
+      getConversation(convId)
+        .then((d) => {
+          if (shown.current === convId) setDetail(d);
+        })
+        .catch(() => undefined);
+    const onEvent = (e: AssistantStreamEvent) => {
+      if (e.tipo === 'coda') setQueue(e.coda);
+      else if (e.tipo === 'giro') set(fromRun(e.giro, Date.now()));
+      else if (e.tipo === 'fine' || e.tipo === 'errore') {
+        set(null);
+        setStopping(false);
+        if (e.tipo === 'errore') setError(e.messaggio);
+        void refresh();
+        void reloadList();
+      } else if (liveRef.current) set(applyEvent(liveRef.current, e, Date.now()));
+    };
+    void (async () => {
+      while (!stop.signal.aborted) {
+        set(null);
+        let first = true;
+        try {
+          await followConversation(
+            convId,
+            (e) => {
+              onEvent(e);
+              if (first) {
+                first = false;
+                void refresh();
+              }
+            },
+            stop.signal,
+          );
+        } catch (e) {
+          // Conversazione cancellata o sessione scaduta: niente da seguire.
+          if (e instanceof ApiError && (e.status === 401 || e.status === 404)) return;
+        }
+        if (!stop.signal.aborted) await new Promise((r) => setTimeout(r, 2000));
+      }
+    })();
+    return () => stop.abort();
+  }, [convId, reloadList]);
 
   const wanted = params.get('c');
   useEffect(() => {
@@ -190,7 +280,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: 'smooth' });
-  }, [detail?.messaggi.length, busy]);
+  }, [detail?.messaggi.length, running]);
 
   async function open(id: string) {
     setError(null);
@@ -294,47 +384,28 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const text = input.trim();
-    if (!text || busy || (!detail && mode !== 'chat')) return;
+    if (!text || (!detail && mode !== 'chat')) return;
     setInput('');
-    setBusy(true);
     setError(null);
-    let current: ConversationDetail;
+    // Sempre in coda sul server: parte subito se il modello è libero, altrimenti alla fine del giro in corso.
+    // Risposta e avanzamento arrivano dal canale live.
     try {
-      current = await ensureChat();
+      const c = await ensureChat();
+      await enqueueMessage(c.id, text);
     } catch (err) {
       setError(errorText(err));
       setInput(text);
-      setBusy(false);
-      return;
     }
-    const pending: ConversationMessage = { id: 'pending', ruolo: 'user', contenuto: text, steps: [], modifiche: [], uso: [], giroId: null, creato: new Date().toISOString() };
-    setDetail({ ...current, messaggi: [...current.messaggi, pending] });
-    try {
-      liveRef.current = startRun(Date.now());
-      setLive(liveRef.current);
-      setLastRun(null);
-      setLiveId(current.id);
-      await sendMessageStream(current.id, text, (ev) => {
-        liveRef.current = applyEvent(liveRef.current, ev, Date.now());
-        setLive(liveRef.current);
-      });
-    } catch (err) {
-      setError(err instanceof ApiError && err.status === 409 ? BUSY_409 : errorText(err));
-      setInput(text);
-    } finally {
-      try {
-        const fresh = await getConversation(current.id);
-        // Solo se è ancora quella a video: nel frattempo l'operatore può averne aperta un'altra.
-        if (shown.current === current.id) setDetail(fresh);
-        await reloadList();
-      } catch {
-        // resta la vista corrente
-      }
-      setLastRun({ convId: current.id, run: liveRef.current });
-      setLiveId(null);
+  };
+
+  const interrupt = () => {
+    if (!detail) return;
+    setStopping(true);
+    interruptConversation(detail.id).catch((err: unknown) => {
       setStopping(false);
-      setBusy(false);
-    }
+      // 409: la risposta sta finendo o non è ancora partita; arriva comunque.
+      if (!(err instanceof ApiError && err.status === 409)) setError(errorText(err));
+    });
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -461,7 +532,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
               <Group justify="space-between">
                 <Title order={3}>{detail?.titolo ?? 'Nuova conversazione'}</Title>
                 {detail?.tipo === 'chat' && (
-                  <Button size="xs" variant="light" disabled={busy} onClick={() => setConverting(true)}>
+                  <Button size="xs" variant="light" disabled={busy || running} onClick={() => setConverting(true)}>
                     Trasforma in atto
                   </Button>
                 )}
@@ -470,18 +541,29 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                 <DocumentiBar
                   documenti={detail.documenti}
                   azione={detail.intervista?.azione ?? 'parere'}
-                  busy={busy}
+                  busy={busy || running}
                   actions={actions}
                   chat={detail.tipo === 'chat'}
                 />
               )}
               <Paper p={0}>
-                {detail?.messaggi.map((m) => (
-                  <Message key={m.id} m={m} canDownload={replyDownload} onDownload={() => void run(() => downloadMessageRtf(detail.id, m.id))} />
-                ))}
+                {detail &&
+                  timeline(detail.messaggi, detail.giriFalliti).map((x) =>
+                    'm' in x ? (
+                      <Message key={x.m.id} m={x.m} convId={detail.id} canDownload={replyDownload} onDownload={() => void run(() => downloadMessageRtf(detail.id, x.m.id))} />
+                    ) : (
+                      <FailedRun key={x.g.id} convId={detail.id} g={x.g} />
+                    ),
+                  )}
               </Paper>
-              {busy && liveId === (detail?.id ?? null) && (
+              {live && (
                 <div aria-live="polite">
+                  {pendingQuestion(live, detail?.messaggi ?? []) && (
+                    <div style={bubble('user')}>
+                      <strong>Tu</strong>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{live.domanda}</div>
+                    </div>
+                  )}
                   {live.passi.length > 0 && (
                     <ul style={{ margin: 0, paddingLeft: '1.25rem', opacity: 0.7, fontSize: '0.875rem' }}>
                       {live.passi.map((p, i) => (
@@ -491,32 +573,45 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   )}
                   <RunDetail run={live} now={now} running />
                   {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
-                  {/* Solo con la conversazione già creata (nuova chat: id ancora assente). */}
-                  {liveId && (
-                    <Button
-                      size="compact-sm"
-                      variant="light"
-                      color="red"
-                      loading={stopping}
-                      onClick={() => {
-                        setStopping(true);
-                        interruptConversation(liveId).catch((err: unknown) => {
-                          setStopping(false);
-                          // 409: la risposta sta finendo o non è ancora partita; arriva comunque.
-                          if (!(err instanceof ApiError && err.status === 409)) setError(errorText(err));
-                        });
-                      }}
-                    >
-                      Interrompi
-                    </Button>
-                  )}
                 </div>
               )}
-              {!busy && lastRun && lastRun.convId === detail?.id && (
-                <details style={{ fontSize: '0.8rem', color: '#555' }}>
-                  <summary>Dettaglio dell&apos;ultima risposta (ragionamento solo a video, non salvato)</summary>
-                  <RunDetail run={lastRun.run} now={now} running={false} />
-                </details>
+              {detail && (running || queue.length > 0) && (
+                <Paper withBorder p="xs">
+                  {queue.length > 0 && (
+                    <>
+                      <Text size="sm" fw={600}>
+                        In coda ({queue.length}): {running ? 'partono insieme alla fine della risposta in corso' : 'in attesa di essere inviati'}
+                      </Text>
+                      {queue.map((q) => (
+                        <Group key={q.id} justify="space-between" wrap="nowrap" gap="xs">
+                          <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                            {q.testo}
+                          </Text>
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            aria-label="Togli dalla coda"
+                            onClick={() => void dequeueMessage(detail.id, q.id).catch((err: unknown) => setError(errorText(err)))}
+                          >
+                            ✕
+                          </ActionIcon>
+                        </Group>
+                      ))}
+                    </>
+                  )}
+                  <Group mt={4}>
+                    {queue.length > 0 && (
+                      <Button size="compact-sm" onClick={() => void sendQueueNow(detail.id).catch((err: unknown) => setError(errorText(err)))}>
+                        {running ? 'Interrompi e invia subito' : 'Invia ora'}
+                      </Button>
+                    )}
+                    {running && (
+                      <Button size="compact-sm" variant="light" color="red" loading={stopping} onClick={interrupt}>
+                        Interrompi
+                      </Button>
+                    )}
+                  </Group>
+                </Paper>
               )}
               <div ref={end} />
               <form onSubmit={(e) => void send(e)} style={{ display: 'grid', gap: '0.5rem' }}>
@@ -528,16 +623,19 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   value={input}
                   onChange={(e) => setInput(e.currentTarget.value)}
                   onKeyDown={onKey}
-                  placeholder="Scrivi all'assistente (Invio per inviare, Maiusc+Invio per andare a capo)"
-                  disabled={busy}
+                  placeholder={
+                    running
+                      ? "L'assistente sta rispondendo: il messaggio va in coda (Invio per accodare)"
+                      : "Scrivi all'assistente (Invio per inviare, Maiusc+Invio per andare a capo)"
+                  }
                 />
                 <Group>
-                  <Button type="submit" disabled={busy || !input.trim()}>
-                    Invia
+                  <Button type="submit" disabled={!input.trim()}>
+                    {running ? 'Metti in coda' : 'Invia'}
                   </Button>
                   {mode === 'chat' && (
                     <>
-                      <Button variant="default" disabled={busy} onClick={() => attachInput.current?.click()}>
+                      <Button variant="default" disabled={busy || running} onClick={() => attachInput.current?.click()}>
                         Allega
                       </Button>
                       <input

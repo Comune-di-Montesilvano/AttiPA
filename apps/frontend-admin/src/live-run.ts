@@ -1,4 +1,4 @@
-import type { AssistantStreamEvent, LlmCallInfo } from '@attipa/shared-types';
+import type { AssistantRun, AssistantStreamEvent, ConversationMessage, RunCall, RunSummary } from '@attipa/shared-types';
 import { stepText } from './api';
 import { num, seconds } from './conversation-format';
 
@@ -6,13 +6,11 @@ import { num, seconds } from './conversation-format';
 export type Fase = 'attesa' | 'ragiona' | 'scrive' | 'strumenti';
 
 /** Una chiamata al modello con il suo ragionamento; `info` null = chiamata in corso. */
-export interface LiveCall {
-  info: LlmCallInfo | null;
-  ragionamento: string;
-}
+export type LiveCall = RunCall;
 
-/** Risposta in corso: solo a video, il ragionamento non è salvato. */
+/** Giro come lo mostra la pagina: lo stato salvato sul server più fase, tempo e token stimati della chiamata in corso. */
 export interface LiveRun {
+  domanda: string;
   passi: string[];
   testo: string;
   /** L'ultima è sempre quella in corso. */
@@ -24,7 +22,7 @@ export interface LiveRun {
   fase: Fase;
 }
 
-export const startRun = (now: number): LiveRun => ({ passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, fase: 'attesa' });
+export const startRun = (now: number, domanda = ''): LiveRun => ({ domanda, passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, fase: 'attesa' });
 
 const withCurrent = (r: LiveRun, f: (c: LiveCall) => LiveCall): LiveCall[] => [...r.chiamate.slice(0, -1), f(r.chiamate[r.chiamate.length - 1]!)];
 
@@ -78,4 +76,37 @@ export function looksLooping(text: string): boolean {
     seen.set(s, n);
   }
   return false;
+}
+
+/** Giro dal server (all'apertura del canale live o dal dettaglio) → pagina; i tempi ripartono da `now`. */
+export function fromRun(g: AssistantRun, now: number): LiveRun {
+  const last = g.chiamate[g.chiamate.length - 1];
+  const inCorso = g.stato === 'in_corso';
+  return {
+    domanda: g.domanda,
+    passi: g.passi.map(stepText),
+    testo: g.testo,
+    chiamate: inCorso && (!last || last.info) ? [...g.chiamate, { info: null, ragionamento: '' }] : g.chiamate,
+    inizio: now,
+    pezzi: 0,
+    fase: inCorso && last && !last.info && last.ragionamento ? 'ragiona' : inCorso && g.testo ? 'scrive' : 'attesa',
+  };
+}
+
+/** Messaggi e giri non riusciti nell'ordine in cui sono avvenuti. */
+export function timeline(messaggi: ConversationMessage[], falliti: RunSummary[]): ({ m: ConversationMessage } | { g: RunSummary })[] {
+  const items = [...messaggi.map((m) => ({ t: m.creato, x: { m } })), ...falliti.map((g) => ({ t: g.inizio, x: { g } }))];
+  return items.sort((a, b) => a.t.localeCompare(b.t)).map((i) => i.x);
+}
+
+/** Domanda del giro in corso da mostrare, se la conversazione caricata non la contiene già. */
+export function pendingQuestion(run: LiveRun | null, messaggi: ConversationMessage[]): string | null {
+  if (!run?.domanda) return null;
+  const last = messaggi[messaggi.length - 1];
+  return last?.ruolo === 'user' && last.contenuto === run.domanda ? null : run.domanda;
+}
+
+/** Chiamata senza statistiche del modello: dal vivo se il giro è in corso, altrimenti troncata (es. Interrompi). */
+export function openCallLabel(run: LiveRun, now: number, running: boolean): string {
+  return running ? `In corso: ${currentLine(run, now)}` : 'Chiamata interrotta prima della fine';
 }
