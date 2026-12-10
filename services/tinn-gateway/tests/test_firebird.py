@@ -160,3 +160,101 @@ def test_storia_capitolo_anni_recenti_prima(capitoli_db):
     res = db.run('storia_capitolo', {'CAPITOLO': '100', 'ARTICOLO': '0', 'DAL': '2025'})
     anni = [r[res['columns'].index('ANNO')] for r in res['rows']]
     assert anni == sorted(anni, reverse=True) and anni[-1] == 2025
+
+
+def copy_queries(*names):
+    import shutil
+    for name in names:
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'queries', f'{name}.sql')
+        shutil.copy(src, os.path.join(db.QUERIES_DIR, f'{name}.sql'))
+
+
+def rows(name, **params):
+    res = db.run(name, {k: str(v) for k, v in params.items()})
+    return [dict(zip(res['columns'], r)) for r in res['rows']]
+
+
+@pytest.fixture
+def spesa_db(tinn_db):
+    """Impegni, liquidazioni, mandati e fatture fittizi (schema minimo di Tinn)."""
+    from firebird.driver import connect
+
+    copy_queries('impegni_capitolo', 'impegni_cig', 'fatture_fornitore', 'liquidazioni_capitolo')
+    with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
+        for ddl in [
+            'CREATE TABLE GFIMDEN1 (ESERCIZIO INTEGER, ANNO INTEGER, ANNO_CREA INTEGER, SIGLA INTEGER, NUMERAZIONE INTEGER,'
+            ' PROGRESSIVO INTEGER, CAPITOLO INTEGER, ARTICOLO INTEGER, CREDITORE INTEGER, IMPORTO DOUBLE PRECISION,'
+            ' V_VAR_P DOUBLE PRECISION, V_VAR_N DOUBLE PRECISION, ANNULLATO CHAR(1), CODICE_CIG CHAR(10), CODICE_CUP CHAR(15),'
+            ' N_DELIBERA INTEGER, D_DELIBERA TIMESTAMP, N_DELIBERA_OC INTEGER, D_DELIBERA_OC TIMESTAMP, DESCRIZIONE VARCHAR(250))',
+            'CREATE TABLE GFLIQUN1 (ESERCIZIO INTEGER, ANNO_CREA INTEGER, SIGLA INTEGER, NUMERAZIONE INTEGER, PROGRESSIVO INTEGER,'
+            ' IM_ESERCIZIO INTEGER, IM_ANNO_CREA INTEGER, IM_SIGLA INTEGER, IM_NUMERAZIONE INTEGER, IM_PROGRESSIVO INTEGER,'
+            ' FA_ESERCIZIO INTEGER, FA_NUMERO INTEGER, CREDITORE INTEGER, IMPORTO DOUBLE PRECISION, ANNULLATO CHAR(1),'
+            ' N_DELIBERA INTEGER, D_DELIBERA TIMESTAMP, D_INSERIMENTO TIMESTAMP, DESCRIZIONE VARCHAR(250))',
+            'CREATE TABLE GFMATEN1 (ESERCIZIO INTEGER, PROGRESSIVO INTEGER, STATO_MAND CHAR(1), D_EMISSIONE TIMESTAMP)',
+            'CREATE TABLE GFMARIN1 (ESERCIZIO INTEGER, PROGRESSIVO INTEGER, LI_ANNO_CREA INTEGER, LI_SIGLA INTEGER,'
+            ' LI_NUMERAZIONE INTEGER, LI_PROGRESSIVO INTEGER, IMPORTO DOUBLE PRECISION)',
+            'CREATE TABLE GFPNCGN1 (ESERCIZIO INTEGER, NUMERO INTEGER, NUMERO_DOCUMENTO VARCHAR(30), DOC_DATA TIMESTAMP,'
+            ' ANAGRAFICA INTEGER, TOTALE_DOCUMENTO DOUBLE PRECISION, PCC_TIPO_DOCUMENTO CHAR(4), CODICE_CIG CHAR(10))',
+            'CREATE TABLE GFRIPNC (FA_ESERCIZIO INTEGER, FA_NUMERO INTEGER, IMPORTO DOUBLE PRECISION)',
+            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80))',
+        ]:
+            con.execute_immediate(ddl)
+        con.commit()
+        cur = con.cursor()
+        imp = 'INSERT INTO GFIMDEN1 VALUES (?, ?, ?, 1, ?, 1, 100, 0, 7, ?, ?, ?, ?, ?, NULL, 12, ?, 345, ?, ?)'
+        d = '2026-03-02 00:00:00'
+        # Competenza con variazioni (1000 + 50 - 20), ANNULLATO NULL: resta.
+        cur.execute(imp, (2026, 2026, 2026, 10, 1000, 50, 20, 'N', 'CIG0000001', d, d, 'CANONE TELEFONIA'))
+        # Residuo 2025 riportato nel 2026 (importo già al netto del liquidato 2025).
+        cur.execute(imp, (2026, 2025, 2025, 20, 300, 0, 0, 'N', 'CIG0000002', d, d, 'RESIDUO CANONE'))
+        # Pluriennale 2027 e impegno annullato.
+        cur.execute(imp, (2026, 2027, 2026, 11, 500, 0, 0, 'N', 'CIG0000001', d, d, 'CANONE 2027'))
+        cur.execute(imp, (2026, 2026, 2026, 12, 999, 0, 0, 'A', 'CIG0000001', d, d, 'ANNULLATO'))
+        liq = 'INSERT INTO GFLIQUN1 VALUES (2026, 2026, 1, ?, 1, 2026, ?, 1, ?, 1, 2026, ?, 7, ?, ?, 88, ?, ?, ?)'
+        cur.execute(liq, (1, 2026, 10, 501, 400, 'N', d, '2026-04-01 00:00:00', 'FATTURA 1'))
+        cur.execute(liq, (2, 2026, 10, 502, 200, 'A', d, '2026-04-02 00:00:00', 'ANNULLATA'))
+        cur.execute(liq, (3, 2025, 20, 503, 100, 'N', d, '2026-04-03 00:00:00', 'RESIDUO'))
+        cur.execute("INSERT INTO GFMATEN1 VALUES (2026, 900, 'S', '2026-04-10 00:00:00')")
+        cur.execute("INSERT INTO GFMATEN1 VALUES (2026, 901, 'A', '2026-04-11 00:00:00')")
+        cur.execute('INSERT INTO GFMARIN1 VALUES (2026, 900, 2026, 1, 1, 1, 400)')
+        cur.execute('INSERT INTO GFMARIN1 VALUES (2026, 901, 2026, 1, 3, 1, 100)')
+        fat = 'INSERT INTO GFPNCGN1 VALUES (2026, ?, ?, ?, 7, ?, ?, NULL)'
+        cur.execute(fat, (501, 'A-1', '2026-03-20 00:00:00', 400, 'TD01'))
+        cur.execute(fat, (502, 'A-2', '2026-03-21 00:00:00', 200, 'TD01'))
+        cur.execute(fat, (503, 'A-3', '2026-03-22 00:00:00', 100, 'TD01'))
+        cur.execute(fat, (504, 'A-4', '2026-03-23 00:00:00', 50, 'TD04'))
+        cur.execute('INSERT INTO GFRIPNC VALUES (2026, 502, -50)')
+        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'TELEFONIA D''ITALIA SPA')")
+        # ANNULLATO NULL (il driver non accetta None su CHAR(1) come parametro): la riga deve restare.
+        cur.execute('UPDATE GFIMDEN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 10')
+        cur.execute('UPDATE GFLIQUN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 3')
+        con.commit()
+    return tinn_db
+
+
+def test_impegni_capitolo_residui_e_liquidato(spesa_db):
+    r = rows('impegni_capitolo', ESERCIZIO=2026, CAPITOLO=100, ARTICOLO=0)
+    got = [(x['TIPO'], x['IMPEGNO'], x['VALIDO'], x['LIQUIDATO'], x['DA_LIQUIDARE']) for x in r]
+    assert got == [('R', '2025/20/1', 300, 100, 200), ('C', '2026/10/1', 1030, 400, 630), ('P', '2026/11/1', 500, 0, 500)]
+    assert r[1]['CREDITORE'] == "TELEFONIA D'ITALIA SPA" and r[1]['CIG'] == 'CIG0000001'
+
+
+def test_impegni_cig(spesa_db):
+    r = rows('impegni_cig', CIG='cig0000001')
+    assert [(x['IMPEGNO'], x['CAP'], x['VALIDO'], x['LIQUIDATO'], x['DET_SETT'], x['DET_RG']) for x in r] == [
+        ('2026/10/1', '100/0', 1030, 400, 12, 345)]
+
+
+def test_fatture_fornitore_pagato(spesa_db):
+    r = {x['DOCUMENTO']: x for x in rows('fatture_fornitore', FORNITORE='%D\'ITALIA%', DAL=2026)}
+    assert list(r) == ['A-4', 'A-3', 'A-2', 'A-1']  # più recenti prima
+    assert (r['A-1']['LIQUIDATO'], r['A-1']['PAGATO'], r['A-1']['ULTIMO_MANDATO']) == (400, 400, '2026-04-10')
+    assert (r['A-2']['LIQUIDATO'], r['A-2']['PAGATO'], r['A-2']['NOTE_CREDITO']) == (None, None, -50)
+    assert (r['A-3']['LIQUIDATO'], r['A-3']['PAGATO']) == (100, None)  # mandato annullato
+    assert r['A-4']['TD'] == 'TD04'
+
+
+def test_liquidazioni_capitolo_pagato(spesa_db):
+    r = rows('liquidazioni_capitolo', CAPITOLO=100, ARTICOLO=0, DAL=2026, AL=2026)
+    got = [(x['LIQUIDAZIONE'], x['IMPEGNO'], x['IMPORTO'], x['PAGATO'], x['MANDATI'], x['DET_LIQ']) for x in r]
+    assert got == [('2026/3/1', '2025/20/1', 100, None, None, 88), ('2026/1/1', '2026/10/1', 400, 400, '900', 88)]

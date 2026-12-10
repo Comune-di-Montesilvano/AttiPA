@@ -100,6 +100,8 @@ def to_json(v):
         return float(Decimal(repr(v)).quantize(Decimal('0.01')))
     if isinstance(v, Decimal):
         return float(v)
+    if isinstance(v, datetime) and v.time() == datetime.min.time():
+        return v.date().isoformat()  # dialect 1: DATE è un timestamp
     if isinstance(v, (date, datetime)):
         return v.isoformat()
     return v
