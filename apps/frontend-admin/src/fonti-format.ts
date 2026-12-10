@@ -108,6 +108,15 @@ const periodo = (from: number | null, to: number | null): string => (from === nu
 export const versioneLabel = (v: Pick<FonteVersione, 'organ' | 'number' | 'actDate' | 'periodFrom' | 'periodTo'>): string =>
   `${v.organ} n. ${v.number} del ${itDate(v.actDate)}${periodo(v.periodFrom, v.periodTo)}`;
 
+/** Campo «sostituisce» della versione: per i regolamenti indica una modifica, citata con l'atto di approvazione. */
+export function replacesField(validity: FonteValidita): { label: string; description: string } | null {
+  if (validity === 'incarico') return null;
+  if (validity === 'continua') {
+    return { label: 'Modifica la versione', description: "vuoto = nuovo testo approvato; se valorizzato, la citazione riporta l'atto di approvazione e le modifiche" };
+  }
+  return { label: 'Aggiorna o sostituisce', description: "la citazione riporta l'atto di approvazione e gli aggiornamenti" };
+}
+
 const nullIfEmpty = (s: string): string | null => (s.trim() === '' ? null : s.trim());
 function intField(v: number | string, campo: string): number | null {
   const s = String(v).trim();

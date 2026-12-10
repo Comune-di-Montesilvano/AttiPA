@@ -55,6 +55,8 @@ export interface VersionRow {
   validTo: string | null;
   atUrl: string | null;
   documentVersionId: string | null;
+  /** Versione modificata da questa (nota di aggiornamento, modifica di PIAO o regolamento). */
+  replacesId?: string | null;
 }
 
 export interface ChecklistInput {
@@ -280,6 +282,25 @@ export function buildChecklist(input: ChecklistInput, d: string): { items: Check
   return { items: evaluateAll(input, d).map((e) => e.item), avvisi };
 }
 
+/** Dall'atto di approvazione alla versione vigente, seguendo «sostituisce» all'indietro (cicli interrotti). */
+function chainOf(v: VersionRow, all: VersionRow[]): VersionRow[] {
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const chain = [v];
+  const seen = new Set([v.id]);
+  for (let cur = v; cur.replacesId && !seen.has(cur.replacesId) && byId.has(cur.replacesId); ) {
+    cur = byId.get(cur.replacesId)!;
+    seen.add(cur.id);
+    chain.unshift(cur);
+  }
+  return chain;
+}
+
+/** «deliberazione della Giunta n. 1 del …, n. 2 del … e deliberazione del Consiglio n. 3 del …»: organo ripetuto solo se cambia. */
+function actList(acts: VersionRow[]): string {
+  const parts = acts.map((a, i) => `${i > 0 && acts[i - 1]!.organ === a.organ ? '' : `${a.organ} `}n. ${a.number} del ${itDate(a.actDate)}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} e ${parts.at(-1)}` : parts[0]!;
+}
+
 export function buildVigenti(input: ChecklistInput, d: string, area?: FonteArea): { fonti: FonteVigente[]; incarichi: IncaricoVigente[] } {
   if (!input.ente) return { fonti: [], incarichi: [] };
   const byCatalog = new Map(CATALOG.map((e) => [e.key, e]));
@@ -288,14 +309,16 @@ export function buildVigenti(input: ChecklistInput, d: string, area?: FonteArea)
     if (!version || (item.stato !== 'presente' && item.stato !== 'continuita')) continue;
     if (area && item.area !== area) continue;
     const template = byCatalog.get(item.key)?.citazione ?? `{atto} n. {numero} del {data} di approvazione di «${item.nome}»`;
-    const periodo = version.periodFrom ? (version.periodTo && version.periodTo !== version.periodFrom ? `${version.periodFrom}-${version.periodTo}` : String(version.periodFrom)) : '';
+    const [root, ...modifiche] = chainOf(version, input.versions);
+    const periodo = root.periodFrom ? (root.periodTo && root.periodTo !== root.periodFrom ? `${root.periodFrom}-${root.periodTo}` : String(root.periodFrom)) : '';
+    const base = fill(template, { atto: root.organ, numero: root.number, data: itDate(root.actDate), periodo, esercizio: root.periodFrom ? String(root.periodFrom) : '' });
     fonti.push({
       key: item.key,
       nome: item.nome,
       area: item.area,
       stato: item.stato,
       versione: toVigente(version),
-      citazione: fill(template, { atto: version.organ, numero: version.number, data: itDate(version.actDate), periodo, esercizio: version.periodFrom ? String(version.periodFrom) : '' }),
+      citazione: modifiche.length ? `${base.replace(/ e successive modificazioni$/, '')}, e successive modifiche approvate con ${actList(modifiche)}` : base,
       avvisi: item.avvisi,
     });
   }

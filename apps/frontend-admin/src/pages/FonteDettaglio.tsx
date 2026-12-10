@@ -6,7 +6,7 @@ import { createVersion, deleteSource, deleteVersion, errorText, getCatalogo, get
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert, useConfirm } from '../components';
 import { DocumentoFonte, TestoModal } from './TestoFonte';
-import { AREA_LABELS, VALIDITA_LABELS, emptyVersionForm, itDate, versionFormFrom, versionFormToDto, versioneLabel, type VersionForm } from '../fonti-format';
+import { AREA_LABELS, VALIDITA_LABELS, emptyVersionForm, itDate, replacesField, versionFormFrom, versionFormToDto, versioneLabel, type VersionForm } from '../fonti-format';
 
 const testoBadge = (v: FonteVersione) =>
   v.documentVersionStatus === 'published' ? (
@@ -297,6 +297,7 @@ function VersionModal(props: {
   const set = (p: Partial<VersionForm>) => setF((cur) => ({ ...cur, ...p }));
   const periodo = fonte.validity === 'periodo';
   const esercizio = fonte.validity === 'atto_annuale' || fonte.validity === 'atto';
+  const replaces = replacesField(fonte.validity);
 
   // Data di effetto proposta: esecutività se presente, altrimenti data dell'atto (atti immediatamente eseguibili).
   const proponi = (actDate: string, executiveDate: string) => {
@@ -367,9 +368,10 @@ function VersionModal(props: {
           <DateField label="In vigore dal" description="Proposta: esecutività o data dell'atto" value={f.validFrom} onChange={(v) => set({ validFrom: v })} required />
           <DateField label="In vigore fino al" description="vuoto = fino alla successiva" value={f.validTo} onChange={(v) => set({ validTo: v })} />
         </Group>
-        {(periodo || esercizio) && props.others.length > 0 && (
+        {replaces && props.others.length > 0 && (
           <Select
-            label="Aggiorna o sostituisce"
+            label={replaces.label}
+            description={replaces.description}
             placeholder="nessuna"
             clearable
             data={props.others.map((o) => ({ value: o.id, label: versioneLabel(o) }))}
