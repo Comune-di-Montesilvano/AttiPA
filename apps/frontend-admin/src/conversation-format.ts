@@ -115,8 +115,8 @@ export async function convertChat(
 }
 
 /** Interi con il punto delle migliaia anche a 4 cifre («2.100»: it-IT non raggruppa sotto 10.000). */
-const num = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-const seconds = (ms: number): string => {
+export const num = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+export const seconds = (ms: number): string => {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 };
