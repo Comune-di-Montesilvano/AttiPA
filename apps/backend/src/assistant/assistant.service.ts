@@ -179,11 +179,14 @@ export class AssistantService {
     if (!rows.length) throw new ConflictException(BUSY);
     // Approvazioni valide per questo giro: quelle date durante la risposta restano per il giro dopo.
     let approved: string[] = [];
+    // Domanda senza risposta (modello caduto, errore): tolta, l'interfaccia la rimette nel campo per il reinvio.
+    let unanswered: string | null = null;
     try {
       const repo = this.ds.getRepository(ConversationMessageRow);
       const last = await repo.findOne({ where: { conversazione: conv.id }, order: { ordine: 'DESC' } });
       const ordine = (last?.ordine ?? 0) + 1;
-      await repo.insert({ id: randomUUID(), conversazione: conv.id, ordine, ruolo: 'user', contenuto: text, creato: now });
+      unanswered = randomUUID();
+      await repo.insert({ id: unanswered, conversazione: conv.id, ordine, ruolo: 'user', contenuto: text, creato: now });
 
       const profile = await this.settings.profile();
       const open = await repo.find({ where: { conversazione: conv.id, ordine: MoreThan(conv.riassuntoFinoA) }, order: { ordine: 'ASC' } });
@@ -224,6 +227,7 @@ export class AssistantService {
         modifiche: out.modifiche,
       });
       await repo.save(reply);
+      unanswered = null;
       // Titolo in background: la risposta non aspetta una seconda generazione. Ritenta finché è quello provvisorio
       // (un primo invio fallito non lascia la chat senza nome).
       if (conv.tipo === 'chat' && conv.titolo === CHAT_TITLE_PLACEHOLDER) void this.nameChat(conv.id).catch(() => undefined);
@@ -239,6 +243,7 @@ export class AssistantService {
         creato: saved.creato.toISOString(),
       };
     } finally {
+      if (unanswered) await this.ds.getRepository(ConversationMessageRow).delete({ id: unanswered });
       // L'approvazione delle correzioni vale per un giro, anche se fallisce: per altre modifiche l'operatore
       // approva di nuovo.
       if (approved.length) await this.ds.getRepository(ConversationDocument).update({ id: In(approved) }, { revisioneApprovata: false });
