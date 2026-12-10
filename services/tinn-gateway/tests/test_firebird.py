@@ -258,3 +258,61 @@ def test_liquidazioni_capitolo_pagato(spesa_db):
     r = rows('liquidazioni_capitolo', CAPITOLO=100, ARTICOLO=0, DAL=2026, AL=2026)
     got = [(x['LIQUIDAZIONE'], x['IMPEGNO'], x['IMPORTO'], x['PAGATO'], x['MANDATI'], x['DET_LIQ']) for x in r]
     assert got == [('2026/3/1', '2025/20/1', 100, None, None, 88), ('2026/1/1', '2026/10/1', 400, 400, '900', 88)]
+
+
+@pytest.fixture
+def entrata_db(tinn_db):
+    """Accertamenti e reversali fittizi (schema minimo di Tinn)."""
+    from firebird.driver import connect
+
+    copy_queries('accertamenti_capitolo', 'reversali_capitolo')
+    with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
+        for ddl in [
+            'CREATE TABLE GFACDEN1 (ESERCIZIO INTEGER, ANNO INTEGER, ANNO_CREA INTEGER, SIGLA INTEGER, NUMERAZIONE INTEGER,'
+            ' PROGRESSIVO INTEGER, CAPITOLO INTEGER, ARTICOLO INTEGER, CREDITORE INTEGER, IMPORTO DOUBLE PRECISION,'
+            ' V_VAR_P DOUBLE PRECISION, V_VAR_N DOUBLE PRECISION, ANNULLATO CHAR(1), DESCRIZIONE VARCHAR(250))',
+            'CREATE TABLE GFRETEN1 (ESERCIZIO INTEGER, PROGRESSIVO INTEGER, STATO_REVERS CHAR(1), D_EMISSIONE TIMESTAMP)',
+            'CREATE TABLE GFRERIN1 (ESERCIZIO INTEGER, PROGRESSIVO INTEGER, ANNO INTEGER, CAPITOLO INTEGER, ARTICOLO INTEGER,'
+            ' AC_ANNO_CREA INTEGER, AC_SIGLA INTEGER, AC_NUMERAZIONE INTEGER, AC_PROGRESSIVO INTEGER, DEBITORE INTEGER,'
+            ' IMPORTO DOUBLE PRECISION, IMP_RISCOSSO DOUBLE PRECISION, DESCRIZIONE VARCHAR(250))',
+            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80))',
+        ]:
+            con.execute_immediate(ddl)
+        con.commit()
+        cur = con.cursor()
+        acc = 'INSERT INTO GFACDEN1 VALUES (2026, ?, ?, 1, ?, 1, 500, 0, 9, ?, ?, 0, ?, ?)'
+        cur.execute(acc, (2026, 2026, 30, 1000, 100, 'N', 'TASSA RIFIUTI 2026'))
+        cur.execute(acc, (2025, 2025, 40, 400, 0, 'N', 'TASSA RIFIUTI 2025'))
+        cur.execute(acc, (2026, 2026, 31, 999, 0, 'A', 'ANNULLATO'))
+        cur.execute("INSERT INTO GFRETEN1 VALUES (2026, 70, 'S', '2026-05-02 00:00:00')")
+        cur.execute("INSERT INTO GFRETEN1 VALUES (2026, 71, 'A', '2026-05-03 00:00:00')")
+        cur.execute("INSERT INTO GFRETEN1 VALUES (2026, 72, 'S', '2026-06-01 00:00:00')")
+        rev = 'INSERT INTO GFRERIN1 VALUES (2026, ?, ?, 500, 0, ?, 1, ?, 1, 9, ?, ?, ?)'
+        # IMP_RISCOSSO 0 su reversale emessa: conta IMPORTO.
+        cur.execute(rev, (70, 2026, 2026, 30, 250, 0, 'VERSAMENTO F24 TASSA RIFIUTI'))
+        cur.execute(rev, (71, 2026, 2026, 30, 600, 600, 'ANNULLATA'))
+        cur.execute(rev, (72, 2025, 2025, 40, 150, 150, 'PAGOPA ANNO PRECEDENTE'))
+        # Senza descrizione e con debitore assente: con TESTO «%» deve comparire.
+        cur.execute("INSERT INTO GFRETEN1 VALUES (2026, 73, 'S', '2026-04-01 00:00:00')")
+        cur.execute('INSERT INTO GFRERIN1 VALUES (2026, 73, 2026, 500, 0, 2026, 1, 30, 1, 0, 5, 5, NULL)')
+        cur.execute("INSERT INTO GFANCON1 VALUES (9, 'CONTRIBUENTI VARI')")
+        cur.execute('UPDATE GFACDEN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 40')
+        cur.execute('UPDATE GFRETEN1 SET STATO_REVERS = NULL WHERE PROGRESSIVO = 72')
+        con.commit()
+    return tinn_db
+
+
+def test_accertamenti_capitolo_incassato(entrata_db):
+    r = rows('accertamenti_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0)
+    got = [(x['TIPO'], x['ACCERTAMENTO'], x['VALIDO'], x['INCASSATO'], x['DA_INCASSARE']) for x in r]
+    assert got == [('R', '2025/40/1', 400, 150, 250), ('C', '2026/30/1', 1100, 255, 845)]
+    assert r[1]['DEBITORE'] == 'CONTRIBUENTI VARI'
+
+
+def test_reversali_capitolo_filtro(entrata_db):
+    tutte = rows('reversali_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0, TESTO='%')
+    assert [(x['DATA'], x['REVERSALE'], x['ANNO'], x['ACCERTAMENTO'], x['IMPORTO']) for x in tutte] == [
+        ('2026-06-01', 72, 2025, '2025/40/1', 150), ('2026-05-02', 70, 2026, '2026/30/1', 250),
+        ('2026-04-01', 73, 2026, '2026/30/1', 5)]
+    assert [x['REVERSALE'] for x in rows('reversali_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0, TESTO='%f24%')] == [70]
+    assert len(rows('reversali_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0, TESTO='%VARI%')) == 2
