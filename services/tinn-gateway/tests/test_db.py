@@ -48,6 +48,13 @@ def test_to_json():
     assert db.to_json('ABC   ') == 'ABC'
 
 
+def test_to_json_date_del_dialect_1():
+    """Nel dialect 1 DATE è un timestamp: a mezzanotte si restituisce solo la data."""
+    from datetime import datetime
+    assert db.to_json(datetime(2026, 4, 10)) == '2026-04-10'
+    assert db.to_json(datetime(2026, 4, 10, 9, 30)) == '2026-04-10T09:30:00'
+
+
 def test_cerca_capitoli_parametri():
     queries = {q['name']: q for q in db.list_queries()}
     params = {p['name']: p['type'] for p in queries['cerca_capitoli']['params']}

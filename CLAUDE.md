@@ -170,6 +170,20 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
 - Query nuove: file `.sql` con commento in testa (scopo, parametri, regole). Le regole di
   calcolo sul DB Tinn (assestato, impegnato, residui, PdC…) sono documentate nel `CLAUDE.md`
   di `tinn-contabilita`: riportarle qui quando una query le usa.
+- Query di spesa ed entrata (2026-12-10): `impegni_capitolo` (residui R / competenza C / pluriennale P, liquidato e
+  da liquidare), `impegni_cig`, `fatture_fornitore` (liquidato, pagato, note di credito), `liquidazioni_capitolo`
+  (determina di liquidazione e mandati: copre gli incentivi senza fissare il capitolo dell'ente), `accertamenti_capitolo`,
+  `reversali_capitolo` (filtro `TESTO` su descrizione o debitore). Regole: liquidato di un impegno = liquidazioni con
+  `IM_*` = chiave della riga (`IM_ESERCIZIO` = suo esercizio); pagato/incassato = `IMPORTO` di mandati/reversali non
+  annullati (`IMP_PAGATO`/`IMP_RISCOSSO` spesso vuoti o 0; dove valorizzato `IMP_RISCOSSO` = `IMPORTO`); annullamenti con
+  `COALESCE(x, '') <> 'A'`. Preimpegni non ancora: regole da verificare.
+  Chiave di impegni/accertamenti (`ESERCIZIO, ANNO_CREA, SIGLA, NUMERAZIONE, PROGRESSIVO`) unica (verificato 2026-12-10),
+  ma lo stesso numero si ripete su sigle diverse (~5.500 casi): etichetta `anno/numero/progressivo` + « sigla N » se ≠ 1.
+  Ordine per il taglio a 40 righe del backend: competenza, residui dal più recente, pluriennale; liste di reversali
+  e liquidazioni dalla più recente.
+- Date: nel dialect 1 `DATE` è un timestamp; `to_json` restituisce solo la data quando l'ora è mezzanotte.
+- Test delle query: `tests/test_firebird.py`, schema minimo fittizio per gruppo di query (fixture `capitoli_db`,
+  `spesa_db`, `entrata_db`). Nel driver un parametro `None` su CHAR(1) fallisce: NULL con un UPDATE dopo l'insert.
 - DB dialect 1, charset `NONE` con byte WIN1252, CHAR con spazi in coda: `app/db.py: to_json`
   decodifica cp1252, toglie gli spazi e arrotonda i double al centesimo.
 - Parametro più lungo della colonna confrontata → Firebird «string right truncation» → 400.

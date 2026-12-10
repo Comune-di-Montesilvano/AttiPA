@@ -1,0 +1,16 @@
+-- Incassi (righe di reversale non annullate) di un capitolo di entrata nell'esercizio, più recenti prima.
+-- Parametri: ESERCIZIO, CAPITOLO, ARTICOLO, TESTO = pattern LIKE su descrizione o debitore (% = tutte).
+-- ANNO = anno dell'accertamento (minore dell'esercizio = residuo). DESCRIZIONE riporta il canale (F24, pagoPA, c/c).
+-- Elenco spesso tagliato: non sommarlo, i totali sono in accertamenti_capitolo.
+SELECT CAST(T.D_EMISSIONE AS DATE) AS DATA, R.PROGRESSIVO AS REVERSALE, R.ANNO,
+       R.AC_ANNO_CREA || '/' || R.AC_NUMERAZIONE || '/' || R.AC_PROGRESSIVO
+         || CASE WHEN COALESCE(R.AC_SIGLA, 1) <> 1 THEN ' sigla ' || R.AC_SIGLA ELSE '' END AS ACCERTAMENTO,
+       ROUND(R.IMPORTO, 2) AS IMPORTO, TRIM(D.RAGIONE_SOC) AS DEBITORE,
+       SUBSTRING(TRIM(R.DESCRIZIONE) FROM 1 FOR 120) AS DESCRIZIONE
+FROM GFRERIN1 R
+JOIN GFRETEN1 T ON T.ESERCIZIO = R.ESERCIZIO AND T.PROGRESSIVO = R.PROGRESSIVO
+LEFT JOIN GFANCON1 D ON D.CODICE = R.DEBITORE
+WHERE R.ESERCIZIO = {ESERCIZIO} AND R.CAPITOLO = {CAPITOLO} AND R.ARTICOLO = {ARTICOLO}
+  AND COALESCE(T.STATO_REVERS, '') <> 'A'
+  AND (UPPER(COALESCE(R.DESCRIZIONE, '')) LIKE UPPER('{TESTO}') OR UPPER(COALESCE(D.RAGIONE_SOC, '')) LIKE UPPER('{TESTO}'))
+ORDER BY T.D_EMISSIONE DESC, R.PROGRESSIVO DESC
