@@ -41,6 +41,9 @@ export class RunsService implements OnApplicationBootstrap {
   private readonly current = new Map<string, AssistantRun>();
   private readonly listeners = new Map<string, Set<Listener>>();
 
+  /** Avvio di questo processo: i giri «in corso» iniziati prima sono di un processo caduto. */
+  private readonly bootedAt = new Date();
+
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
   /** Giri rimasti «in corso» da un processo caduto: non finiranno più. */
@@ -50,7 +53,7 @@ export class RunsService implements OnApplicationBootstrap {
       .createQueryBuilder()
       .update()
       .set({ stato: 'errore', errore: 'Backend riavviato durante la risposta', fine: () => 'now()' })
-      .where('stato = :s', { s: 'in_corso' })
+      .where('stato = :s AND inizio < :t', { s: 'in_corso', t: this.bootedAt })
       .execute();
   }
 
@@ -88,10 +91,13 @@ export class RunsService implements OnApplicationBootstrap {
     let timer: NodeJS.Timeout | null = null;
     // Cast: i tipi parziali di TypeORM non accettano Record<string, unknown> nei jsonb.
     const progress = (): QueryDeepPartialEntity<AssistantRunRow> => ({ passi: run.passi, testo: run.testo, chiamate: run.chiamate }) as QueryDeepPartialEntity<AssistantRunRow>;
-    const save = () => repo.update(id, progress());
+    // Salvataggi in fila: uno lento non può arrivare dopo quello finale e riscriverlo con dati vecchi.
+    let saving: Promise<unknown> = Promise.resolve();
     const flush = () => {
       timer = null;
-      save().catch((e: unknown) => this.logger.warn(`Salvataggio del giro non riuscito (${e instanceof Error ? e.name : 'errore'})`));
+      saving = saving
+        .then(() => repo.update(id, progress()))
+        .catch((e: unknown) => this.logger.warn(`Salvataggio del giro non riuscito (${e instanceof Error ? e.name : 'errore'})`));
     };
     return {
       id,
@@ -104,6 +110,7 @@ export class RunsService implements OnApplicationBootstrap {
       finish: async (stato, end) => {
         if (timer) clearTimeout(timer);
         timer = null;
+        await saving;
         if (this.current.get(convId)?.id === id) this.current.delete(convId);
         await repo.update(id, {
           ...progress(),

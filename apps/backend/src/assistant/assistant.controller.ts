@@ -55,18 +55,31 @@ export class AssistantController {
       if (!ready) pending.push(e);
       else if (!res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`);
     };
+    // Chiusura registrata subito: il client può andarsene mentre l'iscrizione legge il DB.
+    let closed = false;
+    let cleanup = () => undefined as void;
+    res.on('close', () => {
+      closed = true;
+      cleanup();
+    });
     // 404 prima degli header se la conversazione non è dell'operatore.
     const unsubscribe = await this.assistant.subscribe(req.user.username, id, write);
+    if (closed) {
+      unsubscribe();
+      return;
+    }
     res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     ready = true;
     for (const e of pending) write(e);
     // Commento periodico: i proxy non chiudono il canale inattivo.
-    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
-    res.on('close', () => {
+    const ping = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, 15_000);
+    cleanup = () => {
       clearInterval(ping);
       unsubscribe();
-    });
+    };
   }
 
   /** Ferma la risposta in corso: 204; nessuna in corso: 409; conversazione di altri: 404. */

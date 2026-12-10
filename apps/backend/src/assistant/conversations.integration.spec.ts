@@ -13,6 +13,8 @@ import { ConversationDocument } from '../entities/conversation-document.entity.j
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
 import { AssistantRunRow } from '../entities/assistant-run.entity.js';
 import { RunsService } from './runs.service.js';
+import { AssistantService } from './assistant.service.js';
+import { ConversationQueueRow } from '../entities/conversation-queue.entity.js';
 import { Conversation } from '../entities/conversation.entity.js';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { ConversationsService, fallbackTitle } from './conversations.service.js';
@@ -687,10 +689,78 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         expect(events.at(-1)).toMatchObject({ tipo: 'fine', messaggio: { contenuto: 'Fatto' } });
       });
 
+      it('dopo un invio diretto la coda parte senza liberare la conversazione: un invio subito dopo aspetta', async () => {
+        const c = await fixedChat();
+        const g = gate('Prima');
+        const h = gate('Seconda');
+        replies = [g.reply, h.reply];
+        const n = requests.length;
+        const first = send(c.id, 'A');
+        await started(n);
+        await enqueue(c.id, 'B');
+        g.open();
+        expect((await first).status).toBe(201);
+        expect((await send(c.id, 'D')).status).toBe(409);
+        h.open();
+        await until(async () => (await detail(c.id)).messaggi.length === 4);
+        expect((await detail(c.id)).messaggi.map((m) => m.contenuto)).toEqual(['A', 'Prima', 'B', 'Seconda']);
+      });
+
+      it('errore dopo aver salvato la risposta: il giro resta riuscito e la coda non rimanda il messaggio', async () => {
+        const c = await fixedChat();
+        const touch = vi.spyOn(app.get(ConversationsService), 'touch').mockRejectedValueOnce(new Error('DB giù'));
+        replies = [text('Fatto')];
+        await enqueue(c.id, 'A');
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        await new Promise((r) => setTimeout(r, 150));
+        touch.mockRestore();
+        const d = await detail(c.id);
+        expect(d.messaggi.map((m) => m.contenuto)).toEqual(['A', 'Fatto']);
+        expect(d.coda).toEqual([]);
+        expect(d.giriFalliti).toEqual([]);
+      });
+
+      it('modello caduto dopo una modifica al documento: la domanda resta e non torna in coda', async () => {
+        const c = await create();
+        await draft(c.id, 'scrivere');
+        replies = [call('documento_sostituisci', { n: 2, testo: 'Visto il bilancio' }), () => { throw new LlmError('Modello non raggiungibile'); }];
+        await enqueue(c.id, 'cambia il secondo paragrafo');
+        await until(async () => (await detail(c.id)).giriFalliti.length === 1);
+        const d = await detail(c.id);
+        expect(d.messaggi.map((m) => m.contenuto)).toEqual(['cambia il secondo paragrafo']);
+        expect(d.coda).toEqual([]);
+      });
+
+      it('invia subito con la coda vuota: il giro in corso non si interrompe', async () => {
+        const c = await fixedChat();
+        const g = gate('Prima');
+        replies = [g.reply];
+        const n = requests.length;
+        await enqueue(c.id, 'A');
+        await started(n);
+        expect((await anna(`/assistant/conversazioni/${c.id}/coda/invia-subito`, { method: 'POST' })).status).toBe(204);
+        g.open();
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        expect((await detail(c.id)).messaggi[1]!.contenuto).toBe('Prima');
+      });
+
+      it('riavvio con la conversazione rimasta occupata: la coda riparte', async () => {
+        const c = await fixedChat();
+        const ds = app.get(DataSource);
+        // Solo questa coda: il riavvio riprende tutte quelle rimaste (anche dei test precedenti).
+        await ds.query('DELETE FROM conversation_queue');
+        await ds.getRepository(ConversationQueueRow).insert({ id: randomUUID(), conversazione: c.id, testo: 'A' });
+        await ds.query('UPDATE conversations SET in_corso_dal = now() WHERE id = $1', [c.id]);
+        replies = [text('Ripartito')];
+        await app.get(AssistantService).onApplicationBootstrap();
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        expect((await detail(c.id)).coda).toEqual([]);
+      });
+
       it('backend riavviato: un giro rimasto in corso risulta in errore', async () => {
         const c = await fixedChat();
         const id = randomUUID();
-        await app.get(DataSource).getRepository(AssistantRunRow).insert({ id, conversazione: c.id, stato: 'in_corso', domanda: 'A' });
+        await app.get(DataSource).getRepository(AssistantRunRow).insert({ id, conversazione: c.id, stato: 'in_corso', domanda: 'A', inizio: new Date('2020-01-01') });
         await app.get(RunsService).onApplicationBootstrap();
         const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${id}`)).json()) as AssistantRun;
         expect(giro).toMatchObject({ stato: 'errore', errore: 'Backend riavviato durante la risposta' });
