@@ -179,7 +179,7 @@ def spesa_db(tinn_db):
     """Impegni, liquidazioni, mandati e fatture fittizi (schema minimo di Tinn)."""
     from firebird.driver import connect
 
-    copy_queries('impegni_capitolo', 'impegni_cig', 'fatture_fornitore', 'liquidazioni_capitolo')
+    copy_queries('impegni_capitolo', 'impegni_cig', 'fatture_fornitore', 'impegni_fornitore', 'liquidazioni_capitolo')
     with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
         for ddl in [
             'CREATE TABLE GFIMDEN1 (ESERCIZIO INTEGER, ANNO INTEGER, ANNO_CREA INTEGER, SIGLA INTEGER, NUMERAZIONE INTEGER,'
@@ -196,7 +196,7 @@ def spesa_db(tinn_db):
             'CREATE TABLE GFPNCGN1 (ESERCIZIO INTEGER, NUMERO INTEGER, NUMERO_DOCUMENTO VARCHAR(30), DOC_DATA TIMESTAMP,'
             ' ANAGRAFICA INTEGER, TOTALE_DOCUMENTO DOUBLE PRECISION, PCC_TIPO_DOCUMENTO CHAR(4), CODICE_CIG CHAR(10))',
             'CREATE TABLE GFRIPNC (FA_ESERCIZIO INTEGER, FA_NUMERO INTEGER, IMPORTO DOUBLE PRECISION)',
-            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80))',
+            'CREATE TABLE GFANCON1 (CODICE INTEGER, RAGIONE_SOC VARCHAR(80), PARTITA_IVA CHAR(11))',
         ]:
             con.execute_immediate(ddl)
         con.commit()
@@ -230,10 +230,12 @@ def spesa_db(tinn_db):
         cur.execute(fat, (503, 'A-3', '2026-03-22 00:00:00', 100, 'TD01'))
         cur.execute(fat, (504, 'A-4', '2026-03-23 00:00:00', 50, 'TD04'))
         cur.execute('INSERT INTO GFRIPNC VALUES (2026, 502, -50)')
-        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'TELEFONIA D''ITALIA SPA')")
+        cur.execute("INSERT INTO GFANCON1 VALUES (7, 'TELEFONIA D''ITALIA SPA', '01234567890')")
         # ANNULLATO NULL (il driver non accetta None su CHAR(1) come parametro): la riga deve restare.
         cur.execute('UPDATE GFIMDEN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 10')
         cur.execute('UPDATE GFLIQUN1 SET ANNULLATO = NULL WHERE NUMERAZIONE = 3')
+        con.commit()
+        con.execute_immediate('ALTER TABLE GFIMDEN1 ADD CENTRO_RESP CHAR(10)')
         con.commit()
     return tinn_db
 
@@ -251,6 +253,18 @@ def test_impegni_cig(spesa_db):
     r = rows('impegni_cig', CIG='cig0000001')
     assert [(x['IMPEGNO'], x['CAP'], x['VALIDO'], x['LIQUIDATO'], x['DET_SETT'], x['DET_RG']) for x in r] == [
         ('2026/10/1', '100/0', 1030, 430, 12, 345)]  # liquidato di tutti gli esercizi
+
+
+@pytest.mark.parametrize('cerca', ['telefonia', 'TELEFONIA D', '%ITALIA%', '01234567890'])
+def test_impegni_fornitore_nome_parziale_o_partita_iva(spesa_db, cerca):
+    """Il modello cerca spesso senza jolly o con la partita IVA: 0 righe sarebbe un falso «nessun precedente»."""
+    r = rows('impegni_fornitore', FORNITORE=cerca, DAL=2026)
+    assert sorted((x['NUMERAZIONE'], x['IMPORTO']) for x in r) == [(10, 70), (10, 1030)]
+
+
+@pytest.mark.parametrize('cerca', ['telefonia', '01234567890'])
+def test_fatture_fornitore_nome_parziale_o_partita_iva(spesa_db, cerca):
+    assert [x['DOCUMENTO'] for x in rows('fatture_fornitore', FORNITORE=cerca, DAL=2026)] == ['A-4', 'A-3', 'A-2', 'A-1']
 
 
 def test_fatture_fornitore_pagato(spesa_db):

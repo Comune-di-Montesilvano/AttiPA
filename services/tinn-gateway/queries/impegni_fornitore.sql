@@ -1,6 +1,7 @@
 -- Impegni di competenza di un fornitore, con CIG ed estremi della determina.
 -- Uso: verifica del contraente uscente (rotazione, art. 49 D.Lgs. 36/2023), storia dei contratti.
--- Parametri: FORNITORE = pattern LIKE sulla ragione sociale (maiuscolo, con % come jolly), DAL = primo anno.
+-- Parametri: FORNITORE = parte della ragione sociale (% jolly facoltativi, maiuscole indifferenti) o partita IVA, DAL = primo anno.
+-- La ragione sociale varia tra anagrafiche dello stesso fornitore («IDEA ROSSI», «IDEAROSSI»): 0 righe non provano l'assenza di precedenti, riprovare con la partita IVA.
 -- Regole: solo competenza (ESERCIZIO = ANNO), esclusi annullati; importo valido = IMPORTO + V_VAR_P - V_VAR_N.
 -- N_DELIBERA/D_DELIBERA = determina di settore; N_DELIBERA_OC/D_DELIBERA_OC = registro generale.
 SELECT I.ANNO, I.ANNO_CREA, I.NUMERAZIONE, I.PROGRESSIVO,
@@ -12,7 +13,8 @@ SELECT I.ANNO, I.ANNO_CREA, I.NUMERAZIONE, I.PROGRESSIVO,
        TRIM(A.RAGIONE_SOC) AS FORNITORE, TRIM(I.DESCRIZIONE) AS OGGETTO
 FROM GFIMDEN1 I
 JOIN GFANCON1 A ON A.CODICE = I.CREDITORE
-WHERE UPPER(A.RAGIONE_SOC) LIKE '{FORNITORE}'
+WHERE (UPPER(A.RAGIONE_SOC) LIKE '%' || UPPER(CAST('{FORNITORE}' AS VARCHAR(100))) || '%'
+       OR TRIM(A.PARTITA_IVA) = CAST('{FORNITORE}' AS VARCHAR(100)))
   AND I.ESERCIZIO = I.ANNO
   AND I.ANNO >= {DAL}
   AND (I.ANNULLATO IS NULL OR I.ANNULLATO <> 'A')
