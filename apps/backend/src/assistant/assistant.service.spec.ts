@@ -457,9 +457,18 @@ describe('inizio delle richieste stabile', () => {
     const system = requests[0]!.messages[0]!.content;
     expect(system).toContain("radici specifiche dell'oggetto");
     expect(system).toContain('Ricerca tagliata: restringi');
-    expect(system).toContain('non lo stesso creditore');
+    expect(system).toContain("un capitolo di un altro settore non è un'alternativa, neanche con lo stesso creditore");
     expect(system).toContain('Al più 3 proposte pertinenti');
-    expect(system).toContain('non elencare gli scartati');
+    expect(system).toContain('non nominare gli scartati, neanche uno');
+  });
+
+  it('regole: vincolo con i fatti dell\'entrata, decide l\'operatore; rotazione solo da norma letta', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("assestato, accertato\n  e incassato dell'entrata");
+    expect(system).toContain("se è spendibile lo decide l'operatore");
+    expect(system).toMatch(/Ogni affermazione su una norma \([^)]*rotazione e deroghe/);
   });
 });
 

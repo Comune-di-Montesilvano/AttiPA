@@ -86,7 +86,9 @@ def test_capitoli_assestato_impegnato_disponibile(viste):
     assert (r['PDC'], r['VINCOLATO'], r['SETTORE']) == ('2.02.01.07.000', None, '01')
     assert one("SELECT VINCOLATO FROM CAPITOLI WHERE CAP = '200/0'")['VINCOLATO'] == 'S'
     e = one("SELECT * FROM CAPITOLI WHERE TIPO = 'E'")
-    assert (e['ACCERTATO'], e['IMPEGNATO'], e['DISPONIBILE']) == (5000, 0, 0)
+    # Entrata: niente «disponibile» (assestato - accertato è solo da accertare, non denaro spendibile).
+    assert (e['ACCERTATO'], e['DA_ACCERTARE'], e['INCASSATO'], e['DISPONIBILE'], e['IMPEGNATO']) == (5000, 0, 3000, None, None)
+    assert (r['DA_ACCERTARE'], r['INCASSATO']) == (None, None)
 
 
 def test_impegni_validi_e_liquidato_senza_annullati(viste):
