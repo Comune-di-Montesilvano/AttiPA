@@ -17,6 +17,19 @@ export interface TinnQueryResult {
   truncated: boolean;
 }
 
+/** Viste per l'SQL del modello (services/tinn-gateway/views): regole di calcolo già applicate. */
+export interface TinnView {
+  name: string;
+  description: string;
+  columns: string[];
+}
+
+export interface TinnViews {
+  /** Dialetto SQL delle viste (note per il modello). */
+  dialect: string;
+  views: TinnView[];
+}
+
 /** Client del servizio interno tinn-gateway (DB Tinn in sola lettura). */
 @Injectable()
 export class TinnService {
@@ -52,6 +65,19 @@ export class TinnService {
 
   async listQueries(): Promise<TinnQueryDef[]> {
     return (await this.call('/queries')) as TinnQueryDef[];
+  }
+
+  async listViews(): Promise<TinnViews> {
+    return (await this.call('/views')) as TinnViews;
+  }
+
+  /** SQL del modello (una SELECT) sulle viste; 400 con il messaggio del gateway se non ammesso o errato. */
+  async runSql(sql: string, limit = 1000): Promise<TinnQueryResult> {
+    return (await this.call(
+      '/sql',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sql, limit }) },
+      60_000,
+    )) as TinnQueryResult;
   }
 
   /** Esegue una query della whitelist. Le query sui capitoli possono durare decine di secondi. */

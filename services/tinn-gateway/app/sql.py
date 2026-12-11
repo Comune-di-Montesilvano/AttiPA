@@ -74,14 +74,12 @@ def run(text, limit=1000, timeout=None):
                 raise db.QueryError('solo SELECT')
             columns = [d[0] for d in cur.description]
             rows = [[db.to_json(v) for v in row] for row in cur.fetchmany(limit + 1)]
-        except sqlite3.OperationalError as e:
+        except (sqlite3.Error, sqlite3.Warning) as e:
             if 'interrupted' in str(e):
                 raise db.QueryError('tempo massimo superato (%d s): restringi con WHERE su ESERCIZIO, CAPITOLO…'
                                     % timeout) from e
             if 'not authorized' in str(e):
                 raise db.QueryError('solo SELECT sulle viste') from e
-            raise db.QueryError('errore SQL: %s' % e) from e
-        except (sqlite3.ProgrammingError, sqlite3.DatabaseError, sqlite3.Warning) as e:
             raise db.QueryError('errore SQL: %s' % e) from e
     finally:
         con.close()

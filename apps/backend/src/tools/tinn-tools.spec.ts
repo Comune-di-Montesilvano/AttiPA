@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TinnQueryDef } from '../tinn/tinn.service.js';
+import type { TinnQueryDef, TinnViews } from '../tinn/tinn.service.js';
 import { MAX_CHARS_TO_MODEL, MAX_ROWS_TO_MODEL, coerceParams, queryForToolName, resultForModel, tinnTools, toolNameForQuery } from './tinn-tools.js';
 
 const storia: TinnQueryDef = {
@@ -9,6 +9,13 @@ const storia: TinnQueryDef = {
     { name: 'CAPITOLO', type: 'number' },
     { name: 'ARTICOLO', type: 'number' },
     { name: 'DAL', type: 'number' },
+  ],
+};
+const views: TinnViews = {
+  dialect: 'SQLite: LIMIT n.',
+  views: [
+    { name: 'CAPITOLI', description: 'Capitoli di bilancio.\nDISPONIBILE = ASSESTATO - IMPEGNATO.', columns: ['CAP', 'DISPONIBILE'] },
+    { name: 'IMPEGNI', description: 'Impegni.', columns: ['NUMERO', 'VALIDO'] },
   ],
 };
 const fornitore: TinnQueryDef = { name: 'impegni_fornitore', description: '', params: [{ name: 'FORNITORE', type: 'string' }] };
@@ -25,9 +32,21 @@ describe('strumenti Tinn', () => {
     expect(tools[2]!.description).toBe('impegni_fornitore');
   });
 
+  it('tinn_sql in coda, con dialetto, viste e colonne nella descrizione; solo se le viste ci sono', () => {
+    const tools = tinnTools([storia], views);
+    expect(tools.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'tinn_sql']);
+    const sql = tools[2]!;
+    expect(sql.parameters).toEqual({ type: 'object', properties: { sql: { type: 'string' } }, required: ['sql'] });
+    expect(sql.description).toContain('SQLite: LIMIT n.');
+    expect(sql.description).toContain('CAPITOLI: Capitoli di bilancio. DISPONIBILE = ASSESTATO - IMPEGNATO.\n  Colonne: CAP, DISPONIBILE');
+    expect(sql.description).toContain('IMPEGNI: Impegni.\n  Colonne: NUMERO, VALIDO');
+    expect(tinnTools([storia]).map((t) => t.name)).not.toContain('tinn_sql');
+  });
+
   it('nome strumento ↔ query', () => {
     expect(queryForToolName(toolNameForQuery('storia_capitolo'))).toBe('storia_capitolo');
     expect(queryForToolName('tinn_info')).toBeNull();
+    expect(queryForToolName('tinn_sql')).toBeNull();
     expect(queryForToolName('altro')).toBeNull();
   });
 
@@ -49,8 +68,8 @@ describe('strumenti Tinn', () => {
 
     const many = JSON.parse(resultForModel({ columns: ['A'], rows: Array.from({ length: 300 }, (_, i) => [i]), truncated: true }));
     expect(many.shown).toBe(MAX_ROWS_TO_MODEL);
-    expect(many.note).toContain('mostrate 40 righe di 300+');
-    expect([MAX_ROWS_TO_MODEL, MAX_CHARS_TO_MODEL]).toEqual([40, 6_000]);
+    expect(many.note).toContain('mostrate 200 righe di 300+');
+    expect([MAX_ROWS_TO_MODEL, MAX_CHARS_TO_MODEL]).toEqual([200, 30_000]);
 
     const wide = resultForModel({ columns: ['T'], rows: Array.from({ length: 100 }, () => ['x'.repeat(1000)]), truncated: false });
     expect(wide.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);

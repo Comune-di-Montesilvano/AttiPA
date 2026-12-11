@@ -1,23 +1,38 @@
-import type { TinnQueryDef, TinnQueryResult } from '../tinn/tinn.service.js';
+import type { TinnQueryDef, TinnQueryResult, TinnViews } from '../tinn/tinn.service.js';
 import type { ToolDefinition } from '../llm/llm.types.js';
 
 export const TINN_INFO_TOOL = 'tinn_info';
+export const TINN_SQL_TOOL = 'tinn_sql';
 const QUERY_PREFIX = 'tinn_';
 
-/** Righe e caratteri massimi passati al modello per un risultato (contesto dei modelli locali). */
-export const MAX_ROWS_TO_MODEL = 40;
-export const MAX_CHARS_TO_MODEL = 6_000;
+/** Righe e caratteri massimi passati al modello per un risultato (≈ 9.000 token su un contesto di 262.144). */
+export const MAX_ROWS_TO_MODEL = 200;
+export const MAX_CHARS_TO_MODEL = 30_000;
 
 export function toolNameForQuery(query: string): string {
   return `${QUERY_PREFIX}${query}`;
 }
 
 export function queryForToolName(tool: string): string | null {
-  return tool.startsWith(QUERY_PREFIX) && tool !== TINN_INFO_TOOL ? tool.slice(QUERY_PREFIX.length) : null;
+  return tool.startsWith(QUERY_PREFIX) && tool !== TINN_INFO_TOOL && tool !== TINN_SQL_TOOL
+    ? tool.slice(QUERY_PREFIX.length)
+    : null;
 }
 
-/** Strumenti per il modello: data del backup + una funzione per ogni query della whitelist. */
-export function tinnTools(queries: TinnQueryDef[]): ToolDefinition[] {
+/** Descrizione di tinn_sql: quando usarlo, dialetto, viste con regole e colonne. */
+export function sqlToolDescription(views: TinnViews): string {
+  return [
+    'SQL libero (una SELECT) sulle viste del DB Tinn, per domande che le altre query tinn_* non coprono',
+    '(totali, confronti tra anni, raggruppamenti, collegamenti). Le viste hanno già le regole di calcolo:',
+    'non ricalcolare importi. Sempre WHERE su ESERCIZIO e LIMIT.',
+    views.dialect,
+    'Viste:',
+    ...views.views.map((v) => `${v.name}: ${v.description.replace(/\s*\n\s*/g, ' ')}\n  Colonne: ${v.columns.join(', ')}`),
+  ].join('\n');
+}
+
+/** Strumenti per il modello: data del backup, una funzione per query della whitelist, SQL sulle viste se ci sono. */
+export function tinnTools(queries: TinnQueryDef[], views?: TinnViews | null): ToolDefinition[] {
   return [
     {
       name: TINN_INFO_TOOL,
@@ -33,6 +48,15 @@ export function tinnTools(queries: TinnQueryDef[]): ToolDefinition[] {
         required: q.params.map((p) => p.name),
       },
     })),
+    ...(views?.views.length
+      ? [
+          {
+            name: TINN_SQL_TOOL,
+            description: sqlToolDescription(views),
+            parameters: { type: 'object' as const, properties: { sql: { type: 'string' as const } }, required: ['sql'] },
+          },
+        ]
+      : []),
   ];
 }
 
@@ -60,8 +84,8 @@ export function coerceParams(def: TinnQueryDef, args: Record<string, unknown>): 
 /** Risultato in JSON compatto per il modello, entro MAX_ROWS/MAX_CHARS, con l'indicazione del taglio. */
 export function resultForModel(r: TinnQueryResult): string {
   let rows = r.rows.slice(0, MAX_ROWS_TO_MODEL);
-  // cerca_capitoli: TROVATI = capitoli trovati in tutto; la query ne mostra al più 30, per disponibile. Avviso in testa:
-  // il modello tendeva a concludere sui primi 30 (il capitolo pertinente, con meno disponibile, restava fuori).
+  // cerca_capitoli: TROVATI = capitoli trovati in tutto; la query ne mostra al più 100, per disponibile. Avviso in testa:
+  // il modello tendeva a concludere sui primi mostrati (il capitolo pertinente, con meno disponibile, restava fuori).
   const ti = r.columns.indexOf('TROVATI');
   const found = ti >= 0 ? Number(r.rows[0]?.[ti]) : NaN;
   const cut =

@@ -1,12 +1,12 @@
 -- Cerca i capitoli di spesa adatti a una spesa: parole nella descrizione del capitolo o del suo conto (PdC),
 -- con disponibile, impegni dell'anno e ultimo creditore (anno o anno prima; esclusi ANAC e «DIVERSI»).
--- Al più 30, per disponibile; TROVATI = capitoli trovati in tutto (se > 30, restringi la ricerca).
+-- Al più 100, per disponibile; TROVATI = capitoli trovati in tutto (se > 100, restringi la ricerca).
 -- Parametri: ESERCIZIO = bilancio in corso (anno corrente); ANNO = anno della spesa (> ESERCIZIO = pluriennale); TESTO = radici separate da | (es. TELEVIS|ATTREZZ|ARRED; % = tutti;
 --            solo lettere, spazi e |: vietati % _ ( ) [ ] * + ? { } ^ - che in SIMILAR TO sono operatori);
 --            TITOLO (1 = spese correnti, 2 = investimenti in conto capitale, % = tutti); SETTORE (01..07, %); PDC (prefisso, es. 2.02.01.05%, % = tutti).
 -- Calcoli come disponibilita_capitoli: assestato = PREV_COMP_RES + variazioni, impegnato = impegni non annullati.
 -- VINCOLATO = 'S': «CAP. E», PNRR o CUP nella descrizione intera (fondi vincolati, anche oltre i 120 caratteri mostrati).
-SELECT FIRST 30 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE, COUNT(*) OVER () AS TROVATI FROM (
+SELECT FIRST 100 X.*, X.ASSESTATO - X.IMPEGNATO AS DISPONIBILE, COUNT(*) OVER () AS TROVATI FROM (
   SELECT TRIM(B.CENTRO_RESP) AS SETT, B.TITOLO AS TIT, B.CAPITOLO || '/' || B.ARTICOLO AS CAP,
          SUBSTRING(B.DESCRIZIONE FROM 1 FOR 120) AS DESCRIZIONE, P.COD_PDC AS PDC,
          CASE WHEN UPPER(B.DESCRIZIONE) LIKE '%CAP. E%' OR UPPER(B.DESCRIZIONE) LIKE '%CAP.E%'

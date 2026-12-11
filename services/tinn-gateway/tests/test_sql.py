@@ -165,7 +165,8 @@ def test_viste_aggiornate_solo_se_cambia_il_ripristino(viste, monkeypatch):
 
 def test_endpoint_sql(viste):
     assert client.post('/sql', json={'sql': "SELECT CAP FROM CAPITOLI WHERE CAP = '100/0'"}).json()['rows'] == [['100/0']]
-    assert client.post('/sql', json={'sql': 'DELETE FROM CAPITOLI'}).status_code == 400
+    res = client.post('/sql', json={'sql': 'DELETE FROM CAPITOLI'})
+    assert (res.status_code, res.json()['detail']) == (400, 'solo SELECT sulle viste')
 
 
 def test_endpoint_sql_viste_assenti(tmp_path, monkeypatch):

@@ -41,7 +41,7 @@ export interface ChatOptions {
 }
 
 /** Caratteri dei risultati degli strumenti mandati in una richiesta al modello. */
-export const TOOL_RESULTS_BUDGET = 30_000;
+export const TOOL_RESULTS_BUDGET = 120_000;
 const TRIMMED_HEAD = 800;
 const TRIMMED_NOTE = '… [risultato accorciato: richiama lo strumento con filtri più stretti]';
 

@@ -57,6 +57,8 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     "- tinn_disponibilita_capitoli solo per l'elenco di un settore. Parametri «%» = tutti.",
     '- Precedenti di un fornitore (rotazione): tinn_impegni_fornitore con la partita IVA, poi con una parte del nome.',
     '  Anagrafiche diverse dello stesso fornitore: 0 righe non provano assenza di precedenti, scrivi «non trovati in Tinn».',
+    '- Domanda che le altre query tinn_* non coprono (totali, confronti tra anni, raggruppamenti, collegamenti tra movimenti):',
+    '  tinn_sql sulle viste. Cifre solo dai risultati, mai stimate o ricalcolate a mano.',
     '',
     'NORME',
     '- norme_cerca = estratti brevi; testo con norme_articolo (per comma se lungo); struttura e allegati con norme_indice;',
