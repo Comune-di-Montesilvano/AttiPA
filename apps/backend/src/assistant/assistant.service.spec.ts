@@ -70,7 +70,8 @@ describe('AssistantService', () => {
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toContain('tinn_cerca_capitoli');
-    expect(system).toContain('settore necessario e ignoto: chiedilo prima');
+    expect(system).toContain('ignoto e necessario:');
+    expect(system).toContain('  chiedilo prima.');
   });
 
   it('prompt: richiesta con più letture o troppi candidati → domanda subito, niente supposizioni', async () => {
@@ -459,7 +460,10 @@ describe('inizio delle richieste stabile', () => {
     expect(system).toContain('Ricerca tagliata: restringi');
     expect(system).toContain("un capitolo di un altro settore non è un'alternativa, neanche con lo stesso creditore");
     expect(system).toContain('Al più 3 proposte pertinenti');
-    expect(system).toContain('non nominare gli scartati, neanche uno');
+    expect(system).toContain('non nominare gli scartati, né in tabelle né in domande né «per completezza»');
+    expect(system).toContain("canoni e servizi = spesa corrente (TITOLO 1), mai capitoli d'investimento (TITOLO 2)");
+    expect(system).toContain('Impegno di spesa = importo IVA compresa');
+    expect(system).toContain('Italiano, solo caratteri latini.');
   });
 
   it('regole: vincolo con i fatti dell\'entrata, decide l\'operatore; rotazione solo da norma letta', async () => {
