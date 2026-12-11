@@ -819,7 +819,9 @@ export function applyRunEvent(r: AssistantRun, e: AssistantStreamEvent): Assista
   const current = (f: (c: RunCall) => RunCall): RunCall[] => {
     const calls = r.chiamate.length ? r.chiamate : [{ info: null, ragionamento: '' }];
     const last = calls[calls.length - 1]!;
-    return last.info ? [...calls, f({ info: null, ragionamento: '' })] : [...calls.slice(0, -1), f(last)];
+    // Dopo l'inizio della revisione anche le chiamate che seguono gli strumenti sono di revisione.
+    const next: RunCall = last.revisione ? { info: null, ragionamento: '', revisione: true } : { info: null, ragionamento: '' };
+    return last.info ? [...calls, f(next)] : [...calls.slice(0, -1), f(last)];
   };
   switch (e.tipo) {
     case 'passo':

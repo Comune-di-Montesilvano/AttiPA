@@ -107,6 +107,16 @@ describe('applyRunEvent', () => {
     ]);
   });
 
+  it('revisione con strumenti: anche le chiamate successive sono di revisione', () => {
+    const r = [
+      { tipo: 'chiamata', chiamata: info('stop') },
+      { tipo: 'revisione' },
+      { tipo: 'chiamata', chiamata: info('tool_calls') },
+      { tipo: 'ragionamento', delta: 'dopo gli strumenti' },
+    ].reduce((x, e) => applyRunEvent(x, e as never), run);
+    expect(r.chiamate.map((c) => Boolean(c.revisione))).toEqual([false, true, true]);
+  });
+
   it('prompt legato alla chiamata che parte: il ragionamento che segue va sulla stessa', () => {
     const p = (testo: string): PromptSnapshot => ({ messaggi: [{ ruolo: 'user', testo }], strumenti: [], ragionamento: true, toolChoice: null });
     const r = [
