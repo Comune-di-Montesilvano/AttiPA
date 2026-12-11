@@ -1,4 +1,4 @@
-import type { AssistantRun, AssistantStreamEvent, ConversationMessage, RunCall, RunSummary } from '@attipa/shared-types';
+import type { AssistantRun, AssistantStreamEvent, ConversationMessage, PromptSnapshot, RunCall, RunSummary } from '@attipa/shared-types';
 import { stepText } from './api';
 import { num, seconds } from './conversation-format';
 
@@ -109,4 +109,11 @@ export function pendingQuestion(run: LiveRun | null, messaggi: ConversationMessa
 /** Chiamata senza statistiche del modello: dal vivo se il giro è in corso, altrimenti troncata (es. Interrompi). */
 export function openCallLabel(run: LiveRun, now: number, running: boolean): string {
   return running ? `In corso: ${currentLine(run, now)}` : 'Chiamata interrotta prima della fine';
+}
+
+/** Riga di riepilogo del prompt mandato al modello in una chiamata (debug). */
+export function promptSummary(p: PromptSnapshot): string {
+  const chars = p.messaggi.reduce((n, m) => n + m.testo.length, 0);
+  const thinking = p.ragionamento === null ? 'deciso dal server' : p.ragionamento ? 'sì' : 'no';
+  return `Prompt: ${p.messaggi.length} messaggi · ${num(chars)} caratteri · ${p.strumenti.length} strumenti${p.toolChoice === 'none' ? ' (non usabili)' : ''} · ragionamento ${thinking}`;
 }

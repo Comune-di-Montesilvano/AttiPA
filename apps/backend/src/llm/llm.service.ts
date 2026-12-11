@@ -57,6 +57,11 @@ export class LlmService {
     return this.cfg.thinking;
   }
 
+  /** Debug (dev): richieste complete salvate nei giri. */
+  get savePrompts(): boolean {
+    return this.cfg.savePrompts;
+  }
+
   /** Errore di configurazione, null se il provider è utilizzabile. */
   private configError(): string | null {
     if (!this.provider) return `LLM_PROVIDER '${this.cfg.provider}' non supportato (disponibile: openai-compatible)`;

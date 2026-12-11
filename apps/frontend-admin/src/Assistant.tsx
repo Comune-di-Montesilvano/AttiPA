@@ -22,6 +22,8 @@ import {
   getRun,
   listConversations,
   removeDocument,
+  saveDraft,
+  stepText,
   replaceDocument,
   interruptConversation,
   sendQueueNow,
@@ -31,10 +33,11 @@ import {
 import { describeLlmStatus, describeStep } from './assistant-format';
 import { DocumentiBar, type DocumentActions } from './components/DocumentiBar';
 import { Intervista, type InterviewResult } from './components/Intervista';
-import { applyEvent, fromRun, looksLooping, openCallLabel, pendingQuestion, timeline, type LiveRun } from './live-run';
+import { applyEvent, fromRun, looksLooping, openCallLabel, pendingQuestion, promptSummary, timeline, type LiveRun } from './live-run';
 import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, num, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
+import { createDraftSaver } from './draft';
 
 
 const bubble = (ruolo: ConversationMessage['ruolo']) =>
@@ -141,6 +144,22 @@ function RunDetail({ run, now, running }: { run: LiveRun; now: number; running: 
                   Il modello sembra girare a vuoto: ripete le stesse frasi. Valuta Interrompi.
                 </Alert>
               )}
+              {c.prompt && (
+                // Debug (dev, LLM_SAVE_PROMPTS): richiesta completa mandata al modello in questa chiamata.
+                <details style={{ margin: '0.25rem 0' }}>
+                  <summary>{promptSummary(c.prompt)}</summary>
+                  <div style={{ fontSize: '0.75rem' }}>Strumenti offerti: {c.prompt.strumenti.join(', ') || 'nessuno'}</div>
+                  {c.prompt.messaggi.map((m, j) => (
+                    <div key={j} style={{ borderLeft: '2px solid #ddd', paddingLeft: '0.5rem', margin: '0.25rem 0' }}>
+                      <strong>{m.ruolo}</strong>
+                      {m.chiamate?.map((t, k) => (
+                        <div key={k}>→ {stepText({ strumento: t.nome, parametri: t.parametri })}</div>
+                      ))}
+                      {m.testo && <div style={{ whiteSpace: 'pre-wrap', maxHeight: '16rem', overflowY: 'auto', background: '#fafafa' }}>{m.testo}</div>}
+                    </div>
+                  ))}
+                </details>
+              )}
               {c.ragionamento && <div style={{ whiteSpace: 'pre-wrap', maxHeight: '16rem', overflowY: 'auto', background: '#fafafa', padding: '0.25rem' }}>{c.ragionamento}</div>}
             </details>
           </li>
@@ -183,6 +202,10 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const [stopping, setStopping] = useState(false);
   const shown = useRef<string | null>(null);
   shown.current = detail?.id ?? null;
+  // Messaggio in scrittura salvato sul server man mano (non si perde ricaricando o cambiando PC).
+  const drafts = useRef(createDraftSaver(saveDraft, 700));
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -255,6 +278,20 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     })();
     return () => stop.abort();
   }, [convId, reloadList]);
+
+  // Conversazione aperta: torna il suo messaggio in scrittura; uscendo (o chiudendo la pagina) si salva subito.
+  useEffect(() => {
+    if (!convId) return;
+    const b = detailRef.current?.bozza ?? '';
+    drafts.current.known(convId, b);
+    setInput(b);
+    const flush = () => drafts.current.flush();
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      flush();
+    };
+  }, [convId]);
 
   const wanted = params.get('c');
   useEffect(() => {
@@ -392,6 +429,8 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
     try {
       const c = await ensureChat();
       await enqueueMessage(c.id, text);
+      // Inviato: è in cronologia, la casella riparte vuota anche sugli altri PC.
+      drafts.current.change(c.id, '');
     } catch (err) {
       setError(errorText(err));
       setInput(text);
@@ -621,7 +660,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                   minRows={3}
                   maxLength={8000}
                   value={input}
-                  onChange={(e) => setInput(e.currentTarget.value)}
+                  onChange={(e) => {
+                    const v = e.currentTarget.value;
+                    setInput(v);
+                    if (detail) drafts.current.change(detail.id, v);
+                  }}
                   onKeyDown={onKey}
                   placeholder={
                     running

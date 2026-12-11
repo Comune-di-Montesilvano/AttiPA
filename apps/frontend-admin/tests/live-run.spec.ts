@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AssistantStreamEvent, LlmCallInfo } from '@attipa/shared-types';
-import { applyEvent, currentLine, fromRun, looksLooping, openCallLabel, pendingQuestion, startRun, timeline } from '../src/live-run';
+import { applyEvent, currentLine, fromRun, looksLooping, openCallLabel, promptSummary, pendingQuestion, startRun, timeline } from '../src/live-run';
 
 const call = (fine: string): LlmCallInfo => ({ durataMs: 5_000, promptTokens: 100, completionTokens: 20, reasoningTokens: 10, fine });
 const run = (events: AssistantStreamEvent[], t0 = 0) => events.reduce((r, e, i) => applyEvent(r, e, t0 + i * 1000), startRun(t0));
@@ -104,5 +104,26 @@ describe('chiamata senza statistiche', () => {
     const r = startRun(0);
     expect(openCallLabel(r, 3_000, true)).toBe('In corso: in attesa del modello · 3 s');
     expect(openCallLabel(r, 3_000, false)).toBe('Chiamata interrotta prima della fine');
+  });
+});
+
+describe('prompt mandato al modello (debug)', () => {
+  it('riepilogo: messaggi per ruolo, caratteri, strumenti offerti, ragionamento', () => {
+    expect(
+      promptSummary({
+        messaggi: [
+          { ruolo: 'system', testo: 'x'.repeat(12_000) },
+          { ruolo: 'user', testo: 'Domanda' },
+          { ruolo: 'assistant', testo: '', chiamate: [{ nome: 'tinn_info', parametri: {} }] },
+          { ruolo: 'tool', testo: '{}' },
+        ],
+        strumenti: ['tinn_info', 'norme_articolo'],
+        ragionamento: true,
+        toolChoice: null,
+      }),
+    ).toBe('Prompt: 4 messaggi · 12.009 caratteri · 2 strumenti · ragionamento sì');
+    expect(promptSummary({ messaggi: [], strumenti: [], ragionamento: null, toolChoice: 'none' })).toBe(
+      'Prompt: 0 messaggi · 0 caratteri · 0 strumenti (non usabili) · ragionamento deciso dal server',
+    );
   });
 });

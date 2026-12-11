@@ -16,6 +16,8 @@ services:
       dockerfile: apps/backend/Dockerfile.dev
     environment:
       NODE_ENV: development
+      # Debug: ogni giro salva la richiesta completa mandata al modello (solo dev).
+      LLM_SAVE_PROMPTS: "true"
     volumes:
       - ./apps/backend/src:/app/apps/backend/src:delegated
       - ./packages/shared-types/src:/app/packages/shared-types/src:delegated

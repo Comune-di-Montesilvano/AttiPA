@@ -2,7 +2,7 @@ import { ConflictException, HttpException, Injectable, Logger, NotFoundException
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { DataSource, In, MoreThan } from 'typeorm';
-import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantRun, type QueuedMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo } from '@attipa/shared-types';
+import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantRun, type QueuedMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo, type PromptMessage, type PromptSnapshot } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
 import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
@@ -150,6 +150,20 @@ export interface ChatOutcome {
   uso: LlmCallInfo[];
 }
 
+/** Richiesta al modello in forma leggibile (debug: salvata nel giro solo con LLM_SAVE_PROMPTS). */
+export function promptSnapshot(req: ChatRequest): PromptSnapshot {
+  return {
+    messaggi: req.messages.map((m): PromptMessage => {
+      if (m.role === 'assistant' && m.toolCalls?.length)
+        return { ruolo: 'assistant', testo: m.content, chiamate: m.toolCalls.map((c) => ({ nome: c.name, parametri: c.arguments })) };
+      return { ruolo: m.role, testo: m.content };
+    }),
+    strumenti: (req.tools ?? []).map((t) => t.name),
+    ragionamento: req.thinking ?? null,
+    toolChoice: req.toolChoice ?? null,
+  };
+}
+
 /** Risposta salvata quando l'operatore interrompe. */
 export const INTERRUPTED = "Risposta interrotta dall'operatore.";
 
@@ -241,7 +255,7 @@ export class AssistantService implements OnApplicationBootstrap {
       const run = handle;
       const emit = (e: AssistantStreamEvent) => {
         run.publish(e);
-        onEvent?.(e);
+        if (e.tipo !== 'prompt') onEvent?.(e);
       };
       const last = await repo.findOne({ where: { conversazione: conv.id }, order: { ordine: 'DESC' } });
       const ordine = (last?.ordine ?? 0) + 1;
@@ -592,6 +606,8 @@ export class AssistantService implements OnApplicationBootstrap {
     };
     const ask = async (req: ChatRequest): Promise<ChatResult> => {
       stopIfAborted();
+      // Debug (dev): la richiesta completa resta nel giro, legata a questa chiamata.
+      if (emit && this.llm.savePrompts) emit({ tipo: 'prompt', prompt: promptSnapshot(req) });
       const t0 = Date.now();
       const res = await this.llm.chat({
         ...req,

@@ -654,6 +654,77 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         expect(giro.chiamate[0]!.ragionamento).toBe('Inizio');
       });
 
+      it('bozza del messaggio: salvata sul server, solo dal proprietario, resta dopo un invio', async () => {
+        const c = await fixedChat();
+        const put = (testo: unknown, who = anna) =>
+          who(`/assistant/conversazioni/${c.id}/bozza`, { method: 'PUT', body: JSON.stringify({ testo }) });
+        expect((await detail(c.id)).bozza).toBe('');
+        expect((await put('Determina per il servizio')).status).toBe(204);
+        expect((await detail(c.id)).bozza).toBe('Determina per il servizio');
+        expect((await put('altro', bruno)).status).toBe(404);
+        expect((await put('x'.repeat(8001))).status).toBe(400);
+        expect((await put(3)).status).toBe(400);
+        replies = [text('Ok')];
+        await enqueue(c.id, 'Domanda');
+        await until(async () => (await detail(c.id)).messaggi.length === 2);
+        // L'invio non la tocca: la svuota la pagina (il testo inviato è in cronologia).
+        expect((await detail(c.id)).bozza).toBe('Determina per il servizio');
+        expect((await put('')).status).toBe(204);
+        expect((await detail(c.id)).bozza).toBe('');
+      });
+
+      it('prompt al modello nel giro: salvato solo se attivo (dev), mai sul canale live', async () => {
+        const llm = app.get(LlmService);
+        const flag = vi.spyOn(llm, 'savePrompts', 'get').mockReturnValue(true);
+        try {
+          const c = await fixedChat();
+          // Prima chiamata ferma (chiede uno strumento), la seconda parte a canale live già aperto.
+          let open!: () => void;
+          const opened = new Promise<void>((r) => (open = r));
+          replies = [
+            () => opened.then(() => ({ content: '', toolCalls: [{ id: 'c1', name: 'strumento_inesistente', arguments: {} }] })),
+            text('Fatto'),
+          ];
+          const g = { open: () => open() };
+          const n = requests.length;
+          await enqueue(c.id, 'Quanto resta sul capitolo?');
+          await started(n);
+          const stop = new AbortController();
+          const res = await anna(`/assistant/conversazioni/${c.id}/live`, { signal: stop.signal });
+          const reader = res.body!.getReader();
+          let raw = '';
+          const reading = (async () => {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) return;
+              raw += new TextDecoder().decode(value);
+              if (raw.includes('"tipo":"fine"')) return;
+            }
+          })();
+          await until(async () => raw.includes('"tipo":"giro"'));
+          g.open();
+          await reading;
+          stop.abort();
+          expect(raw).not.toContain('"prompt"');
+          const d = await detail(c.id);
+          const giro = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${d.messaggi[1]!.giroId!}`)).json()) as AssistantRun;
+          const p = giro.chiamate[0]!.prompt!;
+          expect(p.messaggi[0]!.ruolo).toBe('system');
+          expect(p.messaggi.at(-1)).toEqual({ ruolo: 'user', testo: 'Quanto resta sul capitolo?' });
+          expect(p.strumenti.length).toBeGreaterThan(0);
+          expect(giro.chiamate[1]!.prompt!.messaggi.at(-1)).toMatchObject({ ruolo: 'tool' });
+          flag.mockReturnValue(false);
+          replies = [text('Ancora')];
+          await enqueue(c.id, 'Seconda');
+          await until(async () => (await detail(c.id)).messaggi.length === 4);
+          const d2 = await detail(c.id);
+          const giro2 = (await (await anna(`/assistant/conversazioni/${c.id}/giri/${d2.messaggi[3]!.giroId!}`)).json()) as AssistantRun;
+          expect(giro2.chiamate.every((x) => !x.prompt)).toBe(true);
+        } finally {
+          flag.mockRestore();
+        }
+      });
+
       it('canale live: chi si collega a giro in corso riceve coda, stato completo e poi la fine', async () => {
         const c = await fixedChat();
         const g = gate('Fatto', 'Ragiono');
