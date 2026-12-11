@@ -1,10 +1,33 @@
-import type { ThinkingMode } from '../llm/llm.types.js';
+import { SAMPLING_KEYS, type Sampling, type SamplingParams, type ThinkingMode } from '../llm/llm.types.js';
 
 /** LLM_THINKING: vuoto = auto; un valore scritto male vale auto ma lo dice (un `of` non spegne nulla in silenzio). */
 export function thinkingMode(value: string | undefined): ThinkingMode {
   const mode = (['auto', 'off', 'server'] as const).find((m) => m === value);
   if (!mode && value) console.warn(`LLM_THINKING=${value} non valido (auto, off, server): uso auto`);
   return mode ?? 'auto';
+}
+
+/**
+ * LLM_SAMPLING_THINKING / LLM_SAMPLING_INSTRUCT: JSON con i parametri di campionamento raccomandati per il modello
+ * (es. dalla sua scheda). Vuota = nessuno (resta temperature 0.1). Scritta male: errore all'avvio, mai ignorata.
+ */
+export function samplingParams(name: string, value: string | undefined): SamplingParams | undefined {
+  if (!value) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error(`${name}: JSON non valido`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${name}: atteso un oggetto JSON`);
+  const out: SamplingParams = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    const key = SAMPLING_KEYS.find((s) => s === k);
+    if (!key) throw new Error(`${name}: parametro non ammesso «${k}» (ammessi: ${SAMPLING_KEYS.join(', ')})`);
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${name}: «${k}» deve essere un numero`);
+    out[key] = v;
+  }
+  return out;
 }
 export interface AppConfiguration {
   nodeEnv: string;
@@ -59,6 +82,8 @@ export interface AppConfiguration {
     thinking: ThinkingMode;
     /** Debug (dev): salva nel giro la richiesta completa mandata al modello a ogni chiamata. */
     savePrompts: boolean;
+    /** Campionamento per modalità (LLM_SAMPLING_THINKING / LLM_SAMPLING_INSTRUCT); assente = temperature 0.1. */
+    sampling: Sampling;
     /** Modello di embedding sullo stesso endpoint (/embeddings), es. bge-m3; vuoto = ricerca solo full-text. */
     embedModel: string;
     /** Endpoint dell'embedding se diverso dalla chat (es. un secondo vLLM); vuoto = baseUrl. */
@@ -118,6 +143,10 @@ export default (): AppConfiguration => ({
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
     thinking: thinkingMode(process.env['LLM_THINKING']),
     savePrompts: process.env['LLM_SAVE_PROMPTS'] === 'true',
+    sampling: {
+      thinking: samplingParams('LLM_SAMPLING_THINKING', process.env['LLM_SAMPLING_THINKING']),
+      instruct: samplingParams('LLM_SAMPLING_INSTRUCT', process.env['LLM_SAMPLING_INSTRUCT']),
+    },
     embedModel: process.env['LLM_EMBED_MODEL'] || '',
     embedBaseUrl: process.env['LLM_EMBED_BASE_URL'] || '',
     embedApiKey: process.env['LLM_EMBED_API_KEY'] || '',

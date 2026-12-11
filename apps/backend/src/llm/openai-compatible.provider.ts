@@ -1,10 +1,12 @@
-import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult, type ChatUsage, type LlmProvider, type ToolCall } from './llm.types.js';
+import { LlmAbortedError, LlmError, type Sampling, type ChatMessage, type ChatRequest, type ChatResult, type ChatUsage, type LlmProvider, type ToolCall } from './llm.types.js';
 
 export interface OpenAiCompatibleOptions {
   baseUrl: string;
   model: string;
   apiKey: string;
   timeoutMs: number;
+  /** Campionamento per modalità; assente = temperature 0.1. */
+  sampling?: Sampling;
 }
 
 interface WireToolCall {
@@ -205,7 +207,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const body = {
       model: this.opts.model,
       messages: req.messages.map(toWire),
-      temperature: 0.1,
+      // Ragionamento acceso o deciso dal server: parametri «thinking»; spento: «instruct». Valori dalla scheda del
+      // modello: con il ragionamento una temperatura bassa (quasi greedy) porta a ripetizioni senza fine.
+      ...((req.thinking === false ? this.opts.sampling?.instruct : this.opts.sampling?.thinking) ?? { temperature: 0.1 }),
       stream: true,
       // Token usati nell'ultimo frammento (vLLM, OpenAI, Ollama): mostrati all'operatore.
       ...(this.usageInStream ? { stream_options: { include_usage: true } } : {}),

@@ -57,6 +57,16 @@ export interface ChatUsage {
 /** LLM_THINKING: `auto` ragiona quando serve, `off` mai, `server` non invia il parametro. */
 export type ThinkingMode = 'auto' | 'off' | 'server';
 
+/** Parametri di campionamento ammessi (nomi del corpo Chat Completions; top_k, min_p, repetition_penalty: vLLM e simili). */
+export const SAMPLING_KEYS = ['temperature', 'top_p', 'top_k', 'min_p', 'presence_penalty', 'repetition_penalty'] as const;
+export type SamplingParams = Partial<Record<(typeof SAMPLING_KEYS)[number], number>>;
+
+/** Campionamento per modalità: con ragionamento (anche quando lo decide il server) e senza. */
+export interface Sampling {
+  thinking?: SamplingParams;
+  instruct?: SamplingParams;
+}
+
 export interface ChatResult {
   content: string;
   toolCalls: ToolCall[];

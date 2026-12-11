@@ -24,6 +24,24 @@ describe('OpenAiCompatibleProvider', () => {
     expect((init.headers as Record<string, string>)['Authorization']).toBeUndefined();
   });
 
+  it('campionamento: parametri della modalità (ragionamento se non spento), predefinito temperature 0.1', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    const thinking = { temperature: 1, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0 };
+    const instruct = { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5 };
+    const p = new OpenAiCompatibleProvider({ ...opts, sampling: { thinking, instruct } });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], thinking: true });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }], thinking: false });
+    await p.chat({ messages: [{ role: 'user', content: 'a' }] });
+    await new OpenAiCompatibleProvider(opts).chat({ messages: [{ role: 'user', content: 'a' }], thinking: true });
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as [string, RequestInit])[1].body as string) as Record<string, unknown>);
+    expect(bodies[0]).toMatchObject(thinking);
+    expect(bodies[1]).toMatchObject(instruct);
+    expect(bodies[2]).toMatchObject(thinking);
+    expect(bodies[3]).toMatchObject({ temperature: 0.1 });
+    expect(bodies[3]).not.toHaveProperty('top_k');
+  });
+
   it('ragionamento: chat_template_kwargs solo se thinking è indicato', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })));
     vi.stubGlobal('fetch', fetchMock);
