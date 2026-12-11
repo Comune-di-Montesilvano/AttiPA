@@ -30,18 +30,24 @@ describe('risposta in corso', () => {
     expect(run([{ tipo: 'testo', delta: 'bozza' }, { tipo: 'ricomincia' }]).testo).toBe('');
   });
 
-  it('riga della chiamata in corso: fase, tempo, token stimati e velocità', () => {
-    const r = run([{ tipo: 'ragionamento', delta: 'x' }, { tipo: 'ragionamento', delta: 'y' }], 0);
-    expect(currentLine(r, 65_000)).toBe('ragiona · 1 min 5 s · ≈ 2 token · 0,0 token/s');
-    const big = { ...r, pezzi: 2_345 };
-    expect(currentLine(big, 50_000)).toBe('ragiona · 50 s · ≈ 2.345 token · 46,9 token/s');
+  it('prima chiamata del giro: caratteri e velocità in caratteri (un frammento non è un token)', () => {
+    const r = run([{ tipo: 'ragionamento', delta: 'x'.repeat(1_000) }, { tipo: 'ragionamento', delta: 'y'.repeat(1_345) }], 0);
+    expect(currentLine(r, 50_000)).toBe('ragiona · 50 s · 2.345 caratteri · 46,9 car/s');
     expect(currentLine(startRun(0), 3_000)).toBe('in attesa del modello · 3 s');
+  });
+
+  it('chiamate successive: token stimati con il rapporto token/caratteri della chiamata finita', () => {
+    // Decodifica speculativa: 5 frammenti, 400 caratteri, 100 token veri → 0,25 token per carattere.
+    const first = Array.from({ length: 5 }, (): AssistantStreamEvent => ({ tipo: 'ragionamento', delta: 'a'.repeat(80) }));
+    const r = run([...first, { tipo: 'chiamata', chiamata: { ...call('tool_calls'), completionTokens: 100 } }], 0);
+    const gen = applyEvent(applyEvent(r, { tipo: 'ragionamento', delta: 'b'.repeat(400) }, 30_000), { tipo: 'ragionamento', delta: 'c'.repeat(400) }, 31_000);
+    expect(currentLine(gen, 40_000)).toBe('ragiona · 10 s · ≈ 200 token · 20,0 token/s');
   });
 
   it('tempo e velocità dal primo frammento del modello, non dalla fine degli strumenti', () => {
     const r = run([{ tipo: 'chiamata', chiamata: call('tool_calls') }], 0);
     const gen = applyEvent(applyEvent(r, { tipo: 'ragionamento', delta: 'a' }, 30_000), { tipo: 'ragionamento', delta: 'b' }, 31_000);
-    expect(currentLine(gen, 32_000)).toBe('ragiona · 2 s · ≈ 2 token · 1,0 token/s');
+    expect(currentLine(gen, 32_000)).toBe('ragiona · 2 s · 2 caratteri · 1,0 car/s');
   });
 
   it('esecuzione degli strumenti: solo il tempo', () => {
