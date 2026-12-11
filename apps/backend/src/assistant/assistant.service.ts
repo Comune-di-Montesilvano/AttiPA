@@ -578,7 +578,10 @@ export class AssistantService implements OnApplicationBootstrap {
       });
       return res.content.trim().slice(0, SUMMARY_MAX);
     } catch (e) {
-      if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
+      if (e instanceof LlmError) {
+        this.logger.warn(`modello: errore nel riassunto: ${e.message}`);
+        throw new ServiceUnavailableException(e.message);
+      }
       throw e;
     }
   }
@@ -771,7 +774,11 @@ export class AssistantService implements OnApplicationBootstrap {
       if (e instanceof LlmAbortedError) return this.done(draft ? `${draft}
 
 ${INTERRUPTED}` : INTERRUPTED, steps, modifiche, username, uso);
-      if (e instanceof LlmError) throw new ServiceUnavailableException(e.message);
+      if (e instanceof LlmError) {
+        // Messaggio del server del modello (mai il testo della conversazione): senza, l'errore resta muto.
+        this.logger.warn(`modello: errore per ${username}: ${e.message}`);
+        throw new ServiceUnavailableException(e.message);
+      }
       throw e;
     }
   }

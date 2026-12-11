@@ -181,6 +181,15 @@ describe('OpenAiCompatibleProvider', () => {
     await expect(new OpenAiCompatibleProvider(opts).chat({ messages: [] })).rejects.toThrow(/interrott/);
   });
 
+  it('streaming SSE con errore del server (vLLM: HTTP 200 e {"error"} nello stream) → LlmError con il messaggio', async () => {
+    const error = { message: 'The min_p and logit_bias sampling parameters are not yet supported with speculative decoding.', type: 'BadRequestError', code: 400 };
+    const sse = `data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
+    const p = new OpenAiCompatibleProvider(opts).chat({ messages: [] });
+    await expect(p).rejects.toBeInstanceOf(LlmError);
+    await expect(p).rejects.toThrow('Il modello ha risposto con un errore (400): The min_p and logit_bias sampling parameters');
+  });
+
   it('streaming SSE: finish_reason senza [DONE] basta come fine', async () => {
     const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: 'Ok' }, finish_reason: 'stop' }] })}\n\n`;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } })));
