@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app import db, scheduler
+from app import db, scheduler, sql, sync
 
 
 @asynccontextmanager
@@ -14,10 +14,16 @@ async def lifespan(_app):
     hour = os.environ.get('TINN_SYNC_HOUR', '').strip()
     if hour.isdigit():
         threading.Thread(target=scheduler.loop, args=(int(hour),), daemon=True).start()
+    threading.Thread(target=sync.build_views, daemon=True).start()
     yield
 
 
 app = FastAPI(title='tinn-gateway', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+
+class SqlRequest(BaseModel):
+    sql: str = Field(max_length=8000)
+    limit: int = Field(default=1000, ge=1, le=5000)
 
 
 class QueryRequest(BaseModel):
@@ -50,3 +56,18 @@ def run_query(name: str, req: QueryRequest):
     except db.DbMissing as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
+
+
+@app.get('/views')
+def views():
+    return {'dialect': sql.DIALECT, 'views': sql.list_views()}
+
+
+@app.post('/sql')
+def run_sql(req: SqlRequest):
+    try:
+        return sql.run(req.sql, req.limit)
+    except db.QueryError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except db.DbMissing as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e

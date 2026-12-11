@@ -21,6 +21,7 @@ RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.txt \
     && (pip uninstall -y pip setuptools wheel || true)
 COPY services/tinn-gateway/app/ ./app/
 COPY services/tinn-gateway/queries/ ./queries/
+COPY services/tinn-gateway/views/ ./views/
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin tinn \
     && mkdir -p /data && chown tinn /data
 ENV FIREBIRD=/opt/firebird FB_BIN=/opt/firebird/bin FIREBIRD_LOCK=/data/lock FIREBIRD_TMP=/tmp \

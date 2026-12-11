@@ -32,6 +32,7 @@ services:
     volumes:
       - ./services/tinn-gateway/app:/svc/app:delegated
       - ./services/tinn-gateway/queries:/svc/queries:delegated
+      - ./services/tinn-gateway/views:/svc/views:delegated
       # zip/fbk già scaricati a mano:
       #   docker compose exec tinn-gateway python -m app.sync --local-zip /backup/<file>.zip
       - ${TINN_BACKUP_DIR:-./backup}:/backup:ro
