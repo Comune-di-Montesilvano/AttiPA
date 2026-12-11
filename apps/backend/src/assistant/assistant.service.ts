@@ -157,7 +157,11 @@ const ASK_OPERATOR_TOOL: ToolDefinition = {
     type: 'object',
     properties: {
       domande: { type: 'array', items: { type: 'string' }, description: 'Domande brevi, una per dato.' },
-      verificato: { type: 'string', description: 'Quel poco già verificato con gli strumenti, se utile alla risposta.' },
+      verificato: {
+        type: 'string',
+        description:
+          "Quanto già verificato con gli strumenti che serve all'operatore per rispondere (cifre, vincoli, note_ente citate); vuoto se non hai cercato.",
+      },
     },
     required: ['domande'],
   },
