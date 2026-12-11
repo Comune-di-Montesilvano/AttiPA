@@ -128,6 +128,23 @@ export function compressHistory(history: AssistantMessage[]): AssistantMessage[]
 }
 
 /** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
+/** Distanza di modifica (Levenshtein) tra due nomi. */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur.push(Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = cur;
+  }
+  return prev[b.length]!;
+}
+
+/** Errore per uno strumento non offerto, con il nome offerto più vicino se è un refuso (al più 3 caratteri). */
+export function unknownToolError(name: string, offered: string[]): string {
+  const best = offered.map((o) => ({ o, d: editDistance(name, o) })).sort((x, y) => x.d - y.d)[0];
+  return `strumento inesistente: ${name}${best && best.d <= 3 ? `. Forse: ${best.o}` : ''}`;
+}
+
 const READ_DOCUMENT = new Set(['documento_elenco', 'documento_leggi', 'documento_cerca']);
 
 const family = (tool: string) => {
@@ -658,13 +675,20 @@ export class AssistantService implements OnApplicationBootstrap {
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
-        const runTool = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> =>
-          draft !== null && call.name in EDIT_TOOLS
+        const offered = tools.map((t) => t.name);
+        const runTool = (call: (typeof res.toolCalls)[number]): Promise<{ text: string; step: AssistantStep; change?: DocumentChange | null }> => {
+          // documento_*: decide il documento (es. correzioni non ancora approvate, con il suo messaggio).
+          if (!offered.includes(call.name) && !(docTools && call.name.startsWith('documento_'))) {
+            const error = unknownToolError(call.name, offered);
+            return Promise.resolve({ text: JSON.stringify({ error }), step: { tool: call.name, params: call.arguments, error } });
+          }
+          return draft !== null && call.name in EDIT_TOOLS
             ? // In revisione le modifiche sono già fatte: ripeterle duplicherebbe paragrafi o colpirebbe il § sbagliato.
               Promise.resolve({ text: EDITS_DONE, step: { tool: call.name, params: call.arguments } })
             : docTools && call.name.startsWith('documento_')
             ? docTools.run(call.name, call.arguments, profile)
             : this.tools.run(toolset, call.name, call.arguments, profile);
+        };
         // Un errore non previsto di uno strumento torna al modello come testo: la risposta continua.
         const runOne = (call: (typeof res.toolCalls)[number]): ReturnType<typeof runTool> =>
           runTool(call).catch((e: unknown) => ({

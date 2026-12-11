@@ -13,7 +13,7 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
-import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults } from './assistant.service.js';
+import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults, unknownToolError } from './assistant.service.js';
 import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -133,6 +133,18 @@ describe('AssistantService', () => {
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'u', now);
     expect(res.steps.map((s) => s.tool)).toEqual(['tinn_info', 'tinn_storia_capitolo']);
     expect(requests[1]!.messages.filter((m) => m.role === 'tool')).toHaveLength(2);
+  });
+
+  it('strumento inesistente: suggerisce il nome offerto più vicino (refuso del modello)', () => {
+    const offered = ['documento_elenco', 'documento_leggi', 'documento_cerca', 'tinn_info'];
+    expect(unknownToolError('document_elenco', offered)).toBe('strumento inesistente: document_elenco. Forse: documento_elenco');
+    expect(unknownToolError('tinn_inventato', offered)).toBe('strumento inesistente: tinn_inventato');
+  });
+
+  it('refuso nel nome di uno strumento: il modello riceve il nome giusto', async () => {
+    const { llm, requests } = fakeLlm([call('tinn_infoo', {}, 'x'), text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'u', now);
+    expect(requests[1]!.messages.at(-1)).toMatchObject({ role: 'tool', content: JSON.stringify({ error: 'strumento inesistente: tinn_infoo. Forse: tinn_info' }) });
   });
 
   it('errori degli strumenti tornano al modello, non interrompono la risposta', async () => {
