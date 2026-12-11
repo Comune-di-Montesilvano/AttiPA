@@ -13,7 +13,7 @@ import type { FontiService } from '../fonti/fonti.service.js';
 import { DEFAULT_CONTEXT_PROFILE } from '@attipa/shared-types';
 import type { ContextSettingsService } from '../tools/context-settings.service.js';
 import type { AssistantMessage } from '@attipa/shared-types';
-import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults, unknownToolError } from './assistant.service.js';
+import { INTERRUPTED, AssistantService as Svc, compressHistory, needsReasoning, trimToolResults, unknownToolError, askOperatorReply } from './assistant.service.js';
 import { attachmentLines, interviewLines, systemPrompt } from './assistant.prompt.js';
 import { cleanTitle, fallbackTitle } from './conversations.service.js';
 import type { ConversationsService } from './conversations.service.js';
@@ -91,7 +91,7 @@ describe('AssistantService', () => {
     expect(res).toEqual({ reply: 'Ciao', steps: [], modifiche: [], uso: [call] });
     expect(requests[0]!.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('27/11/2026') });
     expect(requests[0]!.messages[1]).toEqual(ask[0]);
-    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
+    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['tinn_info', 'tinn_storia_capitolo', 'norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti', 'chiedi_operatore']);
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('estremi e articolo') });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringMatching(/PREMESSE[^]*fonti_vigenti/) });
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('Fonte mancante') });
@@ -135,6 +135,34 @@ describe('AssistantService', () => {
     expect(requests[1]!.messages.filter((m) => m.role === 'tool')).toHaveLength(2);
   });
 
+  it('chiedi_operatore: chiude il giro con le domande, gli altri strumenti dello stesso passo non partono', async () => {
+    const tinn = fakeTinn();
+    const ask2: ChatResult = {
+      content: '',
+      toolCalls: [
+        { id: 'a', name: 'chiedi_operatore', arguments: { verificato: 'Capitolo 10658/0: disponibile 3.820,70 €.', domande: ['Anno della spesa: 2026 o 2027?', 'Settore competente?'] } },
+        { id: 'b', name: 'tinn_storia_capitolo', arguments: { CAPITOLO: 10658 } },
+      ],
+    };
+    const { llm, requests } = fakeLlm([ask2, text('non deve arrivare')]);
+    const res = await new AssistantService(llm, tinn).chat(ask, 'u', now);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.tools!.map((t) => t.name)).toContain('chiedi_operatore');
+    expect(tinn.runQuery).not.toHaveBeenCalled();
+    expect(res.reply).toBe("Capitolo 10658/0: disponibile 3.820,70 €.\n\n**Prima di proseguire:**\n1. Anno della spesa: 2026 o 2027?\n2. Settore competente?");
+    expect(res.steps.map((s) => s.tool)).toEqual(['chiedi_operatore']);
+  });
+
+  it('chiedi_operatore: domanda unica come testo, senza verificato', () => {
+    expect(askOperatorReply({ domande: 'Anno della spesa?' })).toBe("**Prima di proseguire:**\n1. Anno della spesa?");
+  });
+
+  it('prompt: più letture → chiedi_operatore come prima chiamata', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'u', now);
+    expect(requests[0]!.messages[0]!.content).toContain('chiedi_operatore come prima chiamata');
+  });
+
   it('strumento inesistente: suggerisce il nome offerto più vicino (refuso del modello)', () => {
     const offered = ['documento_elenco', 'documento_leggi', 'documento_cerca', 'tinn_info'];
     expect(unknownToolError('document_elenco', offered)).toBe('strumento inesistente: document_elenco. Forse: documento_elenco');
@@ -173,7 +201,7 @@ describe('AssistantService', () => {
   it('gateway giù: nessuno strumento, avviso nel prompt', async () => {
     const { llm, requests } = fakeLlm([text('Il DB non è disponibile.')]);
     await new AssistantService(llm, fakeTinn({ listQueries: vi.fn().mockRejectedValue(new Error('giù')) })).chat(ask, 'u', now);
-    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti']);
+    expect(requests[0]!.tools!.map((t) => t.name)).toEqual(['norme_cerca', 'norme_articolo', 'norme_indice', 'norme_elenco', 'normattiva_scarica', 'fonti_vigenti', 'chiedi_operatore']);
     expect(requests[0]!.messages[0]).toMatchObject({ content: expect.stringContaining('non è raggiungibile') });
   });
 

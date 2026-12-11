@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, In, MoreThan } from 'typeorm';
 import { CHAT_TITLE_PLACEHOLDER, type AssistantMessage, type AssistantRun, type QueuedMessage, type AssistantStreamEvent, type AssistantStep, type ConversationMessage, type DocumentChange, type LlmCallInfo, type PromptMessage, type PromptSnapshot } from '@attipa/shared-types';
 import { LlmService } from '../llm/llm.service.js';
-import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
+import { LlmAbortedError, LlmError, type ChatMessage, type ChatRequest, type ChatResult, type ToolDefinition } from '../llm/llm.types.js';
 import { ConversationDocument } from '../entities/conversation-document.entity.js';
 import { ConversationMessageRow } from '../entities/conversation-message.entity.js';
 import { ConversationQueueRow } from '../entities/conversation-queue.entity.js';
@@ -143,6 +143,33 @@ function editDistance(a: string, b: string): number {
 export function unknownToolError(name: string, offered: string[]): string {
   const best = offered.map((o) => ({ o, d: editDistance(name, o) })).sort((x, y) => x.d - y.d)[0];
   return `strumento inesistente: ${name}${best && best.d <= 3 ? `. Forse: ${best.o}` : ''}`;
+}
+
+export const ASK_OPERATOR = 'chiedi_operatore';
+
+/** Domande all'operatore: chiude il giro e mostra le domande (dato mancante o richiesta con più letture). */
+const ASK_OPERATOR_TOOL: ToolDefinition = {
+  name: ASK_OPERATOR,
+  description:
+    "Domande all'operatore quando manca un dato necessario o la richiesta ha più letture (anno, decorrenza, oggetto, capitolo, " +
+    'settore, importo). Chiude il giro: le altre chiamate dello stesso passo non partono. Prima chiamata, non dopo aver cercato tutte le ipotesi.',
+  parameters: {
+    type: 'object',
+    properties: {
+      domande: { type: 'array', items: { type: 'string' }, description: 'Domande brevi, una per dato.' },
+      verificato: { type: 'string', description: 'Quel poco già verificato con gli strumenti, se utile alla risposta.' },
+    },
+    required: ['domande'],
+  },
+};
+
+/** Testo della risposta da `chiedi_operatore`: quanto verificato, poi le domande numerate. */
+export function askOperatorReply(args: Record<string, unknown>): string {
+  const raw = args.domande;
+  const domande = (Array.isArray(raw) ? raw : [raw]).map((d) => (typeof d === 'string' ? d.trim() : '')).filter(Boolean);
+  const verificato = typeof args.verificato === 'string' ? args.verificato.trim() : '';
+  const list = (domande.length ? domande : ['Mi servono altri dati per proseguire: quali?']).map((d, i) => `${i + 1}. ${d}`).join('\n');
+  return [verificato, `**Prima di proseguire:**\n${list}`].filter(Boolean).join('\n\n');
 }
 
 const READ_DOCUMENT = new Set(['documento_elenco', 'documento_leggi', 'documento_cerca']);
@@ -571,7 +598,7 @@ export class AssistantService implements OnApplicationBootstrap {
       ...compressHistory(history),
     ];
     const docTools = options.documents ?? null;
-    const tools = docTools ? [...toolset.tools, ...docTools.definitions] : toolset.tools;
+    const tools = [...toolset.tools, ...(docTools ? docTools.definitions : []), ASK_OPERATOR_TOOL];
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
     const mode = this.llm.thinking;
@@ -672,6 +699,13 @@ export class AssistantService implements OnApplicationBootstrap {
           return this.done(answer || draft || '', steps, modifiche, username, uso);
         }
         restart();
+        // Domande all'operatore: il giro finisce qui, le altre chiamate dello stesso passo non partono.
+        const question = res.toolCalls.find((c) => c.name === ASK_OPERATOR);
+        if (question) {
+          emit?.({ tipo: 'passo', strumento: question.name, parametri: question.arguments });
+          steps.push({ tool: question.name, params: question.arguments });
+          return this.done(askOperatorReply(question.arguments), steps, modifiche, username, uso);
+        }
         for (const c of res.toolCalls) emit?.({ tipo: 'passo', strumento: c.name, parametri: c.arguments });
         messages.push({ role: 'assistant', content: res.content, toolCalls: res.toolCalls });
         stepStart = messages.length;
