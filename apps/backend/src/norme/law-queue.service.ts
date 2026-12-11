@@ -84,6 +84,9 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
    */
   assistantGraceMs = 1500;
 
+  /** Ciclo del consumatore in corso (finisce dopo stop()). */
+  private looping: Promise<void> = Promise.resolve();
+
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
   onModuleInit(): void {
@@ -96,6 +99,9 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
     const job = this.current;
     this.current = null;
     if (job) await this.release(job).catch(() => undefined);
+    // Nessun lavoro in esecuzione: il ciclo esce presto (attesa interrotta, o claim appena fatto che rimette in coda);
+    // si aspetta, così un lavoro preso mentre ci si spegne è già tornato in coda.
+    else await this.looping;
   }
 
   register(azione: LawJobAction, handler: LawJobHandler): void {
@@ -105,7 +111,7 @@ export class LawQueueService implements OnModuleInit, OnApplicationShutdown {
   start(): void {
     if (this.running) return;
     this.running = true;
-    void this.loop();
+    this.looping = this.loop().catch(() => undefined);
   }
 
   stop(): void {
