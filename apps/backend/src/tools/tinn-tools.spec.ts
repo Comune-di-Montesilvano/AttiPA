@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TinnQueryDef, TinnViews } from '../tinn/tinn.service.js';
-import { MAX_CHARS_TO_MODEL, MAX_ROWS_TO_MODEL, coerceParams, queryForToolName, resultForModel, tinnTools, toolNameForQuery } from './tinn-tools.js';
+import type { NotaCapitolo } from '@attipa/shared-types';
+import { MAX_CHARS_TO_MODEL, MAX_ROWS_TO_MODEL, chapterRefs, coerceParams, queryForToolName, resultForModel, tinnTools, toolNameForQuery } from './tinn-tools.js';
 
 const storia: TinnQueryDef = {
   name: 'storia_capitolo',
@@ -91,5 +92,41 @@ describe('strumenti Tinn', () => {
     const rows = Array.from({ length: 30 }, (_, i) => [`${i}/0 ${'x'.repeat(1000)}`, 51]);
     const note = JSON.parse(resultForModel({ columns: ['CAP', 'TROVATI'], rows, truncated: false })).note as string;
     expect(note).toMatch(/^Ricerca tagliata: trovati 51, mostrati 30 .* Risultato parziale: mostrate \d+ righe di 30\./);
+  });
+});
+
+describe('note dell\'ente sui capitoli', () => {
+  const nota: NotaCapitolo = {
+    id: 'n1', tipo: 'E', capitolo: 30901, articolo: null, testo: 'Accantonato, mai girato: incassato 0 normale.',
+    validFrom: '2026-01-01', validTo: null, createdBy: 'admin', updatedBy: null,
+  };
+
+  it('capitoli citati: CAP, CAPITOLO/ARTICOLO, parametri, «CAP. E nnnnn» nella descrizione', () => {
+    const r = { columns: ['CAP', 'DESCRIZIONE'], rows: [['10658/0', 'LICENZE SOFTWARE C.U.C. - CAP. E 30901']], truncated: false };
+    expect(chapterRefs('tinn_cerca_capitoli', {}, r)).toEqual([
+      { tipo: 'S', capitolo: 10658, articolo: 0 },
+      { tipo: 'E', capitolo: 30901, articolo: null },
+    ]);
+    const none = { columns: ['A'], rows: [], truncated: false };
+    expect(chapterRefs('tinn_disponibilita_capitolo', { CAPITOLO: 10658, ARTICOLO: 3 }, none)).toEqual([{ tipo: 'S', capitolo: 10658, articolo: 3 }]);
+    expect(chapterRefs('tinn_accertamenti_capitolo', { CAPITOLO: 30901, ARTICOLO: 0 }, none)).toEqual([{ tipo: 'E', capitolo: 30901, articolo: 0 }]);
+    const sql = { columns: ['TIPO', 'CAPITOLO', 'ARTICOLO'], rows: [['E', 30901, 0], ['S', 10658, 0]], truncated: false };
+    expect(chapterRefs('tinn_sql', { sql: 'SELECT … FROM CAPITOLI' }, sql)).toEqual([
+      { tipo: 'E', capitolo: 30901, articolo: 0 },
+      { tipo: 'S', capitolo: 10658, articolo: 0 },
+    ]);
+    const acc = { columns: ['CAP'], rows: [['30901/0']], truncated: false };
+    expect(chapterRefs('tinn_sql', { sql: 'select cap from accertamenti' }, acc)).toEqual([{ tipo: 'E', capitolo: 30901, articolo: 0 }]);
+  });
+
+  it('note in testa al risultato, anche accorciato; nessuna nota: risultato invariato', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => [`${i}/0`, 'x'.repeat(500)]);
+    const text = resultForModel({ columns: ['CAP', 'T'], rows, truncated: false }, [nota]);
+    const out = JSON.parse(text);
+    expect(Object.keys(out)[0]).toBe('note_ente');
+    expect(out.note_ente).toEqual([{ capitolo: 'E 30901', dal: '2026-01-01', nota: nota.testo }]);
+    expect(text.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
+    const plain = { columns: ['A'], rows: [[1]], truncated: false };
+    expect(resultForModel(plain, [])).toBe(resultForModel(plain));
   });
 });

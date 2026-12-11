@@ -1,4 +1,6 @@
 import type { TinnQueryDef, TinnQueryResult, TinnViews } from '../tinn/tinn.service.js';
+import type { NotaCapitolo } from '@attipa/shared-types';
+import type { ChapterRef } from '../fonti/chapter-notes.service.js';
 import type { ToolDefinition } from '../llm/llm.types.js';
 
 export const TINN_INFO_TOOL = 'tinn_info';
@@ -82,7 +84,17 @@ export function coerceParams(def: TinnQueryDef, args: Record<string, unknown>): 
 }
 
 /** Risultato in JSON compatto per il modello, entro MAX_ROWS/MAX_CHARS, con l'indicazione del taglio. */
-export function resultForModel(r: TinnQueryResult): string {
+export function resultForModel(r: TinnQueryResult, notes: NotaCapitolo[] = []): string {
+  // Note dell'ente in testa: prevalgono sulle regole generali e non si perdono quando le righe si accorciano.
+  const noteEnte = notes.length
+    ? {
+        note_ente: notes.map((n) => ({
+          capitolo: `${n.tipo} ${n.capitolo}${n.articolo === null ? '' : `/${n.articolo}`}`,
+          dal: n.validFrom,
+          nota: n.testo,
+        })),
+      }
+    : {};
   let rows = r.rows.slice(0, MAX_ROWS_TO_MODEL);
   // cerca_capitoli: TROVATI = capitoli trovati in tutto; la query ne mostra al più 100, per disponibile. Avviso in testa:
   // il modello tendeva a concludere sui primi mostrati (il capitolo pertinente, con meno disponibile, restava fuori).
@@ -99,7 +111,7 @@ export function resultForModel(r: TinnQueryResult): string {
         : '';
     const note = [cut, partial].filter(Boolean).join(' ');
     // L'avviso in testa: il modello lo legge prima delle righe.
-    return JSON.stringify({ ...(cut ? { note } : {}), columns: r.columns, rows, shown: rows.length, ...(!cut && note ? { note } : {}) });
+    return JSON.stringify({ ...noteEnte, ...(cut ? { note } : {}), columns: r.columns, rows, shown: rows.length, ...(!cut && note ? { note } : {}) });
   };
   let text = encode();
   while (text.length > MAX_CHARS_TO_MODEL && rows.length > 1) {
@@ -107,4 +119,38 @@ export function resultForModel(r: TinnQueryResult): string {
     text = encode();
   }
   return text;
+}
+
+const ENTRATA_TOOL = /accertament|reversal/;
+const ENTRATA_VIEW = /\b(ACCERTAMENTI|REVERSALI)\b/i;
+const CAP = /^(\d+)\/(\d+)$/;
+/** «CAP. E 30901», «CAP.E 30901», «CAP E. 30901»: entrata a cui è vincolato un capitolo di spesa. */
+const CAP_E = /CAP\.?\s*E\.?\s*(\d{4,7})/gi;
+
+const intOrNull = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isInteger(n) ? n : null;
+};
+
+/** Capitoli citati da uno strumento Tinn (parametri, righe, entrate vincolate nelle descrizioni), per le note dell'ente. */
+export function chapterRefs(tool: string, args: Record<string, unknown>, r: TinnQueryResult): ChapterRef[] {
+  const sql = typeof args.sql === 'string' ? args.sql : '';
+  const tipo: 'S' | 'E' = ENTRATA_TOOL.test(tool) || ENTRATA_VIEW.test(sql) ? 'E' : 'S';
+  const refs = new Map<string, ChapterRef>();
+  const add = (t: 'S' | 'E', capitolo: number | null, articolo: number | null) => {
+    if (capitolo !== null && capitolo > 0) refs.set(`${t}|${capitolo}|${articolo}`, { tipo: t, capitolo, articolo });
+  };
+  const col = (name: string) => r.columns.indexOf(name);
+  const [iCap, iCapitolo, iArticolo, iTipo, iDescr] = ['CAP', 'CAPITOLO', 'ARTICOLO', 'TIPO', 'DESCRIZIONE'].map(col);
+  if (!r.rows.length) add(tipo, intOrNull(args.CAPITOLO), intOrNull(args.ARTICOLO));
+  for (const row of r.rows) {
+    const t = iTipo >= 0 && (row[iTipo] === 'S' || row[iTipo] === 'E') ? (row[iTipo] as 'S' | 'E') : tipo;
+    const m = iCap >= 0 && typeof row[iCap] === 'string' ? CAP.exec(row[iCap]) : null;
+    if (m) add(t, Number(m[1]), Number(m[2]));
+    else if (iCapitolo >= 0) add(t, intOrNull(row[iCapitolo]), iArticolo >= 0 ? intOrNull(row[iArticolo]) : null);
+    if (iDescr >= 0 && typeof row[iDescr] === 'string') {
+      for (const e of row[iDescr].matchAll(CAP_E)) add('E', Number(e[1]), null);
+    }
+  }
+  return [...refs.values()];
 }

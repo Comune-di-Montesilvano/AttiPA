@@ -91,6 +91,10 @@ describe('Inventario sicurezza route', () => {
       GET /fonti/incarichi | auth | roles=- | guards=-
       POST /fonti/incarichi | auth | roles=admin | guards=-
       PUT /fonti/incarichi/:id | auth | roles=admin | guards=-
+      GET /fonti/note-capitoli | auth | roles=- | guards=-
+      POST /fonti/note-capitoli | auth | roles=admin | guards=-
+      DELETE /fonti/note-capitoli/:id | auth | roles=admin | guards=-
+      PUT /fonti/note-capitoli/:id | auth | roles=admin | guards=-
       GET /fonti/strutture | auth | roles=- | guards=-
       POST /fonti/strutture | auth | roles=admin | guards=-
       DELETE /fonti/strutture/:id | auth | roles=admin | guards=-

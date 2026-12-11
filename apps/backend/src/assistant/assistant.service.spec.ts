@@ -469,6 +469,7 @@ describe('inizio delle richieste stabile', () => {
     expect(system).toContain("assestato, accertato\n  e incassato dell'entrata");
     expect(system).toContain("se è spendibile lo decide l'operatore");
     expect(system).toMatch(/Ogni affermazione su una norma \([^)]*rotazione e deroghe/);
+    expect(system).toContain("note_ente in un risultato Tinn = indicazioni dell'ente su quel capitolo: prevalgono");
   });
 });
 

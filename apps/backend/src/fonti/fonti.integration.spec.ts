@@ -5,9 +5,10 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
-import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, NormaDraft, OrgUnitInfo } from '@attipa/shared-types';
+import type { AuthResponse, CatalogoItem, ChecklistResponse, VigentiResponse, EnteResponse, Fonte, FonteVersione, Incarico, NormaDraft, NotaCapitolo, OrgUnitInfo } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { Appointment } from '../entities/appointment.entity.js';
+import { ChapterNotesService } from './chapter-notes.service.js';
 
 /** Modulo fonti su Postgres temporaneo: ente, dati storicizzati, strutture, catalogo. */
 describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
@@ -84,6 +85,33 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     const dati = (await api<EnteResponse>('/fonti/ente', operator)).body.dati;
     expect(dati.map((d) => d.asOf)).toEqual(['2025-12-31', '2024-12-31']);
     expect((await send('DELETE', `/fonti/ente/dati/${dati[1]!.id}`, admin)).status).toBe(204);
+  });
+
+  it('note sui capitoli: solo admin, nota nuova chiude la precedente, conflitto, note valide per i capitoli citati', async () => {
+    const nota = { tipo: 'E', capitolo: 90001, articolo: null, testo: 'Fondo accantonato, mai girato: incassato 0 normale.', validFrom: '2026-01-01', validTo: null };
+    expect((await send('POST', '/fonti/note-capitoli', operator, nota)).status).toBe(403);
+    expect((await send('POST', '/fonti/note-capitoli', admin, { ...nota, tipo: 'X' })).status).toBe(400);
+    const a = await send<NotaCapitolo>('POST', '/fonti/note-capitoli', admin, nota);
+    expect(a.status).toBe(201);
+    expect((await send('POST', '/fonti/note-capitoli', admin, { ...nota, validFrom: '2025-06-01' })).status).toBe(409);
+    const b = await send<NotaCapitolo>('POST', '/fonti/note-capitoli', admin, { ...nota, testo: 'Nuova indicazione.', validFrom: '2026-07-01' });
+    expect(b.status).toBe(201);
+    const list = (await api<NotaCapitolo[]>('/fonti/note-capitoli', operator)).body.filter((n) => n.capitolo === 90001);
+    expect(list.map((n) => [n.validFrom, n.validTo])).toEqual([['2026-01-01', '2026-06-30'], ['2026-07-01', null]]);
+    await send('POST', '/fonti/note-capitoli', admin, { tipo: 'S', capitolo: 90002, articolo: 3, testo: 'Solo articolo 3.', validFrom: '2026-01-01', validTo: null });
+
+    const notes = app.get(ChapterNotesService);
+    const testi = async (refs: Parameters<ChapterNotesService['forRefs']>[0], date: string) => (await notes.forRefs(refs, date)).map((n) => n.testo);
+    expect(await testi([{ tipo: 'E', capitolo: 90001, articolo: 0 }], '2026-03-01')).toEqual([nota.testo]);
+    expect(await testi([{ tipo: 'E', capitolo: 90001, articolo: 0 }], '2026-12-11')).toEqual(['Nuova indicazione.']);
+    expect(await testi([{ tipo: 'S', capitolo: 90001, articolo: 0 }], '2026-12-11')).toEqual([]);
+    expect(await testi([{ tipo: 'S', capitolo: 90002, articolo: 0 }], '2026-12-11')).toEqual([]);
+    expect(await testi([{ tipo: 'S', capitolo: 90002, articolo: 3 }], '2026-12-11')).toEqual(['Solo articolo 3.']);
+    expect(await testi([{ tipo: 'S', capitolo: 90002, articolo: null }], '2026-12-11')).toEqual(['Solo articolo 3.']);
+
+    expect((await send('DELETE', `/fonti/note-capitoli/${b.body.id}`, operator)).status).toBe(403);
+    expect((await send('DELETE', `/fonti/note-capitoli/${b.body.id}`, admin)).status).toBe(204);
+    expect((await send('DELETE', `/fonti/note-capitoli/${b.body.id}`, admin)).status).toBe(404);
   });
 
   it('strutture: validità, modifica, cancellazione', async () => {
