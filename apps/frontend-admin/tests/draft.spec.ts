@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDraftSaver } from '../src/draft';
+import { createDraftSaver, draftOnOpen } from '../src/draft';
 
 describe('bozza del messaggio', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -38,5 +38,16 @@ describe('bozza del messaggio', () => {
     d.change('c1', 'nuovo');
     await vi.advanceTimersByTimeAsync(600);
     expect(save.mock.calls).toEqual([['c1', 'nuovo'], ['c1', 'nuovo']]);
+  });
+});
+
+describe('testo nella casella quando si apre una conversazione', () => {
+  it("conversazione aperta dall'elenco: il suo testo salvato, quello in casella non la sovrascrive", () => {
+    expect(draftOnOpen({ adopted: false, server: 'salvato', typed: 'altro' })).toEqual({ text: 'salvato', save: false });
+  });
+  it('chat nata dal testo che si sta scrivendo: resta quello scritto e si salva', () => {
+    expect(draftOnOpen({ adopted: true, server: '', typed: 'Ricerca' })).toEqual({ text: 'Ricerca', save: true });
+    expect(draftOnOpen({ adopted: true, server: 'vecchio', typed: 'Ricerca' })).toEqual({ text: 'Ricerca', save: true });
+    expect(draftOnOpen({ adopted: true, server: 'vecchio', typed: '' })).toEqual({ text: 'vecchio', save: false });
   });
 });

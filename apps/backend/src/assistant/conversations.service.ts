@@ -119,8 +119,22 @@ export class ConversationsService {
     return this.get(owner, c.id);
   }
 
-  /** Chat classica: niente intervista; il titolo lo propone il modello dopo la prima risposta. */
+  /**
+   * Chat classica: niente intervista; il titolo lo propone il modello dopo la prima risposta. Una sola chat mai
+   * inviata per operatore (nessun messaggio, coda o documento; titolo provvisorio, non fissata): se c'è, si riapre
+   * quella con il suo testo in scrittura.
+   */
   async createChat(owner: string): Promise<ConversationDetail> {
+    const [unsent] = (await this.ds.query(
+      `SELECT c.id FROM conversations c
+        WHERE c.proprietario = $1 AND c.tipo = 'chat' AND c.titolo = $2 AND NOT c.fissata
+          AND NOT EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversazione = c.id)
+          AND NOT EXISTS (SELECT 1 FROM conversation_queue q WHERE q.conversazione = c.id)
+          AND NOT EXISTS (SELECT 1 FROM conversation_documents d WHERE d.conversazione = c.id)
+        ORDER BY c.creata DESC LIMIT 1`,
+      [owner, CHAT_TITLE_PLACEHOLDER],
+    )) as { id: string }[];
+    if (unsent) return this.get(owner, unsent.id);
     const c = this.repo.create({ id: randomUUID(), proprietario: owner, tipo: 'chat', titolo: CHAT_TITLE_PLACEHOLDER, intervista: null, ultimaAttivita: new Date() });
     await this.repo.insert(c);
     return this.get(owner, c.id);
