@@ -274,6 +274,15 @@ describe('ragionamento quando serve', () => {
     expect(thinkingOf(requests)).toEqual([false, false, true]);
   });
 
+  it('chat con documento in sola lettura e una ricerca Tinn: nessuna revisione della bozza', async () => {
+    const run = vi.fn().mockResolvedValue({ text: 'testo', step: { tool: 'documento_leggi', params: {} } });
+    const documents = { definitions: [{ name: 'documento_leggi', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
+    const { llm, requests } = fakeLlm([call('documento_leggi', {}), tinnCall, text('Disponibile 3.820,70 €')]);
+    const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { documents });
+    expect(res.reply).toBe('Disponibile 3.820,70 €');
+    expect(requests).toHaveLength(3);
+  });
+
   it('atto con documenti modificabili: ragiona a ogni passo, senza chiamata in più', async () => {
     const run = vi.fn().mockResolvedValue({ text: 'ok', step: { tool: 'documento_modifica', params: {} } });
     const documents = { definitions: [{ name: 'documento_modifica', description: 'd', parameters: { type: 'object' as const, properties: {}, required: [] } }], run };
@@ -305,7 +314,9 @@ describe('ragionamento quando serve', () => {
     expect(needsReasoning({ atto: true, tools: [] })).toBe(true);
     expect(needsReasoning({ atto: false, tools: ['normattiva_scarica'] })).toBe(true);
     expect(needsReasoning({ atto: false, tools: ['fonti_vigenti'] })).toBe(true);
-    expect(needsReasoning({ atto: false, tools: ['tinn_info', 'documento_leggi'] })).toBe(true);
+    // Leggere gli allegati non è una famiglia: offerta allegata + Tinn resta una domanda di disponibilità.
+    expect(needsReasoning({ atto: false, tools: ['documento_elenco', 'tinn_info', 'documento_leggi'] })).toBe(false);
+    expect(needsReasoning({ atto: false, tools: ['documento_leggi', 'tinn_info', 'norme_cerca'] })).toBe(true);
   });
 });
 
@@ -390,12 +401,15 @@ describe('inizio delle richieste stabile', () => {
     expect(down.requests[0]!.messages[0]!.content).toContain('tinn_info');
   });
 
-  it('regole: una sola ricerca di capitoli, al più 3 proposte', async () => {
+  it('regole: radici specifiche, ricerca tagliata da restringere, solo capitoli pertinenti', async () => {
     const { llm, requests } = fakeLlm([text('ok')]);
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     const system = requests[0]!.messages[0]!.content;
-    expect(system).toContain('una sola tinn_cerca_capitoli');
-    expect(system).toContain('Al più 3 proposte');
+    expect(system).toContain("radici specifiche dell'oggetto");
+    expect(system).toContain('Ricerca tagliata: restringi');
+    expect(system).toContain('non lo stesso creditore');
+    expect(system).toContain('Al più 3 proposte pertinenti');
+    expect(system).toContain('non elencare gli scartati');
   });
 });
 

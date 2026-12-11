@@ -60,15 +60,23 @@ export function coerceParams(def: TinnQueryDef, args: Record<string, unknown>): 
 /** Risultato in JSON compatto per il modello, entro MAX_ROWS/MAX_CHARS, con l'indicazione del taglio. */
 export function resultForModel(r: TinnQueryResult): string {
   let rows = r.rows.slice(0, MAX_ROWS_TO_MODEL);
-  const encode = () =>
-    JSON.stringify({
-      columns: r.columns,
-      rows,
-      shown: rows.length,
-      ...(rows.length < r.rows.length || r.truncated
-        ? { note: `Risultato parziale: mostrate ${rows.length} righe di ${r.rows.length}${r.truncated ? '+' : ''}. Restringi i parametri per vedere il resto.` }
-        : {}),
-    });
+  // cerca_capitoli: TROVATI = capitoli trovati in tutto; la query ne mostra al più 30, per disponibile. Avviso in testa:
+  // il modello tendeva a concludere sui primi 30 (il capitolo pertinente, con meno disponibile, restava fuori).
+  const ti = r.columns.indexOf('TROVATI');
+  const found = ti >= 0 ? Number(r.rows[0]?.[ti]) : NaN;
+  const cut =
+    Number.isFinite(found) && found > r.rows.length
+      ? `Ricerca tagliata: trovati ${found}, mostrati ${r.rows.length} (i primi per disponibile). Il capitolo pertinente può essere tra gli esclusi: restringi con le radici specifiche dell'oggetto prima di concludere.`
+      : '';
+  const encode = () => {
+    const partial =
+      rows.length < r.rows.length || r.truncated
+        ? `Risultato parziale: mostrate ${rows.length} righe di ${r.rows.length}${r.truncated ? '+' : ''}. Restringi i parametri per vedere il resto.`
+        : '';
+    const note = [cut, partial].filter(Boolean).join(' ');
+    // L'avviso in testa: il modello lo legge prima delle righe.
+    return JSON.stringify({ ...(cut ? { note } : {}), columns: r.columns, rows, shown: rows.length, ...(!cut && note ? { note } : {}) });
+  };
   let text = encode();
   while (text.length > MAX_CHARS_TO_MODEL && rows.length > 1) {
     rows = rows.slice(0, Math.max(1, Math.floor(rows.length / 2)));
