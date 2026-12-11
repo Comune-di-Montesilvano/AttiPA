@@ -20,7 +20,13 @@ export class LlmService {
     this.cfg = config.get('llm', { infer: true });
     this.provider =
       this.cfg.provider === 'openai-compatible'
-        ? new OpenAiCompatibleProvider({ baseUrl: this.cfg.baseUrl, model: this.cfg.model, apiKey: this.cfg.apiKey, timeoutMs: this.cfg.timeoutMs })
+        ? new OpenAiCompatibleProvider({
+            baseUrl: this.cfg.baseUrl,
+            model: this.cfg.model,
+            apiKey: this.cfg.apiKey,
+            timeoutMs: this.cfg.timeoutMs,
+            sampling: this.cfg.sampling,
+          })
         : null;
     this.embedProvider =
       this.provider && this.cfg.embedBaseUrl
