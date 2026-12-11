@@ -179,7 +179,7 @@ describe.skipIf(!process.env.DATABASE_URL)('coda verso Normattiva', () => {
     queue.register('scarica', () => new Promise(() => undefined));
     const id = await queue.enqueue({ azione: 'scarica', chiave: 'appena-preso', origine: 'catalogo' });
     const real = ds.query.bind(ds);
-    const spy = vi.spyOn(ds, 'query').mockImplementation(async (sql: string, params?: unknown[]) => {
+    const spy = vi.spyOn(ds, 'query').mockImplementation(async (sql: string, params?: Parameters<DataSource['query']>[1]) => {
       const out = (await real(sql, params)) as unknown;
       // Il claim è già nel DB, il servizio lo riceve dopo.
       if (sql.includes("SET stato = 'in_corso'")) await sleep(300);
