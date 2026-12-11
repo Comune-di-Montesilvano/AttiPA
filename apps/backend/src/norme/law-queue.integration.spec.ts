@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
@@ -173,6 +173,28 @@ describe.skipIf(!process.env.DATABASE_URL)('coda verso Normattiva', () => {
     release();
     await sleep(50);
     expect((await queue.status(id)).stato).toBe('in_coda');
+  });
+
+  it('spegnimento con il lavoro appena preso (claim scritto, risposta non ancora arrivata): torna in coda prima della fine', async () => {
+    queue.register('scarica', () => new Promise(() => undefined));
+    const id = await queue.enqueue({ azione: 'scarica', chiave: 'appena-preso', origine: 'catalogo' });
+    const real = ds.query.bind(ds);
+    const spy = vi.spyOn(ds, 'query').mockImplementation(async (sql: string, params?: unknown[]) => {
+      const out = (await real(sql, params)) as unknown;
+      // Il claim è già nel DB, il servizio lo riceve dopo.
+      if (sql.includes("SET stato = 'in_corso'")) await sleep(300);
+      return out;
+    });
+    try {
+      queue.start();
+      for (let i = 0; i < 50 && (await queue.status(id)).stato !== 'in_corso'; i++) await sleep(20);
+      expect((await queue.status(id)).stato).toBe('in_corso');
+      await queue.onApplicationShutdown();
+      const [row] = (await real(`SELECT stato, tentativi FROM law_imports WHERE id = $1`, [id])) as { stato: string; tentativi: number }[];
+      expect(row).toEqual({ stato: 'in_coda', tentativi: 0 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('lavoro ripreso da un altro consumatore: l\'esito del primo non lo sovrascrive', async () => {
