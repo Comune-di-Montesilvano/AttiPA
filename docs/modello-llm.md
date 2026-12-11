@@ -35,6 +35,11 @@ can lead to performance degradation and endless repetitions.»
 variabili ogni chiamata va con `temperature 0.1`. Il 2026-12-11, con quel valore e il ragionamento acceso, il modello ha
 ripetuto le stesse frasi circa 30 volte in 45.000 caratteri di ragionamento, senza rispondere.
 
+Con il ragionamento a `temperature 1.0` il modello FP4 inseriva parole cinesi nelle risposte in italiano (2 risposte su 2
+nel banco di prova del 2026-12-11). Con `temperature 0.6` (stessi top_p/top_k) nessuna in 6 risposte, senza perdita di
+qualità visibile. `min_p` > 0 non è utilizzabile: vLLM con speculative decoding lo rifiuta («The min_p and logit_bias
+sampling parameters are not yet supported with speculative decoding», HTTP 400).
+
 ## Ragionamento (thinking)
 
 Scheda Qwen, *API Usage*:
