@@ -20,9 +20,11 @@ export interface LiveRun {
   /** Frammenti ricevuti nella chiamata in corso: in vLLM circa un token ciascuno. */
   pezzi: number;
   fase: Fase;
+  /** Il testo a video è la bozza, in revisione critica: la risposta rivista lo sostituirà. */
+  revisione: boolean;
 }
 
-export const startRun = (now: number, domanda = ''): LiveRun => ({ domanda, passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, fase: 'attesa' });
+export const startRun = (now: number, domanda = ''): LiveRun => ({ domanda, passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, fase: 'attesa', revisione: false });
 
 const withCurrent = (r: LiveRun, f: (c: LiveCall) => LiveCall): LiveCall[] => [...r.chiamate.slice(0, -1), f(r.chiamate[r.chiamate.length - 1]!)];
 
@@ -36,7 +38,9 @@ export function applyEvent(r: LiveRun, e: AssistantStreamEvent, now: number): Li
     case 'testo':
       return { ...r, testo: r.testo + e.delta, inizio: first(r, now), pezzi: r.pezzi + 1, fase: 'scrive' };
     case 'ricomincia':
-      return { ...r, testo: '' };
+      return { ...r, testo: '', revisione: false };
+    case 'revisione':
+      return { ...r, revisione: true, chiamate: withCurrent(r, (c) => ({ ...c, revisione: true })) };
     case 'ragionamento':
       return { ...r, chiamate: withCurrent(r, (c) => ({ ...c, ragionamento: c.ragionamento + e.delta })), inizio: first(r, now), pezzi: r.pezzi + 1, fase: 'ragiona' };
     case 'chiamata':
@@ -90,6 +94,8 @@ export function fromRun(g: AssistantRun, now: number): LiveRun {
     inizio: now,
     pezzi: 0,
     fase: inCorso && last && !last.info && last.ragionamento ? 'ragiona' : inCorso && g.testo ? 'scrive' : 'attesa',
+    // Dal server non si distingue la bozza dai primi pezzi della risposta rivista: in corso dopo la revisione = bozza.
+    revisione: inCorso && g.chiamate.some((c) => c.revisione),
   };
 }
 

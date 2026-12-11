@@ -94,6 +94,19 @@ describe('applyRunEvent', () => {
     expect(applyRunEvent(r, { tipo: 'coda', coda: [] })).toBe(r);
   });
 
+  it('revisione: la chiamata successiva è quella di revisione della bozza, anche dopo una chiamata finita', () => {
+    const r = [
+      { tipo: 'ragionamento', delta: 'bozza pensata' },
+      { tipo: 'chiamata', chiamata: info('stop') },
+      { tipo: 'revisione' },
+      { tipo: 'ragionamento', delta: 'ricontrollo' },
+    ].reduce((x, e) => applyRunEvent(x, e as never), run);
+    expect(r.chiamate).toEqual([
+      { info: info('stop'), ragionamento: 'bozza pensata' },
+      { info: null, ragionamento: 'ricontrollo', revisione: true },
+    ]);
+  });
+
   it('prompt legato alla chiamata che parte: il ragionamento che segue va sulla stessa', () => {
     const p = (testo: string): PromptSnapshot => ({ messaggi: [{ ruolo: 'user', testo }], strumenti: [], ragionamento: true, toolChoice: null });
     const r = [

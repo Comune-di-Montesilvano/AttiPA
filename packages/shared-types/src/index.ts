@@ -750,6 +750,8 @@ export interface RunCall {
   ragionamento: string;
   /** Solo con LLM_SAVE_PROMPTS: cosa è stato mandato al modello. Mai sul canale live (pesante). */
   prompt?: PromptSnapshot;
+  /** Chiamata di revisione critica della bozza (il testo a video era la bozza). */
+  revisione?: boolean;
 }
 
 export type RunStato = 'in_corso' | 'finito' | 'interrotto' | 'errore';
@@ -801,6 +803,8 @@ export type AssistantStreamEvent =
   | { tipo: 'ragionamento'; delta: string }
   /** Richiesta della chiamata che parte (solo con LLM_SAVE_PROMPTS; salvata nel giro, non trasmessa). */
   | { tipo: 'prompt'; prompt: PromptSnapshot }
+  /** La bozza scritta passa alla revisione critica: la prossima chiamata la ricontrolla. */
+  | { tipo: 'revisione' }
   /** Fine di una chiamata al modello: token e durata. */
   | { tipo: 'chiamata'; chiamata: LlmCallInfo }
   | { tipo: 'fine'; messaggio: ConversationMessage }
@@ -830,6 +834,12 @@ export function applyRunEvent(r: AssistantRun, e: AssistantStreamEvent): Assista
       return { ...r, chiamate: current((c) => ({ ...c, info: e.chiamata })) };
     case 'prompt':
       return { ...r, chiamate: current((c) => ({ ...c, prompt: e.prompt })) };
+    case 'revisione': {
+      // La chiamata della bozza è finita: si apre quella di revisione (o si marca quella già aperta).
+      const last = r.chiamate[r.chiamate.length - 1];
+      const chiamate = last && !last.info ? [...r.chiamate.slice(0, -1), { ...last, revisione: true }] : [...r.chiamate, { info: null, ragionamento: '', revisione: true }];
+      return { ...r, chiamate };
+    }
     default:
       return r;
   }
@@ -837,7 +847,7 @@ export function applyRunEvent(r: AssistantRun, e: AssistantStreamEvent): Assista
 
 /** Giro senza i prompt (canale live: si leggono dal dettaglio del giro). */
 export function withoutPrompts(r: AssistantRun): AssistantRun {
-  return { ...r, chiamate: r.chiamate.map(({ info, ragionamento }) => ({ info, ragionamento })) };
+  return { ...r, chiamate: r.chiamate.map(({ prompt: _prompt, ...c }) => c) };
 }
 
 export interface ConversationMessage {
