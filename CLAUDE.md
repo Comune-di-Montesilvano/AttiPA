@@ -58,10 +58,15 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   Capitolo di una spesa: `tinn_cerca_capitoli` (radici `TELEVIS|ATTREZZ` su descrizione del capitolo e del PdC).
 - **Ragionamento e revisione critica** (`LLM_THINKING`, `chat_template_kwargs.enable_thinking` di vLLM/Qwen3; decide
   solo il backend). Priorità dell'utente: correttezza prima di tutto; velocità solo per le domande semplici.
-  *Semplice* (primo messaggio, niente atto/documenti, al più una famiglia di strumenti): passi senza ragionamento,
-  nessuna revisione. *A fuoco* (atto, documenti, giro successivo, oppure norme/fonti o più famiglie usate): ragiona a
-  ogni passo e la bozza passa da un giro di revisione (`REVIEW`: affermazioni verificate sui risultati, strumenti
-  usabili, risposta rivista salvata; vuota → bozza). `off`: né ragionamento né revisione. Titolo e riassunto mai.
+  Ragionamento a ogni passo con atto, documenti modificabili, allegati o seguito di una conversazione; altrimenti
+  passi senza ragionamento. Revisione della bozza (`REVIEW`: affermazioni verificate sui risultati, strumenti usabili,
+  risposta rivista salvata; vuota → bozza; evento `revisione`, a video «Bozza: in revisione…») solo con atto,
+  documenti da scrivere/rivedere, norme/fonti o più famiglie di strumenti nel giro; leggere gli allegati
+  (`documento_elenco/leggi/cerca`) non conta e il seguito di una conversazione da solo nemmeno. `off`: né ragionamento
+  né revisione. Titolo e riassunto mai.
+- **Parametri del modello** (`LLM_SAMPLING_THINKING` / `LLM_SAMPLING_INSTRUCT`, JSON): i valori della scheda del modello,
+  estratti e fonti in `docs/modello-llm.md`. Senza, `temperature 0.1`: con il ragionamento acceso il modello gira in
+  tondo. A ogni cambio di modello rileggere la scheda e aggiornare doc e `.env`.
   Prompt di sistema per principi, telegrafico (priorità, verifica, Tinn, norme, premesse); storia compressa
   (`compressHistory`: risposte vecchie dell'assistente senza grassetto, emoji, separatori, righe vuote).
   Banco di prova locale con conversazioni reali (fuori dal repo); il banco vero verrà dalla cronologia di
