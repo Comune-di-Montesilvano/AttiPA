@@ -56,4 +56,21 @@ describe('strumenti Tinn', () => {
     expect(wide.length).toBeLessThanOrEqual(MAX_CHARS_TO_MODEL);
     expect(JSON.parse(wide).note).toContain('Risultato parziale');
   });
+
+  it('ricerca con TROVATI oltre le righe: avviso in testa, prima delle righe', () => {
+    const rows = Array.from({ length: 30 }, (_, i) => [`${i}/0`, 51]);
+    const text = resultForModel({ columns: ['CAP', 'TROVATI'], rows, truncated: false });
+    expect(Object.keys(JSON.parse(text))[0]).toBe('note');
+    expect(JSON.parse(text).note).toBe(
+      "Ricerca tagliata: trovati 51, mostrati 30 (i primi per disponibile). Il capitolo pertinente può essere tra gli esclusi: restringi con le radici specifiche dell'oggetto prima di concludere.",
+    );
+    const all = resultForModel({ columns: ['CAP', 'TROVATI'], rows: rows.slice(0, 5).map(([c]) => [c, 5]), truncated: false });
+    expect(JSON.parse(all).note).toBeUndefined();
+  });
+
+  it('ricerca tagliata e righe troppo lunghe: restano entrambi gli avvisi', () => {
+    const rows = Array.from({ length: 30 }, (_, i) => [`${i}/0 ${'x'.repeat(1000)}`, 51]);
+    const note = JSON.parse(resultForModel({ columns: ['CAP', 'TROVATI'], rows, truncated: false })).note as string;
+    expect(note).toMatch(/^Ricerca tagliata: trovati 51, mostrati 30 .* Risultato parziale: mostrate \d+ righe di 30\./);
+  });
 });

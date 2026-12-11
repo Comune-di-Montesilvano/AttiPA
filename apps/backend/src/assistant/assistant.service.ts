@@ -128,6 +128,8 @@ export function compressHistory(history: AssistantMessage[]): AssistantMessage[]
 }
 
 /** Famiglia di uno strumento: prefisso prima di «_» (normattiva conta come norme). */
+const READ_DOCUMENT = new Set(['documento_elenco', 'documento_leggi', 'documento_cerca']);
+
 const family = (tool: string) => {
   const f = tool.split('_')[0]!;
   return f === 'normattiva' ? 'norme' : f;
@@ -139,7 +141,8 @@ const family = (tool: string) => {
  */
 export function needsReasoning(o: { atto: boolean; tools: string[] }): boolean {
   if (o.atto) return true;
-  const families = new Set(o.tools.map(family));
+  // Leggere gli allegati (documento_elenco/leggi/cerca) non conta: è il lavoro di base di un giro con un allegato.
+  const families = new Set(o.tools.filter((t) => !READ_DOCUMENT.has(t)).map(family));
   return families.has('norme') || families.has('fonti') || families.size >= 2;
 }
 
@@ -555,13 +558,14 @@ export class AssistantService implements OnApplicationBootstrap {
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
     const mode = this.llm.thinking;
-    // Revisione critica della bozza solo se il giro la merita: atto o documenti, oppure norme/fonti o più famiglie
-    // di strumenti usate in questo giro. Il seguito di una conversazione da solo no («Rispondi solo: ok» non si rivede).
-    const focusedFromStart = Boolean(options.atto) || Boolean(options.documents);
+    // Revisione critica della bozza solo se il giro la merita: atto o documenti da scrivere/rivedere, oppure norme/fonti
+    // o più famiglie di strumenti usate in questo giro. Non basta il seguito di una conversazione («Rispondi solo: ok»)
+    // né un documento in sola lettura (offerta allegata a una chat: la revisione raddoppiava i tempi).
+    const focusedFromStart = Boolean(options.atto) || Boolean(options.edits);
     const focusedNow = () => focusedFromStart || needsReasoning({ atto: false, tools: steps.map((s) => s.tool) });
     // Ragionamento a ogni passo anche nel seguito di una conversazione (la domanda si appoggia alle risposte prima).
     const followUp = history.some((m) => m.role === 'assistant');
-    const stepThinking = mode === 'auto' && (Boolean(options.edits) || focusedFromStart || followUp);
+    const stepThinking = mode === 'auto' && (focusedFromStart || Boolean(options.documents) || followUp);
     let draft: string | null = null;
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
