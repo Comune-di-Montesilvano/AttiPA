@@ -32,3 +32,12 @@ export function createDraftSaver(save: (convId: string, testo: string) => Promis
     flush,
   };
 }
+
+/**
+ * Testo della casella all'apertura di una conversazione. Aperta dall'elenco: il suo testo salvato. Chat nata dal
+ * testo che si sta scrivendo (nessuna conversazione aperta): resta quello scritto e si salva lì.
+ */
+export function draftOnOpen(o: { adopted: boolean; server: string; typed: string }): { text: string; save: boolean } {
+  if (o.adopted && o.typed) return { text: o.typed, save: true };
+  return { text: o.server, save: false };
+}

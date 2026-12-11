@@ -654,6 +654,28 @@ describe.skipIf(!process.env.DATABASE_URL)('conversazioni salvate', () => {
         expect(giro.chiamate[0]!.ragionamento).toBe('Inizio');
       });
 
+      it('una sola chat mai inviata per operatore: «Nuova» riapre quella, con il testo in scrittura', async () => {
+        const ds = app.get(DataSource);
+        // Partenza pulita: chat vuote lasciate dai test precedenti.
+        await ds.query(`DELETE FROM conversations c WHERE c.tipo = 'chat' AND NOT EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversazione = c.id)`);
+        const a = await chat();
+        await anna(`/assistant/conversazioni/${a.id}/bozza`, { method: 'PUT', body: JSON.stringify({ testo: 'Ricerca capitoli' }) });
+        const again = await chat();
+        expect(again.id).toBe(a.id);
+        expect(again.bozza).toBe('Ricerca capitoli');
+        expect((await chat(bruno)).id).not.toBe(a.id);
+        replies = [text('Ok')];
+        await enqueue(a.id, 'Domanda');
+        await until(async () => (await detail(a.id)).messaggi.length === 2);
+        // Inviata: non è più una bozza, «Nuova» ne apre un'altra.
+        const next = await chat();
+        expect(next.id).not.toBe(a.id);
+        expect(next.bozza).toBe('');
+        // Rinominata (o fissata) dall'operatore: è sua, non una chat da riusare.
+        await anna(`/assistant/conversazioni/${next.id}`, { method: 'PATCH', body: JSON.stringify({ titolo: 'Appunti' }) });
+        expect((await chat()).id).not.toBe(next.id);
+      });
+
       it('bozza del messaggio: salvata sul server, solo dal proprietario, resta dopo un invio', async () => {
         const c = await fixedChat();
         const put = (testo: unknown, who = anna) =>

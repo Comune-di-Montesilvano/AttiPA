@@ -37,7 +37,7 @@ import { applyEvent, fromRun, looksLooping, openCallLabel, pendingQuestion, prom
 import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, num, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
 import { Markdown } from './Markdown';
-import { createDraftSaver } from './draft';
+import { createDraftSaver, draftOnOpen } from './draft';
 
 
 const bubble = (ruolo: ConversationMessage['ruolo']) =>
@@ -206,6 +206,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const drafts = useRef(createDraftSaver(saveDraft, 700));
   const detailRef = useRef(detail);
   detailRef.current = detail;
+  const inputRef = useRef('');
+  inputRef.current = input;
+  // Chat creata (o riaperta) per il testo che si sta scrivendo: all'apertura resta quel testo.
+  const adopted = useRef<string | null>(null);
+  const creating = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -282,9 +287,11 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   // Conversazione aperta: torna il suo messaggio in scrittura; uscendo (o chiudendo la pagina) si salva subito.
   useEffect(() => {
     if (!convId) return;
-    const b = detailRef.current?.bozza ?? '';
-    drafts.current.known(convId, b);
-    setInput(b);
+    const open = draftOnOpen({ adopted: adopted.current === convId, server: detailRef.current?.bozza ?? '', typed: inputRef.current });
+    adopted.current = null;
+    drafts.current.known(convId, detailRef.current?.bozza ?? '');
+    setInput(open.text);
+    if (open.save) drafts.current.change(convId, open.text);
     const flush = () => drafts.current.flush();
     window.addEventListener('beforeunload', flush);
     return () => {
@@ -335,6 +342,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
   const ensureChat = async (): Promise<ConversationDetail> => {
     if (detail) return detail;
     const c = await createChat();
+    adopted.current = c.id;
     setDetail(c);
     // In elenco subito, non solo a risposta finita.
     void reloadList();
@@ -496,10 +504,21 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
             size="xs"
             disabled={busy}
             onClick={() => {
-              setDetail(null);
               setNotes([]);
               setConverting(false);
-              setInterview(mode === 'atto');
+              if (mode === 'atto') {
+                setDetail(null);
+                setInterview(true);
+                return;
+              }
+              // Chat: si apre l'unica chat mai inviata (con il suo testo in scrittura), o ne nasce una.
+              setInterview(false);
+              void createChat()
+                .then((c) => {
+                  setDetail(c);
+                  void reloadList();
+                })
+                .catch((err: unknown) => setError(errorText(err)));
             }}
           >
             Nuova
@@ -664,6 +683,13 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                     const v = e.currentTarget.value;
                     setInput(v);
                     if (detail) drafts.current.change(detail.id, v);
+                    else if (mode === 'chat' && v.trim() && !creating.current) {
+                      // Primo testo di una chat nuova: la chat nasce (o si riapre quella mai inviata) e il testo si salva lì.
+                      creating.current = true;
+                      ensureChat()
+                        .catch((err: unknown) => setError(errorText(err)))
+                        .finally(() => (creating.current = false));
+                    }
                   }}
                   onKeyDown={onKey}
                   placeholder={
