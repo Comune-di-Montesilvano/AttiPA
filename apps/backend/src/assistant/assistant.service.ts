@@ -555,11 +555,13 @@ export class AssistantService implements OnApplicationBootstrap {
     const steps: AssistantStep[] = [];
     const modifiche: DocumentChange[] = [];
     const mode = this.llm.thinking;
-    // Contesto a fuoco (atto, documenti, giro successivo; oppure norme/fonti o più famiglie di strumenti usate):
-    // ragionamento e revisione critica. Domanda semplice: risposta veloce.
-    const focusedFromStart = Boolean(options.atto) || Boolean(options.documents) || history.some((m) => m.role === 'assistant');
+    // Revisione critica della bozza solo se il giro la merita: atto o documenti, oppure norme/fonti o più famiglie
+    // di strumenti usate in questo giro. Il seguito di una conversazione da solo no («Rispondi solo: ok» non si rivede).
+    const focusedFromStart = Boolean(options.atto) || Boolean(options.documents);
     const focusedNow = () => focusedFromStart || needsReasoning({ atto: false, tools: steps.map((s) => s.tool) });
-    const stepThinking = mode === 'auto' && (Boolean(options.edits) || focusedFromStart);
+    // Ragionamento a ogni passo anche nel seguito di una conversazione (la domanda si appoggia alle risposte prima).
+    const followUp = history.some((m) => m.role === 'assistant');
+    const stepThinking = mode === 'auto' && (Boolean(options.edits) || focusedFromStart || followUp);
     let draft: string | null = null;
     // Streaming: il testo già mostrato che non diventa la risposta (bozza, testo prima di tool call) si ritira.
     const emit = options.onEvent;
@@ -635,8 +637,9 @@ export class AssistantService implements OnApplicationBootstrap {
         if (res.toolCalls.length === 0) {
           const answer = visible(res.content);
           if (draft === null && answer && mode !== 'off' && focusedNow()) {
-            // Bozza: si rivede (con gli strumenti) prima di rispondere.
+            // Bozza: si rivede (con gli strumenti) prima di rispondere. A video resta, segnata come in revisione.
             draft = answer;
+            emit?.({ tipo: 'revisione' });
             withdraw = shown;
             shown = false;
             // stepStart resta: la revisione vede i risultati interi come li ha visti la bozza.

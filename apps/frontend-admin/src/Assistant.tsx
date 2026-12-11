@@ -136,6 +136,7 @@ function RunDetail({ run, now, running }: { run: LiveRun; now: number; running: 
           <li key={i}>
             <details open={inCorso}>
               <summary>
+                {c.revisione && 'Revisione della bozza · '}
                 {c.info ? `Modello: ${callLine(c.info)}` : openCallLabel(run, now, running)}
                 {c.ragionamento && ` · ragionamento ${num(c.ragionamento.length)} caratteri`}
               </summary>
@@ -630,7 +631,16 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                     </ul>
                   )}
                   <RunDetail run={live} now={now} running />
-                  {live.testo ? <p style={{ whiteSpace: 'pre-wrap' }}>{live.testo}</p> : <p>L&apos;assistente sta lavorando…</p>}
+                  {live.testo && live.revisione && (
+                    <Text size="sm" c="dimmed" fs="italic">
+                      Bozza: in revisione…
+                    </Text>
+                  )}
+                  {live.testo ? (
+                    <p style={{ whiteSpace: 'pre-wrap', opacity: live.revisione ? 0.6 : 1 }}>{live.testo}</p>
+                  ) : (
+                    <p>L&apos;assistente sta lavorando…</p>
+                  )}
                 </div>
               )}
               {detail && (running || queue.length > 0) && (

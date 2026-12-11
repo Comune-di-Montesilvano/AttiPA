@@ -127,3 +127,24 @@ describe('prompt mandato al modello (debug)', () => {
     );
   });
 });
+
+describe('bozza in revisione', () => {
+  const ev = (r: ReturnType<typeof startRun>, ...es: AssistantStreamEvent[]) => es.reduce((x, e) => applyEvent(x, e, 0), r);
+
+  it('la bozza resta a video segnata come in revisione; la risposta rivista toglie il segno', () => {
+    const draft = ev(startRun(0), { tipo: 'testo', delta: 'bozza' }, { tipo: 'chiamata', chiamata: call('stop') }, { tipo: 'revisione' });
+    expect(draft).toMatchObject({ testo: 'bozza', revisione: true });
+    expect(draft.chiamate.at(-1)).toMatchObject({ info: null, revisione: true });
+    const final = ev(draft, { tipo: 'ragionamento', delta: 'ricontrollo' }, { tipo: 'ricomincia' }, { tipo: 'testo', delta: 'finale' });
+    expect(final).toMatchObject({ testo: 'finale', revisione: false });
+  });
+
+  it('giro riaperto durante la revisione: bozza ancora segnata', () => {
+    const r = fromRun(
+      { id: 'g', stato: 'in_corso', domanda: 'd', inizio: '', fine: null, errore: null, messaggioId: null, passi: [], testo: 'bozza', chiamate: [{ info: call('stop'), ragionamento: '' }, { info: null, ragionamento: 'r', revisione: true }] },
+      0,
+    );
+    expect(r.revisione).toBe(true);
+    expect(fromRun({ id: 'g', stato: 'finito', domanda: 'd', inizio: '', fine: '', errore: null, messaggioId: 'm', passi: [], testo: 'ok', chiamate: [{ info: call('stop'), ragionamento: '', revisione: true }] }, 0).revisione).toBe(false);
+  });
+});

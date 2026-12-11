@@ -240,6 +240,25 @@ describe('ragionamento quando serve', () => {
     expect(thinkingOf(requests)).toEqual([false, false]);
   });
 
+  it('seguito di una chat, senza atto né norme: ragiona ma nessuna revisione della bozza', async () => {
+    const followUp = [{ role: 'user' as const, content: 'storia del capitolo 10565' }, { role: 'assistant' as const, content: 'Ecco la storia.' }, { role: 'user' as const, content: 'Rispondi solo: ok.' }];
+    const plain = fakeLlm([text('ok')]);
+    expect((await new AssistantService(plain.llm, fakeTinn()).chat(followUp, 'mrossi', now)).reply).toBe('ok');
+    expect(plain.requests).toHaveLength(1);
+    expect(thinkingOf(plain.requests)).toEqual([true]);
+    const tinn = fakeLlm([tinnCall, text('Disponibile 1.500,50 €')]);
+    expect((await new AssistantService(tinn.llm, fakeTinn()).chat(followUp, 'mrossi', now)).reply).toBe('Disponibile 1.500,50 €');
+    expect(tinn.requests).toHaveLength(2);
+  });
+
+  it('seguito di una chat con norme usate: la bozza si rivede', async () => {
+    const followUp = [{ role: 'user' as const, content: 'a' }, { role: 'assistant' as const, content: 'b' }, { role: 'user' as const, content: 'serve il DURC?' }];
+    const { llm, requests } = fakeLlm([call('norme_cerca', { domanda: 'DURC' }), text('bozza'), text('Finale')]);
+    const search = vi.fn().mockResolvedValue({ hits: [], excluded: { allegato: 0, transitorie: 0 }, alsoIn: [] });
+    expect((await new AssistantService(llm, fakeTinn(), { search }).chat(followUp, 'mrossi', now)).reply).toBe('Finale');
+    expect(requests).toHaveLength(3);
+  });
+
   it('atto: ragiona a ogni passo e rivede la bozza', async () => {
     const { llm, requests } = fakeLlm([tinnCall, text('bozza'), text('Risposta ragionata')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now, { atto: true });
@@ -504,6 +523,7 @@ describe('eventi in streaming', () => {
     expect(events.filter((e) => (e as { tipo: string }).tipo !== 'chiamata')).toEqual([
       { tipo: 'passo', strumento: 'tinn_storia_capitolo', parametri: { CAPITOLO: 10565 } },
       { tipo: 'testo', delta: 'bozza' },
+      { tipo: 'revisione' },
       { tipo: 'ricomincia' },
       { tipo: 'testo', delta: 'finale' },
     ]);
@@ -532,16 +552,16 @@ describe('eventi in streaming', () => {
 });
 
 describe('giro successivo di una chat', () => {
-  it('dopo una risposta precedente: ragiona già nel passo, nessuna chiamata in più', async () => {
+  it('dopo una risposta precedente: ragiona già nel passo; una sola ricerca Tinn non si rivede', async () => {
     const history: AssistantMessage[] = [
       { role: 'user', content: 'domanda' },
       { role: 'assistant', content: 'risposta lunga con tabella' },
       { role: 'user', content: 'ecco i dati che chiedevi' },
     ];
-    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('bozza'), text('risposta nuova')]);
+    const { llm, requests } = fakeLlm([call('tinn_storia_capitolo', { CAPITOLO: 1 }), text('risposta nuova')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(history, 'mrossi', now);
     expect(res.reply).toBe('risposta nuova');
-    expect(requests.map((r) => r.thinking)).toEqual([true, true, true]);
+    expect(requests.map((r) => r.thinking)).toEqual([true, true]);
   });
 
   it('prima domanda senza strumenti: una sola chiamata', async () => {
