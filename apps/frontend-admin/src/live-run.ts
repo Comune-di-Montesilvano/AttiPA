@@ -17,14 +17,18 @@ export interface LiveRun {
   chiamate: LiveCall[];
   /** Inizio della fase attuale, ms: fine della chiamata precedente, poi primo frammento della nuova. */
   inizio: number;
-  /** Frammenti ricevuti nella chiamata in corso: in vLLM circa un token ciascuno. */
+  /** Frammenti ricevuti nella chiamata in corso (con la decodifica speculativa più token ciascuno). */
   pezzi: number;
+  /** Caratteri ricevuti nella chiamata in corso (ragionamento e testo). */
+  caratteri: number;
+  /** Token per carattere dell'ultima chiamata finita (token veri dal server); null finché non ce n'è una. */
+  tokenPerCar: number | null;
   fase: Fase;
   /** Il testo a video è la bozza, in revisione critica: la risposta rivista lo sostituirà. */
   revisione: boolean;
 }
 
-export const startRun = (now: number, domanda = ''): LiveRun => ({ domanda, passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, fase: 'attesa', revisione: false });
+export const startRun = (now: number, domanda = ''): LiveRun => ({ domanda, passi: [], testo: '', chiamate: [{ info: null, ragionamento: '' }], inizio: now, pezzi: 0, caratteri: 0, tokenPerCar: null, fase: 'attesa', revisione: false });
 
 const withCurrent = (r: LiveRun, f: (c: LiveCall) => LiveCall): LiveCall[] => [...r.chiamate.slice(0, -1), f(r.chiamate[r.chiamate.length - 1]!)];
 
@@ -36,13 +40,20 @@ export function applyEvent(r: LiveRun, e: AssistantStreamEvent, now: number): Li
     case 'passo':
       return { ...r, passi: [...r.passi, stepText(e)] };
     case 'testo':
-      return { ...r, testo: r.testo + e.delta, inizio: first(r, now), pezzi: r.pezzi + 1, fase: 'scrive' };
+      return { ...r, testo: r.testo + e.delta, inizio: first(r, now), pezzi: r.pezzi + 1, caratteri: r.caratteri + e.delta.length, fase: 'scrive' };
     case 'ricomincia':
       return { ...r, testo: '', revisione: false };
     case 'revisione':
       return { ...r, revisione: true, chiamate: withCurrent(r, (c) => ({ ...c, revisione: true })) };
     case 'ragionamento':
-      return { ...r, chiamate: withCurrent(r, (c) => ({ ...c, ragionamento: c.ragionamento + e.delta })), inizio: first(r, now), pezzi: r.pezzi + 1, fase: 'ragiona' };
+      return {
+        ...r,
+        chiamate: withCurrent(r, (c) => ({ ...c, ragionamento: c.ragionamento + e.delta })),
+        inizio: first(r, now),
+        pezzi: r.pezzi + 1,
+        caratteri: r.caratteri + e.delta.length,
+        fase: 'ragiona',
+      };
     case 'chiamata':
       return {
         ...r,
@@ -53,6 +64,8 @@ export function applyEvent(r: LiveRun, e: AssistantStreamEvent, now: number): Li
         ],
         inizio: now,
         pezzi: 0,
+        caratteri: 0,
+        tokenPerCar: e.chiamata.completionTokens && r.caratteri > 0 ? e.chiamata.completionTokens / r.caratteri : r.tokenPerCar,
         fase: e.chiamata.fine === 'tool_calls' ? 'strumenti' : 'attesa',
       };
     default:
@@ -62,13 +75,23 @@ export function applyEvent(r: LiveRun, e: AssistantStreamEvent, now: number): Li
 
 const FASE: Record<Fase, string> = { attesa: 'in attesa del modello', ragiona: 'ragiona', scrive: 'scrive', strumenti: 'esegue gli strumenti' };
 
-/** «ragiona · 1 min 5 s · ≈ 2.345 token · 46,9 token/s»: token stimati dai frammenti, i veri a fine chiamata. */
+const perSecond = (n: number, ms: number) => (ms > 0 ? (n / ms) * 1000 : 0).toFixed(1).replace('.', ',');
+
+/**
+ * «ragiona · 50 s · ≈ 2.345 token · 46,9 token/s». I frammenti non sono token (con la decodifica speculativa ne
+ * portano diversi): token stimati dai caratteri con il rapporto dell'ultima chiamata finita; prima, solo caratteri.
+ * I token veri a fine chiamata.
+ */
 export function currentLine(r: LiveRun, now: number): string {
   const ms = Math.max(0, now - r.inizio);
   const parts = [FASE[r.fase], seconds(ms)];
-  if (r.pezzi > 0 && r.fase !== 'strumenti') {
-    const rate = ms > 0 ? (r.pezzi / ms) * 1000 : 0;
-    parts.push(`≈ ${num(r.pezzi)} token`, `${rate.toFixed(1).replace('.', ',')} token/s`);
+  if (r.caratteri > 0 && r.fase !== 'strumenti') {
+    if (r.tokenPerCar) {
+      const tokens = Math.round(r.caratteri * r.tokenPerCar);
+      parts.push(`≈ ${num(tokens)} token`, `${perSecond(tokens, ms)} token/s`);
+    } else {
+      parts.push(`${num(r.caratteri)} caratteri`, `${perSecond(r.caratteri, ms)} car/s`);
+    }
   }
   return parts.join(' · ');
 }
@@ -97,6 +120,8 @@ export function fromRun(g: AssistantRun, now: number): LiveRun {
     chiamate: inCorso && (!last || last.info) ? [...g.chiamate, { info: null, ragionamento: '' }] : g.chiamate,
     inizio: now,
     pezzi: 0,
+    caratteri: 0,
+    tokenPerCar: null,
     fase: inCorso && last && !last.info && last.ragionamento ? 'ragiona' : inCorso && g.testo ? 'scrive' : 'attesa',
     // Dal server non si distingue la bozza dai primi pezzi della risposta rivista: in corso dopo la revisione = bozza.
     revisione: inCorso && g.chiamate.some((c) => c.revisione),

@@ -117,9 +117,49 @@ Ricetta vLLM:
 La ricetta riporta 64 tok/s su un altro hardware e un altro backend. Dentro la ricetta ci sono più varianti, e il nome
 del metodo cambia con il backend (`mtp` o `qwen3_5_mtp`).
 
-**Da verificare sul server del Comune:** nei giri di AttiPA la generazione va a circa 8–9 token/s. Se la decodifica
-speculativa MTP non è attiva, è la prima cosa da provare. La ricetta consiglia di misurare l'accettazione da
-`vllm:spec_decode_num_{accepted,draft}_tokens_total` prima di regolare `num_speculative_tokens`.
+**Server del Comune (misurato il 2026-12-11):**
+- `GET /version`: vLLM `0.30.1rc1.dev565`; `GET /v1/models`: `nvidia/Qwen3.8-27B-NVFP4`, `max_model_len` 262.144.
+- `GET /metrics`: decodifica speculativa attiva. 619.392 token proposti in 77.424 bozze, cioè 8 per bozza; 348.602
+  accettati, il 56%.
+- Velocità reale, da token e durata salvati nei giri di AttiPA: circa 44 token/s sulle chiamate oltre 200 token
+  (mediana 36), compresa la lettura iniziale della richiesta.
+- Fino al 2026-12-11 la pagina mostrava circa 8–9 «token/s»: contava i frammenti dello streaming come token, ma con la
+  decodifica speculativa ogni frammento ne porta circa 5. Ora stima i token dal rapporto token/caratteri della chiamata
+  precedente, e alla prima chiamata del giro mostra i caratteri.
+
+## DGX Spark e NVIDIA Sync: lanciare o cambiare modello
+
+Il server è una NVIDIA DGX Spark gestita con NVIDIA Sync. Fonti, lette il 2026-12-11:
+<https://build.nvidia.com/spark/vllm> (con le pagine `intermediate` e `advanced`),
+<https://docs.nvidia.com/dgx/dgx-spark/nvidia-sync.html>, e gli script in
+<https://github.com/NVIDIA/dgx-spark-playbooks/tree/main/nvidia/playbook-vllm/assets>.
+
+- Sync: «NVIDIA Sync is a utility for Windows, macOS, and Ubuntu that streamlines access to your DGX Spark». Gestisce
+  SSH, tunnel e porte. Sync non ha un'app vLLM propria: si aggiunge un'app **Custom → + Add New**, si sceglie un nome,
+  Port `8000` e si incolla lo script nel campo **Launch Script**. Chiudendo l'app con la **x** il container si ferma;
+  modelli e cache restano sul disco.
+- Lo script avvia un container con `vllm serve <id Hugging Face> <flag>`: il modello e i flag sono scritti lì. La cache
+  dei modelli è `${HF_HOME:-$HOME/.cache/huggingface}` sull'host. Per un modello nuovo: `hf download <id>` sulla Spark,
+  poi uno script copiato con il nuovo id e i flag della sua scheda o ricetta, aggiunto come seconda app. Il playbook
+  rimanda alle NVIDIA Local AI Inference Recipes, <https://nvidia.github.io/local-ai-inference-recipes/>, per scegliere
+  modello e configurazione.
+- L'id servito si legge da `GET /v1/models`: «It can differ from the checkpoint name when the recipe sets
+  `--served-model-name`». `LLM_MODEL` di AttiPA deve coincidere.
+- Script ufficiali per Qwen3.8-27B NVFP4:
+
+  | | `sync-vllm-spark-64gb-qwen38-27b.sh` | `sync-vllm-spark-128gb-qwen38-27b.sh` |
+  |---|---|---|
+  | immagine | `vllm/vllm-openai:v0.28.0` | `nvcr.io/nvidia/vllm:26.10.pre1-py3` |
+  | decodifica speculativa | `{"method":"dflash","model":"z-lab/Qwen3.8-27B-DFlash2","num_speculative_tokens":8}` | come a sinistra, ma 7 token, `"draft_sample_method":"probabilistic"` |
+  | memoria GPU | `--gpu-memory-utilization 0.8` | `0.60`, con `--kernel-config` per NVFP4 |
+  | in comune | `--kv-cache-dtype fp8 --max-model-len 262144 --max-num-seqs 8 --async-scheduling --reasoning-parser qwen3 --tool-call-parser qwen3_xml --enable-auto-tool-choice` | |
+
+  Nota: il parser degli strumenti negli script Spark è `qwen3_xml`, quello della scheda NVIDIA è `qwen3_coder`.
+- Il server del Comune propone 8 token per bozza, come lo script da 64 GB. Però monta il modello da `/model-cache/hub`,
+  diverso dagli script ufficiali: va confermato quale script lancia Sync (`docker ps`, `docker inspect`).
+- Parametri di campionamento e `reasoning_effort` restano nella richiesta di AttiPA (sopra). La ricetta vLLM cita anche
+  `--default-chat-template-kwargs` per impostarli su tutto il server: non è nel playbook Spark, è da provare prima di
+  usarlo.
 
 ## Quantizzazione NVFP4
 
