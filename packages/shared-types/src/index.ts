@@ -727,9 +727,29 @@ export interface LlmCallInfo {
 }
 
 /** Una chiamata al modello in un giro: `info` null finché è in corso. */
+/** Messaggio mandato al modello in una chiamata (debug). */
+export interface PromptMessage {
+  ruolo: 'system' | 'user' | 'assistant' | 'tool';
+  testo: string;
+  /** Strumenti chiesti dal modello in quel messaggio (ruolo assistant). */
+  chiamate?: { nome: string; parametri: Record<string, unknown> }[];
+}
+
+/** Richiesta completa mandata al modello in una chiamata: salvata solo con LLM_SAVE_PROMPTS (dev, debug). */
+export interface PromptSnapshot {
+  messaggi: PromptMessage[];
+  /** Nomi degli strumenti offerti. */
+  strumenti: string[];
+  /** Ragionamento chiesto (true/false) o lasciato al server (null). */
+  ragionamento: boolean | null;
+  toolChoice: 'none' | null;
+}
+
 export interface RunCall {
   info: LlmCallInfo | null;
   ragionamento: string;
+  /** Solo con LLM_SAVE_PROMPTS: cosa è stato mandato al modello. Mai sul canale live (pesante). */
+  prompt?: PromptSnapshot;
 }
 
 export type RunStato = 'in_corso' | 'finito' | 'interrotto' | 'errore';
@@ -779,6 +799,8 @@ export type AssistantStreamEvent =
   | { tipo: 'ricomincia' }
   /** Ragionamento del modello man mano (salvato nel giro). */
   | { tipo: 'ragionamento'; delta: string }
+  /** Richiesta della chiamata che parte (solo con LLM_SAVE_PROMPTS; salvata nel giro, non trasmessa). */
+  | { tipo: 'prompt'; prompt: PromptSnapshot }
   /** Fine di una chiamata al modello: token e durata. */
   | { tipo: 'chiamata'; chiamata: LlmCallInfo }
   | { tipo: 'fine'; messaggio: ConversationMessage }
@@ -806,9 +828,16 @@ export function applyRunEvent(r: AssistantRun, e: AssistantStreamEvent): Assista
       return { ...r, chiamate: current((c) => ({ ...c, ragionamento: c.ragionamento + e.delta })) };
     case 'chiamata':
       return { ...r, chiamate: current((c) => ({ ...c, info: e.chiamata })) };
+    case 'prompt':
+      return { ...r, chiamate: current((c) => ({ ...c, prompt: e.prompt })) };
     default:
       return r;
   }
+}
+
+/** Giro senza i prompt (canale live: si leggono dal dettaglio del giro). */
+export function withoutPrompts(r: AssistantRun): AssistantRun {
+  return { ...r, chiamate: r.chiamate.map(({ info, ragionamento }) => ({ info, ragionamento })) };
 }
 
 export interface ConversationMessage {
@@ -827,6 +856,8 @@ export interface ConversationMessage {
 export interface ConversationDetail extends ConversationSummary {
   /** null per le chat. */
   intervista: Intervista | null;
+  /** Messaggio in scrittura, non ancora inviato (salvato man mano; '' se nessuno). */
+  bozza: string;
   messaggi: ConversationMessage[];
   documenti: ConversationDocumentInfo[];
   coda: QueuedMessage[];

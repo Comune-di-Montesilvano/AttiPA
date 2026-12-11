@@ -166,11 +166,18 @@ export class ConversationsService {
     return {
       ...summary(c),
       intervista: c.intervista,
+      bozza: c.bozza ?? '',
       messaggi: messages.map(message),
       documenti: documents.map(documentInfo),
       coda: queue.map((q) => ({ id: q.id, testo: q.testo, creato: q.creato.toISOString() })),
       giriFalliti,
     };
+  }
+
+  /** Messaggio in scrittura: salvato com'è (non tocca l'ordine delle conversazioni). */
+  async saveDraft(owner: string, id: string, testo: string): Promise<void> {
+    const c = await this.entity(owner, id);
+    await this.repo.update(c.id, { bozza: testo });
   }
 
   async update(owner: string, id: string, p: { titolo?: string; fissata?: boolean }): Promise<ConversationSummary> {

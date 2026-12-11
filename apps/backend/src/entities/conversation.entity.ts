@@ -47,4 +47,8 @@ export class Conversation {
 
   @Column({ name: 'ultima_attivita', type: 'timestamptz', default: () => 'now()' })
   ultimaAttivita!: Date;
+
+  /** Messaggio in scrittura, non ancora inviato. */
+  @Column({ type: 'text', default: '' })
+  bozza!: string;
 }

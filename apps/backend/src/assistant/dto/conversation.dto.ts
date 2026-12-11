@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   Length,
+  MaxLength,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -76,6 +77,13 @@ export class UpdateConversationDto {
   @IsOptional()
   @IsBoolean()
   fissata?: boolean;
+}
+
+/** Messaggio in scrittura (stesso limite di un messaggio). */
+export class DraftDto {
+  @IsString()
+  @MaxLength(8000)
+  testo!: string;
 }
 
 export class RetentionDto {

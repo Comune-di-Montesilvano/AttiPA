@@ -15,6 +15,7 @@ import {
   enqueueMessage,
   followConversation,
   getRun,
+  saveDraft,
   sendMessageStream,
   sendQueueNow,
   stepText,
@@ -192,12 +193,15 @@ describe('risposta in streaming', () => {
     await dequeueMessage('abc', 'q1');
     await sendQueueNow('abc');
     await getRun('abc', 'g1');
+    await saveDraft('abc', 'in scrittura');
     expect(fetchMock.mock.calls.map((c) => [c[0], (c[1] as RequestInit | undefined)?.method ?? 'GET'])).toEqual([
       ['/api/assistant/conversazioni/abc/coda', 'POST'],
       ['/api/assistant/conversazioni/abc/coda/q1', 'DELETE'],
       ['/api/assistant/conversazioni/abc/coda/invia-subito', 'POST'],
       ['/api/assistant/conversazioni/abc/giri/g1', 'GET'],
+      ['/api/assistant/conversazioni/abc/bozza', 'PUT'],
     ]);
+    expect(JSON.parse((fetchMock.mock.calls[4]![1] as RequestInit).body as string)).toEqual({ testo: 'in scrittura' });
     expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ testo: 'ciao' });
   });
 

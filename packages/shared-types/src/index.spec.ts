@@ -1,4 +1,4 @@
-import { applyRunEvent, type AssistantRun, CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile, normalizeRetention } from './index';
+import { applyRunEvent, type AssistantRun, type PromptSnapshot, withoutPrompts, CONTEXT_LIMITS, CONTEXT_PRESETS, DEFAULT_CONTEXT_PROFILE, formatEuro, normalizeContextProfile, normalizeRetention } from './index';
 
 describe('formatEuro', () => {
   it('punto per le migliaia (anche sotto 10.000) e virgola per i decimali', () => {
@@ -92,5 +92,24 @@ describe('applyRunEvent', () => {
     expect(r.testo).toBe('bozza');
     expect(applyRunEvent(r, { tipo: 'ricomincia' }).testo).toBe('');
     expect(applyRunEvent(r, { tipo: 'coda', coda: [] })).toBe(r);
+  });
+
+  it('prompt legato alla chiamata che parte: il ragionamento che segue va sulla stessa', () => {
+    const p = (testo: string): PromptSnapshot => ({ messaggi: [{ ruolo: 'user', testo }], strumenti: [], ragionamento: true, toolChoice: null });
+    const r = [
+      { tipo: 'prompt', prompt: p('uno') },
+      { tipo: 'ragionamento', delta: 'a' },
+      { tipo: 'chiamata', chiamata: info('tool_calls') },
+      { tipo: 'prompt', prompt: p('due') },
+      { tipo: 'ragionamento', delta: 'b' },
+    ].reduce((x, e) => applyRunEvent(x, e as never), run);
+    expect(r.chiamate).toEqual([
+      { info: info('tool_calls'), ragionamento: 'a', prompt: p('uno') },
+      { info: null, ragionamento: 'b', prompt: p('due') },
+    ]);
+    expect(withoutPrompts(r).chiamate).toEqual([
+      { info: info('tool_calls'), ragionamento: 'a' },
+      { info: null, ragionamento: 'b' },
+    ]);
   });
 });

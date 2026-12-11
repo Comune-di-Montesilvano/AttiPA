@@ -112,6 +112,8 @@ export const getConversation = (id: string) => request<ConversationDetail>(conv(
 export const updateConversation = (id: string, p: { titolo?: string; fissata?: boolean }) =>
   request<ConversationSummary>(conv(id), { method: 'PATCH', body: JSON.stringify(p) });
 export const deleteConversation = (id: string) => request<void>(conv(id), { method: 'DELETE' });
+/** Messaggio in scrittura (salvato man mano). */
+export const saveDraft = (id: string, testo: string) => request<void>(`${conv(id)}/bozza`, { method: 'PUT', body: JSON.stringify({ testo }) });
 export const interruptConversation = (id: string) => request<void>(`${conv(id)}/interrompi`, { method: 'POST' });
 /** POST/GET con risposta SSE: errori prima dello stream (401, 404, 409…) come `request`. */
 async function openStream(path: string, init: RequestInit): Promise<ReadableStreamDefaultReader<Uint8Array>> {

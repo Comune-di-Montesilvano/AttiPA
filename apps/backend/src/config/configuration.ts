@@ -57,6 +57,8 @@ export interface AppConfiguration {
     maxSteps: number;
     /** Ragionamento del modello: `auto` quando serve, `off` mai, `server` parametro non inviato. */
     thinking: ThinkingMode;
+    /** Debug (dev): salva nel giro la richiesta completa mandata al modello a ogni chiamata. */
+    savePrompts: boolean;
     /** Modello di embedding sullo stesso endpoint (/embeddings), es. bge-m3; vuoto = ricerca solo full-text. */
     embedModel: string;
     /** Endpoint dell'embedding se diverso dalla chat (es. un secondo vLLM); vuoto = baseUrl. */
@@ -115,6 +117,7 @@ export default (): AppConfiguration => ({
     timeoutMs: Number(process.env['LLM_TIMEOUT_MS'] || 120_000),
     maxSteps: Number(process.env['LLM_MAX_STEPS'] || 6),
     thinking: thinkingMode(process.env['LLM_THINKING']),
+    savePrompts: process.env['LLM_SAVE_PROMPTS'] === 'true',
     embedModel: process.env['LLM_EMBED_MODEL'] || '',
     embedBaseUrl: process.env['LLM_EMBED_BASE_URL'] || '',
     embedApiKey: process.env['LLM_EMBED_API_KEY'] || '',

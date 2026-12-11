@@ -3,7 +3,7 @@ import { Injectable, Logger, NotFoundException, type OnApplicationBootstrap } fr
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity.js';
-import { applyRunEvent, type AssistantRun, type AssistantStreamEvent, type ConversationMessage, type RunStato, type RunSummary } from '@attipa/shared-types';
+import { applyRunEvent, withoutPrompts, type AssistantRun, type AssistantStreamEvent, type ConversationMessage, type RunStato, type RunSummary } from '@attipa/shared-types';
 import { AssistantRunRow } from '../entities/assistant-run.entity.js';
 
 /** Ogni quanto il giro in corso si salva nel DB (un backend che cade perde al più questo). */
@@ -63,7 +63,7 @@ export class RunsService implements OnApplicationBootstrap {
     if (!set) this.listeners.set(convId, (set = new Set()));
     set.add(fn);
     const run = this.current.get(convId);
-    if (run) fn({ tipo: 'giro', giro: run });
+    if (run) fn({ tipo: 'giro', giro: withoutPrompts(run) });
     return () => {
       set.delete(fn);
       if (!set.size && this.listeners.get(convId) === set) this.listeners.delete(convId);
@@ -87,7 +87,7 @@ export class RunsService implements OnApplicationBootstrap {
     await repo.insert({ id, conversazione: convId, stato: 'in_corso', domanda });
     let run = toRun(await repo.findOneByOrFail({ id }));
     this.current.set(convId, run);
-    this.publish(convId, { tipo: 'giro', giro: run });
+    this.publish(convId, { tipo: 'giro', giro: withoutPrompts(run) });
     let timer: NodeJS.Timeout | null = null;
     // Cast: i tipi parziali di TypeORM non accettano Record<string, unknown> nei jsonb.
     const progress = (): QueryDeepPartialEntity<AssistantRunRow> => ({ passi: run.passi, testo: run.testo, chiamate: run.chiamate }) as QueryDeepPartialEntity<AssistantRunRow>;
@@ -104,7 +104,8 @@ export class RunsService implements OnApplicationBootstrap {
       publish: (e) => {
         run = applyRunEvent(run, e);
         if (this.current.get(convId)?.id === id) this.current.set(convId, run);
-        this.publish(convId, e);
+        // Il prompt resta nel giro salvato: troppo pesante per il canale live.
+        if (e.tipo !== 'prompt') this.publish(convId, e);
         timer ??= setTimeout(flush, FLUSH_MS);
       },
       finish: async (stato, end) => {

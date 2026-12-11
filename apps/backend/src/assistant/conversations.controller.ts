@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Request } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request } from '@nestjs/common';
 import type { ConversationDetail, ConversationSummary, JwtOperatorPayload } from '@attipa/shared-types';
 import { ConversationsService } from './conversations.service.js';
-import { CreateConversationDto, ListConversationsQuery, ToActDto, UpdateConversationDto } from './dto/conversation.dto.js';
+import { CreateConversationDto, DraftDto, ListConversationsQuery, ToActDto, UpdateConversationDto } from './dto/conversation.dto.js';
 
 type Req = { user: JwtOperatorPayload };
 
@@ -30,6 +30,13 @@ export class ConversationsController {
   @Get(':id')
   get(@Param('id', ParseUUIDPipe) id: string, @Request() req: Req): Promise<ConversationDetail> {
     return this.conversations.get(req.user.username, id);
+  }
+
+  /** Messaggio in scrittura, salvato man mano dalla pagina. */
+  @Put(':id/bozza')
+  @HttpCode(204)
+  saveDraft(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DraftDto, @Request() req: Req): Promise<void> {
+    return this.conversations.saveDraft(req.user.username, id, dto.testo);
   }
 
   @Patch(':id')

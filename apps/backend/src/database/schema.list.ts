@@ -28,6 +28,7 @@ import { ConversationType1796467200000 } from './migrations/1796467200000-Conver
 import { LawJobLease1796553600000 } from './migrations/1796553600000-LawJobLease.js';
 import { MessageUsage1796640000000 } from './migrations/1796640000000-MessageUsage.js';
 import { RunsAndQueue1796700000000 } from './migrations/1796700000000-RunsAndQueue.js';
+import { MessageDraft1796786400000 } from './migrations/1796786400000-MessageDraft.js';
 
 // Elenco esplicito (niente glob): stesso set per runtime, CLI e test.
 // database.module.migrations.spec.ts controlla che nessun file resti fuori.
@@ -52,4 +53,4 @@ export const ENTITIES = [
 ];
 
 /** In ordine di timestamp: migrations.integration.spec.ts annulla l'ultima. */
-export const MIGRATIONS = [InitialSchema1795765905390, ApiTokens1795862400000, Norme1795948800000, Fonti1796035200000, FontiMinori1796121600000, ChunkScope1796208000000, TokenContext1796208000001, LawImports1796294400000, Conversazioni1796380800000, ConversationType1796467200000, LawJobLease1796553600000, MessageUsage1796640000000, RunsAndQueue1796700000000];
+export const MIGRATIONS = [InitialSchema1795765905390, ApiTokens1795862400000, Norme1795948800000, Fonti1796035200000, FontiMinori1796121600000, ChunkScope1796208000000, TokenContext1796208000001, LawImports1796294400000, Conversazioni1796380800000, ConversationType1796467200000, LawJobLease1796553600000, MessageUsage1796640000000, RunsAndQueue1796700000000, MessageDraft1796786400000];
