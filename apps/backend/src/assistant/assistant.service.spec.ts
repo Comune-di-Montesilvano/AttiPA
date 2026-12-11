@@ -70,8 +70,12 @@ describe('AssistantService', () => {
     await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toContain('tinn_cerca_capitoli');
-    expect(system).toContain('ignoto e necessario:');
-    expect(system).toContain('  chiedilo prima.');
+    expect(system).toContain('Oggetto proprio di un settore (piattaforma di');
+    expect(system).toContain('cerca lì senza chiedere');
+    expect(system).toContain('e settore non detto: prima chiamata chiedi_operatore');
+    expect(system).toContain('nessuna ricerca prima; non elencare codici o nomi dei settori');
+    const askTool = requests[0]!.tools!.find((t) => t.name === 'chiedi_operatore')!;
+    expect(JSON.stringify(askTool.parameters)).toContain('cifre, vincoli, note_ente citate');
   });
 
   it('prompt: richiesta con più letture o troppi candidati → domanda subito, niente supposizioni', async () => {
@@ -471,7 +475,11 @@ describe('inizio delle richieste stabile', () => {
     expect(system).toContain("un capitolo di un altro settore non è un'alternativa, neanche con lo stesso creditore");
     expect(system).toContain('Al più 3 proposte pertinenti');
     expect(system).toContain('non nominare gli scartati, né in tabelle né in domande né «per completezza»');
-    expect(system).toContain("canoni e servizi = spesa corrente (TITOLO 1), mai capitoli d'investimento (TITOLO 2)");
+    expect(system).toContain('Canoni, servizi e materiale');
+    expect(system).toContain('beni durevoli (computer, notebook, server, arredi, attrezzature) = investimento');
+    expect(system).toContain('(TITOLO 2): cerca con il TITOLO giusto e non mescolarli');
+    expect(system).toContain('domanda su capitoli e disponibilità = capitoli e cifre, senza norme');
+    expect(system).toContain("prassi dell'ente, non citare norme");
     expect(system).toContain('Impegno di spesa = importo IVA compresa');
     expect(system).toContain('Italiano, solo caratteri latini.');
   });
