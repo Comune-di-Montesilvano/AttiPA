@@ -179,3 +179,29 @@ def test_endpoint_viste():
     assert 'SQLite' in body['dialect']
     assert {'CAPITOLI', 'IMPEGNI', 'LIQUIDAZIONI', 'MANDATI', 'FATTURE', 'ACCERTAMENTI', 'REVERSALI', 'ANAGRAFICHE'} == {
         v['name'] for v in body['views']}
+
+
+def test_viste_di_un_ripristino_precedente_ricostruite_in_background(viste, monkeypatch):
+    """Dopo un app.sync da riga di comando la prima /sql avvia la ricostruzione e risponde con le viste esistenti."""
+    built = []
+    monkeypatch.setattr(db, 'read_state', lambda: {'restored_at': '2026-12-12T04:00:00'})
+    monkeypatch.setattr(materialize, 'DB_PATH', viste)
+    monkeypatch.setattr(materialize, 'build', lambda target=None: built.append(target))
+    assert one('SELECT COUNT(*) AS N FROM CAPITOLI')['N'] == 3
+    materialize.wait_refresh()
+    assert built == [None]
+
+
+
+def test_sync_da_riga_di_comando_non_apre_il_db_per_le_viste(tmp_path, monkeypatch):
+    from app import sync
+
+    fbk = tmp_path / 'backup.fbk'
+    fbk.write_bytes(b'x')
+    monkeypatch.setattr(sync, 'TMP', str(tmp_path / 'tmp'))
+    monkeypatch.setattr(sync, 'DB_PATH', str(tmp_path / 'tinn.fdb'))
+    monkeypatch.setattr(sync, 'STATE_PATH', str(tmp_path / 'state.json'))
+    monkeypatch.setattr(sync, 'restore', lambda src, dest: open(dest, 'wb').close())
+    monkeypatch.setattr(materialize, 'ensure', lambda: pytest.fail('viste costruite fuori dal server'))
+    assert sync.main(['--fbk', str(fbk)]) == 0
+    assert (tmp_path / 'tinn.fdb').exists()

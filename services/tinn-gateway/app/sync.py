@@ -62,7 +62,9 @@ def mask(text, secrets):
 
 
 def build_views():
-    """Viste per l'SQL del modello: errori solo nel log, il DB ripristinato resta valido."""
+    """Viste per l'SQL del modello: solo nel processo del server (avvio, scheduler). Firebird embedded non regge due
+    processi sullo stesso file («I/O error during lock»): app.sync da riga di comando non le costruisce, lo fa la
+    prima /sql. Errori solo nel log, il DB ripristinato resta valido."""
     try:
         counts = materialize.ensure()
         if counts:
@@ -94,7 +96,6 @@ def main(argv=None):
             sha = sha256_of(zip_path)
             if not args.force and sha == state.get('sha256') and os.path.exists(DB_PATH):
                 log('backup invariato (%s): DB in uso già aggiornato' % state.get('backup_date'))
-                build_views()
                 return 0
             fbk = os.path.join(TMP, 'backup.fbk')
             unzip_member(zip_path, cfg.db_file, fbk)
@@ -108,7 +109,6 @@ def main(argv=None):
         with open(STATE_PATH, 'w') as f:
             json.dump(state, f, indent=2)
         log('DB pronto: backup del %s' % state['backup_date'])
-        build_views()
         return 0
     except ConfigError as e:
         log(str(e))

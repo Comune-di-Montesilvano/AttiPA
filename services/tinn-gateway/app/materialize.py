@@ -155,6 +155,31 @@ def built_for_current_backup(target=None):
     return restored == db.read_state().get('restored_at')
 
 
+_refresh = None
+
+
+def _build_logged():
+    try:
+        build()
+    except Exception as e:  # noqa: BLE001 - il thread non deve morire con un traceback
+        print('viste non costruite: %s' % type(e).__name__, flush=True)
+
+
+def refresh_in_background():
+    """Viste di un ripristino precedente (app.sync da riga di comando): ricostruzione in un thread, una alla volta;
+    intanto si risponde con quelle esistenti."""
+    global _refresh
+    if (_refresh and _refresh.is_alive()) or not os.path.exists(DB_PATH) or built_for_current_backup():
+        return
+    _refresh = threading.Thread(target=_build_logged, daemon=True)
+    _refresh.start()
+
+
+def wait_refresh():
+    if _refresh:
+        _refresh.join()
+
+
 def ensure():
     """Costruisce le viste se mancano o sono di un ripristino precedente (all'avvio e dopo ogni sync)."""
     if not os.path.exists(DB_PATH) or built_for_current_backup():

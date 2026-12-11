@@ -40,6 +40,7 @@ def tick(now: datetime, hour: int, state: State) -> None:
     if code == 0:
         state.last_ok = now.date()
         sync.log('sync giornaliera riuscita')
+        sync.build_views()
     else:
         sync.log('sync giornaliera fallita (codice %s): nuovo tentativo tra %d minuti'
                  % (code, RETRY_EVERY.seconds // 60))

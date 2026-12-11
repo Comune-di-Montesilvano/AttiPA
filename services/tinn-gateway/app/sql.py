@@ -58,8 +58,9 @@ def run(text, limit=1000, timeout=None):
         raise db.QueryError('SQL vuoto')
     if len(text) > MAX_SQL:
         raise db.QueryError('SQL troppo lungo')
+    materialize.refresh_in_background()
     if not os.path.exists(materialize.VIEWS_DB):
-        raise db.DbMissing('viste non ancora costruite')
+        raise db.DbMissing('viste in costruzione: riprova tra un minuto')
     timeout = timeout or TIMEOUT_SECONDS
     con = sqlite3.connect('file:%s?mode=ro' % materialize.VIEWS_DB, uri=True)
     try:
