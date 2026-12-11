@@ -15,6 +15,7 @@ import type {
   FonteValidita,
   FonteVersione,
   Incarico,
+  NotaCapitolo,
   OrgUnitInfo,
   LlmStatus,
   NormaDetail,
@@ -260,6 +261,12 @@ export const listUnits = () => request<OrgUnitInfo[]>('/fonti/strutture');
 export const createUnit = (u: UnitBody) => request<OrgUnitInfo>('/fonti/strutture', json('POST', u));
 export const updateUnit = (id: string, u: UnitBody) => request<OrgUnitInfo>(`/fonti/strutture/${encodeURIComponent(id)}`, json('PUT', u));
 export const deleteUnit = (id: string) => request<void>(`/fonti/strutture/${encodeURIComponent(id)}`, json('DELETE'));
+
+export type ChapterNoteBody = Pick<NotaCapitolo, 'tipo' | 'capitolo' | 'articolo' | 'testo' | 'validFrom' | 'validTo'>;
+export const listChapterNotes = () => request<NotaCapitolo[]>('/fonti/note-capitoli');
+export const createChapterNote = (n: ChapterNoteBody) => request<NotaCapitolo>('/fonti/note-capitoli', json('POST', n));
+export const updateChapterNote = (id: string, n: ChapterNoteBody) => request<NotaCapitolo>(`/fonti/note-capitoli/${encodeURIComponent(id)}`, json('PUT', n));
+export const deleteChapterNote = (id: string) => request<void>(`/fonti/note-capitoli/${encodeURIComponent(id)}`, json('DELETE'));
 
 export const listAppointments = (q: { data?: string; ruolo?: string } = {}) => request<Incarico[]>(`/fonti/incarichi${qs(q)}`);
 export const createAppointment = (a: AppointmentDtoBody) => request<Incarico>('/fonti/incarichi', json('POST', a));

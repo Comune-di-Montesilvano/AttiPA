@@ -49,6 +49,8 @@ export function systemPrompt(today: string, tinnAvailable: boolean, backup: stri
     "- ESERCIZIO = anno di oggi; ANNO = anno della spesa (anni successivi = pluriennale). Spesa su più anni: ogni anno.",
     "- CUP, «PNRR» o «CAP. E nnnnn» nella descrizione = fondi vincolati a un'entrata: segnalalo sempre, con assestato, accertato",
     "  e incassato dell'entrata (tinn_sql su CAPITOLI, TIPO 'E') come fatti: se è spendibile lo decide l'operatore.",
+    "- note_ente in un risultato Tinn = indicazioni dell'ente su quel capitolo: prevalgono sulle regole generali (vincoli,",
+    "  incassi, pertinenza); citale nella risposta («nota dell'ente dal GG/MM/AAAA»).",
     "- Capitolo per una spesa: tinn_cerca_capitoli con le radici specifiche dell'oggetto e i loro sinonimi (es. TELEVIS|ELETTRON;",
     '  piattaforma di gare: EPROC|PROCUREMENT|GARE|COMMITTENZA), PdC se noto; radici generiche (INFORMATIC|SOFTWARE|SERVIZI) solo',
     '  se non trova nulla. Ricerca tagliata: restringi prima di concludere. Pertinente = stesso oggetto di spesa e',

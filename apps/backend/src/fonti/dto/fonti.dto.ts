@@ -289,3 +289,32 @@ export class VigentiQuery extends FontiDateQuery {
   @IsIn(FONTE_AREE)
   area?: FonteArea;
 }
+
+export class ChapterNoteDto {
+  @IsIn(['S', 'E'])
+  tipo!: 'S' | 'E';
+
+  @IsInt()
+  @Min(1)
+  @Max(9_999_999)
+  capitolo!: number;
+
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(9_999)
+  articolo!: number | null;
+
+  @Transform(trim)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  testo!: string;
+
+  @Validate(CalendarDate)
+  validFrom!: string;
+
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Validate(CalendarDate)
+  validTo!: string | null;
+}

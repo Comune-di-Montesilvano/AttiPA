@@ -891,3 +891,18 @@ export function normalizeRetention(v: unknown): RetentionSettings {
   const [min, max] = RETENTION_LIMITS;
   return { mesi: Math.min(max, Math.max(min, Math.round(raw))) };
 }
+
+/** Nota dell'ente su un capitolo Tinn (fonte di contesto): aggiunta in automatico ai risultati Tinn che lo citano. */
+export interface NotaCapitolo {
+  id: string;
+  /** S spesa, E entrata. */
+  tipo: 'S' | 'E';
+  capitolo: number;
+  /** null = tutti gli articoli. */
+  articolo: number | null;
+  testo: string;
+  validFrom: string;
+  validTo: string | null;
+  createdBy: string;
+  updatedBy: string | null;
+}

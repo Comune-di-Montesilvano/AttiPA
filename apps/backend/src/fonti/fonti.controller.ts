@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request } from '@nestjs/common';
-import type { CatalogoItem, ChecklistResponse, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, Incarico, JwtOperatorPayload, OrgUnitInfo, VigentiResponse } from '@attipa/shared-types';
+import type { CatalogoItem, ChecklistResponse, EnteResponse, EnteSettings, EntityFactInfo, Fonte, FonteVersione, Incarico, JwtOperatorPayload, NotaCapitolo, OrgUnitInfo, VigentiResponse } from '@attipa/shared-types';
 import { Roles } from '../auth/decorators/roles.decorator.js';
-import { AppointmentDto, AppointmentsQuery, EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto, VigentiQuery } from './dto/fonti.dto.js';
+import { AppointmentDto, AppointmentsQuery, ChapterNoteDto, EntityFactDto, EnteDto, FontiDateQuery, OrgUnitDto, PatchSourceDto, SourceDto, SourceVersionDto, VigentiQuery } from './dto/fonti.dto.js';
 import { AppointmentsService } from './appointments.service.js';
+import { ChapterNotesService } from './chapter-notes.service.js';
 import { FontiService } from './fonti.service.js';
 import { SourcesService } from './sources.service.js';
 
@@ -15,6 +16,7 @@ export class FontiController {
     private readonly fonti: FontiService,
     private readonly sources: SourcesService,
     private readonly appointments: AppointmentsService,
+    private readonly notes: ChapterNotesService,
   ) {}
 
   @Get('ente')
@@ -68,6 +70,30 @@ export class FontiController {
   @HttpCode(HttpStatus.NO_CONTENT)
   deleteUnit(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
     return this.fonti.deleteUnit(id);
+  }
+
+  @Get('note-capitoli')
+  chapterNotes(): Promise<NotaCapitolo[]> {
+    return this.notes.list();
+  }
+
+  @Post('note-capitoli')
+  @Roles('admin')
+  createChapterNote(@Body() dto: ChapterNoteDto, @Request() req: Req): Promise<NotaCapitolo> {
+    return this.notes.create(dto, req.user.username);
+  }
+
+  @Put('note-capitoli/:id')
+  @Roles('admin')
+  updateChapterNote(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ChapterNoteDto, @Request() req: Req): Promise<NotaCapitolo> {
+    return this.notes.update(id, dto, req.user.username);
+  }
+
+  @Delete('note-capitoli/:id')
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteChapterNote(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.notes.remove(id);
   }
 
   // Rotte statiche prima di quelle con :id.
