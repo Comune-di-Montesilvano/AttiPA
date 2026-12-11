@@ -73,6 +73,16 @@ describe('AssistantService', () => {
     expect(system).toContain('settore necessario e ignoto: chiedilo prima');
   });
 
+  it('prompt: richiesta con più letture o troppi candidati → domanda subito, niente supposizioni', async () => {
+    const { llm, requests } = fakeLlm([text('ok')]);
+    await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain('più letture possibili');
+    expect(system).toContain('fermati e chiedi');
+    expect(system).toContain('mai «presumo»');
+    expect(system).toContain('più capitoli ugualmente pertinenti: chiedi');
+  });
+
   it('risposta diretta: prompt di sistema con la data, strumenti Tinn offerti', async () => {
     const { llm, requests } = fakeLlm([text('Ciao')]);
     const res = await new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now);
