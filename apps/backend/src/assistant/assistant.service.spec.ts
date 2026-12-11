@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { LlmService } from '../llm/llm.service.js';
 import { LlmAbortedError, LlmError, type ChatRequest, type ChatResult } from '../llm/llm.types.js';
 import type { TinnService } from '../tinn/tinn.service.js';
@@ -212,6 +212,16 @@ describe('AssistantService', () => {
     await expect(new AssistantService(llm, fakeTinn()).chat(ask, 'u', now)).rejects.toThrow(new ServiceUnavailableException('Modello non raggiungibile'));
     const empty = fakeLlm([text('  ')]);
     await expect(new AssistantService(empty.llm, fakeTinn()).chat(ask, 'u', now)).resolves.toMatchObject({ reply: expect.stringContaining('non ha prodotto') });
+  });
+
+  it('errore del modello nel log: utente e messaggio del server, mai la domanda', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { llm } = fakeLlm([]);
+    (llm.chat as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new LlmError('Il modello ha risposto con un errore (400): min_p not supported'));
+    await expect(new AssistantService(llm, fakeTinn()).chat(ask, 'mrossi', now)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(warn).toHaveBeenCalledWith('modello: errore per mrossi: Il modello ha risposto con un errore (400): min_p not supported');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(ask[0]!.content);
+    warn.mockRestore();
   });
 });
 

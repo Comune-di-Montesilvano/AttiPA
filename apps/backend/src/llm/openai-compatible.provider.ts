@@ -69,6 +69,8 @@ interface StreamChunk {
     finish_reason?: string | null;
   }[];
   usage?: WireUsage | null;
+  /** vLLM: errore dopo l'apertura dello stream (HTTP 200), es. parametro di campionamento non supportato. */
+  error?: { message?: string; code?: number | string } | null;
 }
 
 function toUsage(u: WireUsage | null | undefined): ChatUsage | undefined {
@@ -107,6 +109,10 @@ async function readStream(res: Response, onDelta?: (text: string) => void, onRea
       chunk = JSON.parse(data) as StreamChunk;
     } catch {
       throw new LlmError('Frammento di risposta del modello non leggibile');
+    }
+    if (chunk.error) {
+      const code = chunk.error.code !== undefined && chunk.error.code !== null ? ` (${chunk.error.code})` : '';
+      throw new LlmError(`Il modello ha risposto con un errore${code}: ${String(chunk.error.message ?? '').slice(0, 200)}`);
     }
     const reason = chunk.choices?.[0]?.finish_reason;
     if (reason) {
