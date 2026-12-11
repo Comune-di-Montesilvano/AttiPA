@@ -46,7 +46,11 @@ export function applyEvent(r: LiveRun, e: AssistantStreamEvent, now: number): Li
     case 'chiamata':
       return {
         ...r,
-        chiamate: [...withCurrent(r, (c) => ({ ...c, info: e.chiamata })), { info: null, ragionamento: '' }],
+        chiamate: [
+          ...withCurrent(r, (c) => ({ ...c, info: e.chiamata })),
+          // Dopo l'inizio della revisione anche le chiamate che seguono gli strumenti sono di revisione.
+          r.chiamate[r.chiamate.length - 1]?.revisione ? { info: null, ragionamento: '', revisione: true } : { info: null, ragionamento: '' },
+        ],
         inizio: now,
         pezzi: 0,
         fase: e.chiamata.fine === 'tool_calls' ? 'strumenti' : 'attesa',

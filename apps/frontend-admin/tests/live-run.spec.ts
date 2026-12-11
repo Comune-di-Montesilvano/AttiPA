@@ -139,6 +139,11 @@ describe('bozza in revisione', () => {
     expect(final).toMatchObject({ testo: 'finale', revisione: false });
   });
 
+  it('revisione con strumenti: la chiamata successiva resta di revisione', () => {
+    const r = ev(startRun(0), { tipo: 'chiamata', chiamata: call('stop') }, { tipo: 'revisione' }, { tipo: 'chiamata', chiamata: call('tool_calls') });
+    expect(r.chiamate.map((c) => Boolean(c.revisione))).toEqual([false, true, true]);
+  });
+
   it('giro riaperto durante la revisione: bozza ancora segnata', () => {
     const r = fromRun(
       { id: 'g', stato: 'in_corso', domanda: 'd', inizio: '', fine: null, errore: null, messaggioId: null, passi: [], testo: 'bozza', chiamate: [{ info: call('stop'), ragionamento: '' }, { info: null, ragionamento: 'r', revisione: true }] },

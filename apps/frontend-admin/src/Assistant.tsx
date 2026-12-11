@@ -36,6 +36,7 @@ import { Intervista, type InterviewResult } from './components/Intervista';
 import { applyEvent, fromRun, looksLooping, openCallLabel, pendingQuestion, promptSummary, timeline, type LiveRun } from './live-run';
 import { FILE_ACCEPT, MAX_FILE_BYTES, callLine, num, changeLine, chatAttachment, convertChat, sortConversations, tipoLabel, usoSummary } from './conversation-format';
 import { ErrorAlert } from './components';
+import { LiveText, Reasoning } from './LiveText';
 import { Markdown } from './Markdown';
 import { createDraftSaver, draftOnOpen } from './draft';
 
@@ -161,7 +162,7 @@ function RunDetail({ run, now, running }: { run: LiveRun; now: number; running: 
                   ))}
                 </details>
               )}
-              {c.ragionamento && <div style={{ whiteSpace: 'pre-wrap', maxHeight: '16rem', overflowY: 'auto', background: '#fafafa', padding: '0.25rem' }}>{c.ragionamento}</div>}
+              {c.ragionamento && <Reasoning text={c.ragionamento} />}
             </details>
           </li>
         );
@@ -631,16 +632,7 @@ export function Assistant({ mode }: { mode: TipoConversazione }) {
                     </ul>
                   )}
                   <RunDetail run={live} now={now} running />
-                  {live.testo && live.revisione && (
-                    <Text size="sm" c="dimmed" fs="italic">
-                      Bozza: in revisione…
-                    </Text>
-                  )}
-                  {live.testo ? (
-                    <p style={{ whiteSpace: 'pre-wrap', opacity: live.revisione ? 0.6 : 1 }}>{live.testo}</p>
-                  ) : (
-                    <p>L&apos;assistente sta lavorando…</p>
-                  )}
+                  {live.testo ? <LiveText text={live.testo} revisione={live.revisione} /> : <p>L&apos;assistente sta lavorando…</p>}
                 </div>
               )}
               {detail && (running || queue.length > 0) && (
