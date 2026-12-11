@@ -10,6 +10,7 @@ COPY services/tinn-gateway/requirements.txt .
 RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.txt
 COPY services/tinn-gateway/app/ ./app/
 COPY services/tinn-gateway/queries/ ./queries/
+COPY services/tinn-gateway/views/ ./views/
 RUN mkdir -p /data
 ENV FIREBIRD=/opt/firebird FB_BIN=/opt/firebird/bin FIREBIRD_LOCK=/data/lock \
     TINN_DATA=/data PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Europe/Rome

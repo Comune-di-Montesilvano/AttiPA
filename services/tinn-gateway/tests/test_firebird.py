@@ -1,5 +1,6 @@
 """Percorso completo sul driver vero: DB Firebird embedded dialect 1, charset NONE."""
 import os
+import sqlite3
 
 import pytest
 
@@ -346,3 +347,34 @@ def test_reversali_capitolo_filtro(entrata_db):
         ('2026-04-01', 73, 2026, '2026/30/1', 5)]
     assert [x['REVERSALE'] for x in rows('reversali_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0, TESTO='%f24%')] == [70]
     assert len(rows('reversali_capitolo', ESERCIZIO=2026, CAPITOLO=500, ARTICOLO=0, TESTO='%VARI%')) == 2
+
+
+
+def test_viste_materializzate_dal_db_firebird(tinn_db, tmp_path, monkeypatch):
+    """Copia: testi WIN1252 anche con byte non mappati, importi grezzi; ROUND solo nella vista, come Firebird."""
+    from firebird.driver import connect
+
+    from app import materialize
+
+    with connect(tinn_db, user='SYSDBA', charset='NONE') as con:
+        cur = con.cursor()
+        cur.execute("INSERT INTO T VALUES (2024, '03', 'X' || ASCII_CHAR(157), 39.2975)")
+        cur.execute("INSERT INTO T VALUES (2024, '03', 'Y', 39.2975)")
+        con.commit()
+    views = tmp_path / 'views'
+    views.mkdir()
+    (views / 'righe.sql').write_text(
+        "-- Righe di prova.\n-- Colonne: SETT, DESCR, TOT.\n"
+        "SELECT SETT, MIN(DESCR) AS DESCR, ROUND(SUM(IMPORTO), 2) AS TOT FROM T GROUP BY SETT\n", encoding='utf-8')
+    monkeypatch.setattr(materialize, 'VIEWS_DIR', str(views))
+    monkeypatch.setattr(materialize, 'TABLES', {'T': 'ANNO, SETT, DESCR, IMPORTO'})
+    monkeypatch.setattr(db, 'read_state', lambda: {'restored_at': '2026-12-11T04:00:00'})
+    target = str(tmp_path / 'viste.sqlite')
+    assert materialize.build(target) == {'RIGHE': 3}
+    con = sqlite3.connect(target)
+    rows = dict((r[0], r[1:]) for r in con.execute('SELECT * FROM RIGHE'))
+    assert rows['01'] == ('CAFFÈ', 75.65)
+    assert rows['03'] == ('X�', 78.6)  # 78.595: arrotondato sul decimale, non sul double
+    assert con.execute('SELECT RESTORED_AT FROM INFO_BACKUP').fetchone() == ('2026-12-11T04:00:00',)
+    con.close()
+    assert materialize.built_for_current_backup(target)

@@ -62,3 +62,16 @@ def test_tick_eccezione_non_ferma_lo_scheduler(monkeypatch):
     state = scheduler.State()
     scheduler.tick(at(6, 0), 6, state)
     assert state.last_ok is None and state.last_try == at(6, 0)
+
+
+def test_viste_costruite_nel_processo_del_server_solo_dopo_sync_riuscita(monkeypatch):
+    """Firebird embedded: un secondo processo sullo stesso file dà «I/O error during lock»; app.sync da riga di
+    comando non costruisce le viste, lo fa lo scheduler (thread del server)."""
+    codes, built = iter([1, 0]), []
+    monkeypatch.setattr(scheduler.sync, 'main', lambda argv: next(codes))
+    monkeypatch.setattr(scheduler.sync, 'build_views', lambda: built.append(1))
+    state = scheduler.State()
+    scheduler.tick(at(6, 0), 6, state)
+    assert built == []
+    scheduler.tick(at(6, 30), 6, state)
+    assert built == [1]

@@ -13,7 +13,7 @@ import sys
 import zipfile
 from datetime import datetime
 
-from app import sftp
+from app import materialize, sftp
 from app.config import DATA_DIR, DB_PATH, STATE_PATH, Config, ConfigError
 
 GBAK = os.path.join(os.environ.get('FB_BIN', '/opt/firebird/bin'), 'gbak')
@@ -59,6 +59,18 @@ def mask(text, secrets):
     for s in secrets:
         text = text.replace(s, '***')
     return text
+
+
+def build_views():
+    """Viste per l'SQL del modello: solo nel processo del server (avvio, scheduler). Firebird embedded non regge due
+    processi sullo stesso file («I/O error during lock»): app.sync da riga di comando non le costruisce, lo fa la
+    prima /sql. Errori solo nel log, il DB ripristinato resta valido."""
+    try:
+        counts = materialize.ensure()
+        if counts:
+            log('viste costruite: %d righe' % sum(counts.values()))
+    except Exception as e:  # noqa: BLE001
+        log('viste non costruite: %s' % type(e).__name__)
 
 
 def main(argv=None):

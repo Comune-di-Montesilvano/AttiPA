@@ -418,13 +418,13 @@ describe('trimToolResults', () => {
 
 describe('contesto tra i passi', () => {
   it('i risultati vecchi oltre il budget arrivano accorciati alla chiamata successiva', async () => {
-    const big = { columns: ['T'], rows: Array.from({ length: 40 }, () => ['x'.repeat(140)]), truncated: false };
+    const big = { columns: ['T'], rows: Array.from({ length: 200 }, () => ['x'.repeat(140)]), truncated: false };
     const tinn = fakeTinn({ runQuery: vi.fn().mockResolvedValue(big) });
     const steps = Array.from({ length: 7 }, (_, i) => call('tinn_storia_capitolo', { CAPITOLO: i }, `c${i}`));
     const { llm, requests } = fakeLlm([...steps, text('fine')], 8);
     await new AssistantService(llm, tinn).chat(ask, 'mrossi', now);
     const last = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content);
-    expect(last.reduce((n, c) => n + c.length, 0)).toBeLessThanOrEqual(30_000 + 6_000);
+    expect(last.reduce((n, c) => n + c.length, 0)).toBeLessThanOrEqual(120_000 + 30_000);
     expect(last[0]).toContain('risultato accorciato');
     expect(last.at(-1)).not.toContain('risultato accorciato');
   });

@@ -1,6 +1,6 @@
 """Query in sola lettura sul DB Tinn ripristinato (Firebird embedded).
 
-Le query sono solo quelle in queries/*.sql (nessun SQL libero dalla rete).
+Le query sono quelle in queries/*.sql; l'SQL del modello gira sulle viste materializzate (app.sql).
 I segnaposto {NOME} diventano parametri posizionali del driver, mai testo
 concatenato: '{NOME}' tra apici è una stringa, {NOME} senza apici un numero.
 """
@@ -90,14 +90,23 @@ def strip_comments(sql):
     return '\n'.join(line for line in sql.splitlines() if not line.lstrip().startswith('--')).strip().rstrip(';')
 
 
-def to_json(v):
-    """Charset NONE con byte WIN1252; double del dialect 1 arrotondati al centesimo."""
+def round_decimal(v, digits=0):
+    """Arrotondamento sul valore decimale scritto (repr), non sul double binario: 78.595 -> 78.6 come Firebird."""
+    if v is None:
+        return None
+    return float(Decimal(repr(float(v))).quantize(Decimal(1).scaleb(-int(digits))))
+
+
+def to_json(v, round_floats=True):
+    """Charset NONE con byte WIN1252; double del dialect 1 arrotondati al centesimo (salvo round_floats=False)."""
     if isinstance(v, bytes):
         return v.decode('cp1252', errors='replace').rstrip()
     if isinstance(v, str):
         return v.rstrip()
+    if isinstance(v, float) and not round_floats:
+        return v
     if isinstance(v, float):
-        return float(Decimal(repr(v)).quantize(Decimal('0.01')))
+        return round_decimal(v, 2)
     if isinstance(v, Decimal):
         return float(v)
     if isinstance(v, datetime) and v.time() == datetime.min.time():
@@ -110,6 +119,11 @@ def to_json(v):
 def run(name, params, limit=1000):
     with open(query_path(name), encoding='utf-8') as f:
         sql, values = bind(strip_comments(f.read()), params)
+    return execute(sql, values, limit)
+
+
+def execute(sql, values, limit=1000, round_floats=True):
+    """Una SELECT in sola lettura (query di queries/ e copia per le viste materializzate)."""
     if not os.path.exists(DB_PATH):
         raise DbMissing('DB Tinn non ancora ripristinato')
 
@@ -124,7 +138,7 @@ def run(name, params, limit=1000):
             try:
                 cur.execute(sql, values)
                 columns = [d[0] for d in cur.description]
-                rows = [[to_json(v) for v in row] for row in cur.fetchmany(limit + 1)]
+                rows = [[to_json(v, round_floats) for v in row] for row in cur.fetchmany(limit + 1)]
             except DatabaseError as e:
                 # Errori dell'input anche in lettura (il pattern di SIMILAR TO si valuta sulle righe).
                 # Parametro più lungo della colonna confrontata: errore dell'input, non del DB.
