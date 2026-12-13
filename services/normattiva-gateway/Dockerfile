@@ -1,6 +1,6 @@
 # Leggi vigenti da Normattiva (Akoma Ntoso → Markdown) per l'import nel backend.
 # Unico servizio con uscita verso normattiva.it; nessuno stato, nessuna porta sull'host.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 WORKDIR /svc
 # PKG_REFRESH (data del giorno, da release.yml) invalida una volta al giorno il layer
 # `apt-get upgrade`, altrimenti la cache registry congela le patch Debian.
