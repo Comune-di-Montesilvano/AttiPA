@@ -64,8 +64,10 @@ export function vigentiForModel(v: VigentiResponse, c: ChecklistResponse, area?:
       ...(a.interim ? { interim: true } : {}),
     }));
   const items = area ? c.items.filter((i) => i.area === area) : c.items;
+  // Voci senza testo ma con estremi verificati sono già tra le fonti (con il loro avviso).
+  const inFonti = new Set(v.fonti.map((f) => f.key));
   let mancanti = items
-    .filter((i) => i.stato === 'mancante' || i.stato === 'scaduta')
+    .filter((i) => (i.stato === 'mancante' || i.stato === 'scaduta') && !inFonti.has(i.key))
     .map((i) => ({
       nome: i.nome,
       stato: i.stato,

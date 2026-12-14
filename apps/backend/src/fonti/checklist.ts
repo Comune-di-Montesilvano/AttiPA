@@ -5,6 +5,7 @@ import type {
   EnteSettings,
   FonteArea,
   FonteLivello,
+  FonteStato,
   FonteValidita,
   FonteVigente,
   Incarico,
@@ -306,12 +307,26 @@ function actList(acts: VersionRow[]): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} e ${parts.at(-1)}` : parts[0]!;
 }
 
+/** Avviso al modello per una versione con estremi verificati ma senza testo pubblicato. */
+export const TESTO_NON_CARICATO = 'testo non caricato: estremi verificati, contenuto non consultabile con gli strumenti';
+
+const inVigore = (stato: FonteStato) => stato === 'presente' || stato === 'continuita';
+
 export function buildVigenti(input: ChecklistInput, d: string, area?: FonteArea): { fonti: FonteVigente[]; incarichi: IncaricoVigente[] } {
   if (!input.ente) return { fonti: [], incarichi: [] };
   const byCatalog = new Map(CATALOG.map((e) => [e.key, e]));
+  // Stessa valutazione senza l'obbligo del testo: gli estremi di una versione senza testo pubblicato
+  // vanno comunque al modello (la checklist la segnala «mancante» per far caricare il testo).
+  const senzaTesto = new Map(
+    evaluateAll({ ...input, sources: input.sources.map((s) => ({ ...s, textRequired: false })) }, d).map((e) => [e.item.key, e]),
+  );
   const fonti: FonteVigente[] = [];
-  for (const { item, version } of evaluateAll(input, d)) {
-    if (!version || (item.stato !== 'presente' && item.stato !== 'continuita')) continue;
+  for (const evaluated of evaluateAll(input, d)) {
+    const conTesto = !!evaluated.version && inVigore(evaluated.item.stato);
+    const chosen = conTesto ? evaluated : senzaTesto.get(evaluated.item.key);
+    if (!chosen?.version || !inVigore(chosen.item.stato)) continue;
+    const { item, version } = chosen;
+    const avvisi = conTesto ? item.avvisi : [...item.avvisi, TESTO_NON_CARICATO];
     if (area && item.area !== area) continue;
     const template = byCatalog.get(item.key)?.citazione ?? `{atto} n. {numero} del {data} di approvazione di «${item.nome}»`;
     const validity = byCatalog.get(item.key)?.validita ?? input.sources.find((s) => s.id === version.sourceId)?.validity;
@@ -325,7 +340,7 @@ export function buildVigenti(input: ChecklistInput, d: string, area?: FonteArea)
       stato: item.stato,
       versione: toVigente(version),
       citazione: modifiche.length ? `${base.replace(/ e successive modificazioni$/, '')}, e successive modifiche approvate con ${actList(modifiche)}` : base,
-      avvisi: item.avvisi,
+      avvisi,
     });
   }
   const units = new Map(input.units.map((u) => [u.id, u]));
