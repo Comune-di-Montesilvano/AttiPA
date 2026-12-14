@@ -21,6 +21,7 @@ contributo ANAC, CIG/CUP, oggetto entro 255 caratteri.
 | `docgen` | FastAPI + LibreOffice + pandoc | conversione documenti (RTF/DOCX/ODT → PDF) e import in Markdown |
 | `normattiva-gateway` | FastAPI + normattiva2md | leggi vigenti da Normattiva in Markdown |
 | `postgres` | Postgres 18 + pgvector | operatori, impostazioni, leggi e regolamenti con le versioni e la ricerca, fonti dell'ente (atti, incarichi, strutture) |
+| `db-backup` | Postgres 18 (`pg_dump`) | backup completo del database ogni notte, conservato 14 giorni |
 | `ollama` | Ollama (facoltativo, profilo `llm-locale`) | modello locale: i dati non escono dal server |
 
 ## Avvio in sviluppo
@@ -65,6 +66,10 @@ Configurazione dell'ente da un'istanza all'altra: pagina Fonti, «Esporta config
 incarichi, strutture, note sui capitoli e testi dell'ente) e, sull'istanza nuova, «Importa configurazione» (anteprima,
 poi import; solo su un'istanza senza fonti). Le leggi Normattiva non sono nel file: quelle del catalogo si scaricano da
 sole, quelle aggiunte a mano vengono rimesse in coda. Il file contiene dati dell'ente: non metterlo nel repository.
+
+Backup del database: il servizio `db-backup` fa ogni notte un `pg_dump` completo nel volume `postgres_backups` e lo
+conserva 14 giorni (`BACKUP_HOUR`, `BACKUP_RETENTION_DAYS`). Copia fuori dal server e ripristino:
+[docs/backup-database.md](docs/backup-database.md).
 
 ## Licenza
 
