@@ -1,4 +1,5 @@
 import type {
+  ConfigurazioneRiepilogo,
   ApiTokenInfo,
   ApiTokensResponse,
   AuthResponse,
@@ -226,6 +227,10 @@ async function download(path: string, fallback: string): Promise<void> {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+/** Configurazione dell'ente (fonti, incarichi, strutture, note, testi): file .json.gz da un'istanza all'altra. */
+export const downloadConfigurazione = () => download('/fonti/configurazione', 'attipa-configurazione.json.gz');
+export const importConfigurazione = (file: File, anteprima: boolean) =>
+  request<ConfigurazioneRiepilogo>(`/fonti/configurazione${anteprima ? '?anteprima=true' : ''}`, { method: 'POST', body: fileForm({}, file) });
 export const downloadDocument = (id: string, numero: number) => download(`${docPath(id, numero)}/rtf`, `documento-${numero}.rtf`);
 export const downloadMessageRtf = (id: string, messageId: string) =>
   download(`${conv(id)}/messaggi/${encodeURIComponent(messageId)}/rtf`, 'risposta.rtf');

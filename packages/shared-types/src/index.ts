@@ -906,3 +906,15 @@ export interface NotaCapitolo {
   createdBy: string;
   updatedBy: string | null;
 }
+
+/** Esito dell'anteprima o dell'import della configurazione dell'ente (POST /fonti/configurazione). */
+export interface ConfigurazioneRiepilogo {
+  esportato: string;
+  migrazione: string;
+  /** Righe per tabella: settings, entityFacts, orgUnits, appointments, chapterNotes, documents, documentVersions, sources, sourceVersions. */
+  conteggi: Record<string, number>;
+  /** Leggi Normattiva aggiunte a mano, rimesse in coda di download. */
+  leggi: number;
+  avvisi: string[];
+  applicato: boolean;
+}

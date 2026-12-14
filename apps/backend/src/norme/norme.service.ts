@@ -1124,6 +1124,16 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
     return rows.length;
   }
 
+  /** Passaggi di una versione pubblicata importata da un'altra istanza (stessa suddivisione della pubblicazione). */
+  async importChunks(em: EntityManager, versionId: string, markdown: string): Promise<number> {
+    return this.insertChunks(em, versionId, markdown);
+  }
+
+  /** Embedding in background delle versioni importate, dopo il commit. */
+  queueEmbeddings(versionIds: string[]): void {
+    this.enqueue(versionIds);
+  }
+
   private async insertChunks(em: EntityManager, versionId: string, markdown: string): Promise<number> {
     return (await this.insertChunkRows(em, versionId, markdown)).length;
   }

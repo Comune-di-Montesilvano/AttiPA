@@ -61,6 +61,11 @@ L'assistente e i client MCP li leggono con lo strumento `fonti_vigenti` per scri
 `scripts/verify-images.sh <tag>`. Obbligatori nel `.env`: `POSTGRES_USER`, `POSTGRES_PASSWORD`,
 `JWT_SECRET` (`openssl rand -hex 32`) e la configurazione `LDAP_*` di Active Directory.
 
+Configurazione dell'ente da un'istanza all'altra: pagina Fonti, «Esporta configurazione» (file `.json.gz` con fonti,
+incarichi, strutture, note sui capitoli e testi dell'ente) e, sull'istanza nuova, «Importa configurazione» (anteprima,
+poi import; solo su un'istanza senza fonti). Le leggi Normattiva non sono nel file: quelle del catalogo si scaricano da
+sole, quelle aggiunte a mano vengono rimesse in coda. Il file contiene dati dell'ente: non metterlo nel repository.
+
 ## Licenza
 
 [EUPL-1.2](LICENSE).
