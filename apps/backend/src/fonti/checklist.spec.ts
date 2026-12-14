@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EnteSettings } from '@attipa/shared-types';
-import { buildChecklist, buildVigenti, type ChecklistInput, type SourceRow, type VersionRow } from './checklist.js';
+import { buildChecklist, buildVigenti, TESTO_NON_CARICATO, type ChecklistInput, type SourceRow, type VersionRow } from './checklist.js';
 
 const comune: EnteSettings = { tipo: 'comune', nome: 'Comune di Prova', atUrl: 'https://prova.example/at', fineMandato: null };
 const input = (over: Partial<ChecklistInput> = {}): ChecklistInput => ({
@@ -148,6 +148,39 @@ describe('minori rimandati', () => {
     const s = src('voce_rimossa', { name: 'Voce rimossa', validity: 'continua' });
     const r = buildChecklist(input({ sources: [s], versions: [ver(s.id, { validFrom: '2020-01-01' })] }), D);
     expect(item(r, 'voce_rimossa')).toMatchObject({ fuoriCatalogo: true, stato: 'presente', nome: 'Voce rimossa' });
+  });
+});
+
+describe('buildVigenti: versione senza testo pubblicato', () => {
+  it('estremi al modello con avviso; la checklist resta «mancante»', () => {
+    const s = src('statuto', { textRequired: true, documentId: 'doc' });
+    const v = ver(s.id, { number: '13', actDate: '2020-01-01', validFrom: '2020-01-01', documentVersionId: 'dv-bozza' });
+    const r = buildVigenti(input({ sources: [s], versions: [v] }), D);
+    expect(r.fonti).toHaveLength(1);
+    expect(r.fonti[0]).toMatchObject({ key: 'statuto', stato: 'presente' });
+    expect(r.fonti[0]!.citazione).toMatch(/n\. 13 del 01\/01\/2020/);
+    expect(r.fonti[0]!.avvisi).toContain(TESTO_NON_CARICATO);
+    expect(r.fonti[0]!.avvisi.join(' ')).not.toMatch(/testo non pubblicato/);
+    expect(item(buildChecklist(input({ sources: [s], versions: [v] }), D), 'statuto')!.stato).toBe('mancante');
+  });
+
+  it("alla data dell'atto: versione sostituita senza testo, poi la nuova con testo", () => {
+    const s = src('statuto', { textRequired: true, documentId: 'doc' });
+    const old = ver(s.id, { id: 'a', number: '131', actDate: '2011-11-11', validFrom: '2011-11-11', validTo: '2012-02-28' });
+    const cur = ver(s.id, { id: 'b', number: '14', actDate: '2012-02-29', validFrom: '2012-02-29', documentVersionId: 'dv14' });
+    const inp = input({ sources: [s], versions: [old, cur], documentsPublished: new Set(['dv14']) });
+    const prima = buildVigenti(inp, '2012-01-15').fonti[0]!;
+    expect(prima.versione.number).toBe('131');
+    expect(prima.avvisi).toContain(TESTO_NON_CARICATO);
+    const dopo = buildVigenti(inp, D).fonti[0]!;
+    expect(dopo.versione.number).toBe('14');
+    expect(dopo.avvisi).not.toContain(TESTO_NON_CARICATO);
+  });
+
+  it('nessuna versione alla data: resta fuori dalle fonti', () => {
+    const s = src('statuto', { textRequired: true });
+    const v = ver(s.id, { validFrom: '2030-01-01' });
+    expect(buildVigenti(input({ sources: [s], versions: [v] }), D).fonti).toEqual([]);
   });
 });
 

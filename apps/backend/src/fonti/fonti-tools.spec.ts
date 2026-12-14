@@ -72,6 +72,14 @@ describe('fonti_vigenti: definizione e formato', () => {
     expect(body.avvisi).toEqual(["Impostare tipo e nome dell'ente"]);
   });
 
+  it('fonte con estremi ma senza testo: nelle fonti con la citazione, non ripetuta tra i mancanti', () => {
+    const f = fonte({ key: 'regolamento_contributi', nome: 'Regolamento contributi', area: 'statuto_regolamenti', avvisi: ['testo non caricato'] });
+    const c = chk({ items: [voce({ key: 'regolamento_contributi', nome: 'Regolamento contributi', stato: 'mancante', avvisi: ['testo non pubblicato'] })] });
+    const body = JSON.parse(vigentiForModel(vig({ fonti: [f] }), c));
+    expect(body.fonti[0]).toMatchObject({ nome: 'Regolamento contributi', citazione: f.citazione, avvisi: ['testo non caricato'] });
+    expect(body.mancanti ?? []).toEqual([]);
+  });
+
   it('revisione I-2: mancanti con avvisi e strutture scoperte; avvisi degli incarichi presenti al modello', () => {
     const c = chk({
       items: [
