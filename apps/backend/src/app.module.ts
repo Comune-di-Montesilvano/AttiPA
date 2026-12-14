@@ -14,6 +14,7 @@ import { TokensModule } from './tokens/tokens.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { FontiModule } from './fonti/fonti.module.js';
 import { NormeModule } from './norme/norme.module.js';
+import { ConfigurazioneModule } from './configurazione/configurazione.module.js';
 import configuration from './config/configuration.js';
 
 @Module({
@@ -33,6 +34,7 @@ import configuration from './config/configuration.js';
     McpModule,
     NormeModule,
     FontiModule,
+    ConfigurazioneModule,
   ],
   controllers: [AppController],
   providers: [

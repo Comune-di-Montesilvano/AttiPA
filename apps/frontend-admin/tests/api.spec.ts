@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  importConfigurazione,
   ApiError,
   SESSION_EXPIRED_EVENT,
   apiBase,
@@ -100,6 +101,21 @@ describe('richieste al backend', () => {
     expect(JSON.parse(calls[1]![1].body as string)).toEqual({ tipo: 'chat' });
     expect(calls[2]![0]).toBe('/api/assistant/conversazioni/abc/atto');
     expect(JSON.parse(calls[2]![1].body as string)).toEqual({ intervista });
+  });
+
+  it('configurazione: anteprima e import, POST multipart con il file', async () => {
+    browser();
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json(201, { applicato: false })));
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File([new Uint8Array([1, 2])], 'conf.json.gz');
+    await importConfigurazione(file, true);
+    await importConfigurazione(file, false);
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls[0]![0]).toBe('/api/fonti/configurazione?anteprima=true');
+    expect(calls[1]![0]).toBe('/api/fonti/configurazione');
+    expect(calls[1]![1].method).toBe('POST');
+    expect((calls[1]![1].body as FormData).get('file')).toBeInstanceOf(File);
+    expect(new Headers(calls[1]![1].headers).get('Content-Type')).toBeNull();
   });
 
   it('revoca token: DELETE con id codificato, 204 senza corpo', async () => {

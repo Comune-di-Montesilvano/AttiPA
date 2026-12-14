@@ -84,6 +84,8 @@ describe('Inventario sicurezza route', () => {
       POST /fonti/:id/versioni | auth | roles=admin | guards=-
       GET /fonti/catalogo | auth | roles=- | guards=-
       GET /fonti/checklist | auth | roles=- | guards=-
+      GET /fonti/configurazione | auth | roles=admin | guards=-
+      POST /fonti/configurazione | auth | roles=admin | guards=-
       GET /fonti/ente | auth | roles=- | guards=-
       PUT /fonti/ente | auth | roles=admin | guards=-
       POST /fonti/ente/dati | auth | roles=admin | guards=-

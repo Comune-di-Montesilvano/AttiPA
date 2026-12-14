@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Alert, Anchor, Badge, Button, Checkbox, Group, List, Loader, Modal, Select, Stack, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
-import { FONTE_AREE, type ChecklistItem, type ChecklistResponse, type FonteArea, type FonteValidita } from '@attipa/shared-types';
-import { createSource, errorText, getChecklist } from '../api';
+import { Alert, Anchor, Badge, Button, Checkbox, FileInput, Group, List, Loader, Modal, Select, Stack, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { FONTE_AREE, type ChecklistItem, type ConfigurazioneRiepilogo, type ChecklistResponse, type FonteArea, type FonteValidita } from '@attipa/shared-types';
+import { createSource, downloadConfigurazione, errorText, getChecklist, importConfigurazione } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
 import { AREA_LABELS, STATO_COLORS, STATO_LABELS, VALIDITA_LABELS, groupByArea, todayIso, versioneLabel } from '../fonti-format';
@@ -16,6 +16,7 @@ export function Fonti() {
   const [res, setRes] = useState<ChecklistResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nuova, setNuova] = useState(false);
+  const [importa, setImporta] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const take = useMemo(() => latestOnly(), []);
 
@@ -69,6 +70,16 @@ export function Fonti() {
             Nuova fonte propria
           </Button>
         )}
+        {admin && (
+          <Button variant="default" onClick={() => void downloadConfigurazione().catch((e: unknown) => setError(errorText(e)))}>
+            Esporta configurazione
+          </Button>
+        )}
+        {admin && (
+          <Button variant="default" onClick={() => setImporta(true)}>
+            Importa configurazione
+          </Button>
+        )}
       </Group>
       <ErrorAlert error={error} />
       {!res && !error && <Loader size="sm" />}
@@ -108,6 +119,15 @@ export function Fonti() {
         </Stack>
       ))}
       {nuova && <NuovaFonte onClose={() => setNuova(false)} onCreated={(id) => navigate(`/fonti/${id}`)} />}
+      {importa && (
+        <ImportaConfigurazione
+          onClose={() => setImporta(false)}
+          onDone={() => {
+            setImporta(false);
+            void load();
+          }}
+        />
+      )}
     </Stack>
   );
 }
@@ -233,6 +253,91 @@ function NuovaFonte({ onClose, onCreated }: { onClose: () => void; onCreated: (i
           <Button onClick={save} loading={busy} disabled={!name.trim()}>
             Crea
           </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+const CONTEGGI: Record<string, string> = {
+  settings: "impostazioni dell'ente",
+  entityFacts: "dati dell'ente (popolazione, dipendenti)",
+  orgUnits: 'strutture',
+  appointments: 'incarichi',
+  chapterNotes: 'note sui capitoli',
+  documents: "testi dell'ente",
+  documentVersions: 'versioni dei testi',
+  sources: 'fonti',
+  sourceVersions: 'versioni delle fonti',
+};
+
+/** Import su un'istanza vuota: prima l'anteprima del file, poi l'import con conferma. */
+function ImportaConfigurazione({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ConfigurazioneRiepilogo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (anteprima: boolean) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await importConfigurazione(file, anteprima);
+      if (anteprima) setPreview(r);
+      else onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title="Importa configurazione" size="lg">
+      <Stack>
+        <Text size="sm">
+          File .json.gz esportato da un'altra istanza di AttiPA. L'import si fa solo su un'istanza senza fonti, incarichi e strutture; le leggi
+          aggiunte a mano vengono riscaricate da Normattiva.
+        </Text>
+        <FileInput
+          label="File"
+          accept=".gz,application/gzip"
+          value={file}
+          onChange={(f) => {
+            setFile(f);
+            setPreview(null);
+          }}
+        />
+        <ErrorAlert error={error} />
+        {preview && (
+          <Alert color="blue" title={`Esportato il ${new Date(preview.esportato).toLocaleString('it-IT')}`}>
+            <List size="sm">
+              {Object.entries(preview.conteggi).map(([k, n]) => (
+                <List.Item key={k}>
+                  {CONTEGGI[k] ?? k}: {n}
+                </List.Item>
+              ))}
+              <List.Item>leggi da riscaricare: {preview.leggi}</List.Item>
+            </List>
+            {preview.avvisi.map((a) => (
+              <Text key={a} size="sm" mt="xs">
+                {a}
+              </Text>
+            ))}
+          </Alert>
+        )}
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Annulla
+          </Button>
+          {!preview ? (
+            <Button disabled={!file} loading={busy} onClick={() => void run(true)}>
+              Anteprima
+            </Button>
+          ) : (
+            <Button color="red" loading={busy} onClick={() => void run(false)}>
+              Importa
+            </Button>
+          )}
         </Group>
       </Stack>
     </Modal>
