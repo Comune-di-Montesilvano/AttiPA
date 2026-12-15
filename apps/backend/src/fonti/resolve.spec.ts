@@ -105,6 +105,19 @@ describe('incarichiStato', () => {
     expect(r.scoperte.map((u) => u.id)).toEqual(['u2']);
   });
 
+  it('per struttura: segretario o vicesegretario assegnati alla struttura la coprono (Segreteria generale)', () => {
+    const d = e('incarico_dirigente');
+    const dir = a('x', {});
+    expect(incarichiStato(d, [dir, a('s', { role: 'segretario', orgUnitId: 'u2' })], units, '2026-03-01')).toMatchObject({ stato: 'presente', scoperte: [] });
+    expect(incarichiStato(d, [dir, a('v', { role: 'vicesegretario', orgUnitId: 'u2' })], units, '2026-03-01').stato).toBe('presente');
+    // Il segretario non è tra i dirigenti attivi della voce.
+    expect(incarichiStato(d, [dir, a('s', { role: 'segretario', orgUnitId: 'u2' })], units, '2026-03-01').attivi.map((x) => x.id)).toEqual(['x']);
+    // Senza struttura, cessato o di un altro ruolo apicale (RPCT): non copre.
+    expect(incarichiStato(d, [dir, a('s', { role: 'segretario', orgUnitId: null })], units, '2026-03-01').stato).toBe('mancante');
+    expect(incarichiStato(d, [dir, a('s', { role: 'segretario', orgUnitId: 'u2', validTo: '2025-12-31' })], units, '2026-03-01').stato).toBe('mancante');
+    expect(incarichiStato(d, [dir, a('r', { role: 'rpct', orgUnitId: 'u2' })], units, '2026-03-01').stato).toBe('mancante');
+  });
+
   it('ruolo unico: scaduto, revocato, mancante', () => {
     const rpct = e('rpct');
     expect(incarichiStato(rpct, [a('p', { role: 'rpct', orgUnitId: null, validTo: '2025-12-31' })], units, '2026-03-01').stato).toBe('scaduta');
