@@ -138,6 +138,9 @@ export const activeAt = (a: AppointmentLike, d: string): boolean =>
 const unitActive = (u: UnitLike, d: string): boolean => u.validFrom <= d && (!u.validTo || u.validTo >= d);
 
 /** Voci `incarico`: per struttura ogni struttura attiva coperta (interim compreso), altrimenti almeno uno attivo. */
+/** Ruoli apicali che guidano direttamente una struttura (es. la Segreteria generale): la coprono senza un dirigente. */
+export const APICALI_DI_STRUTTURA: readonly string[] = ['segretario', 'vicesegretario'];
+
 export function incarichiStato<A extends AppointmentLike, U extends UnitLike>(
   entry: CatalogEntry,
   appointments: A[],
@@ -148,7 +151,9 @@ export function incarichiStato<A extends AppointmentLike, U extends UnitLike>(
   const mine = appointments.filter((a) => roles.has(a.role));
   const attivi = mine.filter((a) => activeAt(a, d));
   if (entry.perStruttura) {
-    const scoperte = units.filter((u) => unitActive(u, d) && !attivi.some((a) => a.orgUnitId === u.id));
+    const apicali = appointments.filter((a) => APICALI_DI_STRUTTURA.includes(a.role) && a.orgUnitId && activeAt(a, d));
+    const coperta = (u: U) => attivi.some((a) => a.orgUnitId === u.id) || apicali.some((a) => a.orgUnitId === u.id);
+    const scoperte = units.filter((u) => unitActive(u, d) && !coperta(u));
     const anyUnit = units.some((u) => unitActive(u, d));
     return { stato: anyUnit && scoperte.length === 0 ? 'presente' : 'mancante', scoperte, attivi };
   }
