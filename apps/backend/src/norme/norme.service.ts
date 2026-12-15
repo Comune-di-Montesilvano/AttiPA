@@ -25,6 +25,7 @@ import type {
   NormaSearchResult,
   NormaSummary,
   NormaSyncResult,
+  NormaTesto,
   NormaVersionInfo,
   NormaQueued,
   EnteTipo,
@@ -269,6 +270,36 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
         }),
       ),
     };
+  }
+
+  /** Versione leggibile dall'utente: bozze e documenti archiviati solo per gli admin. */
+  private async readable(user: JwtOperatorPayload, id: string): Promise<DocumentVersion & { document: Document }> {
+    const v = await this.ds.getRepository(DocumentVersion).findOne({ where: { id }, relations: { document: true } });
+    if (!v?.document || (!isAdmin(user) && (v.status !== 'published' || v.document.archivedAt))) throw new NotFoundException('Versione non trovata');
+    return v as DocumentVersion & { document: Document };
+  }
+
+  async testo(user: JwtOperatorPayload, id: string): Promise<NormaTesto> {
+    const v = await this.readable(user, id);
+    return {
+      id: v.id,
+      documentId: v.documentId,
+      kind: v.document.kind,
+      status: v.status,
+      validFrom: v.validFrom,
+      title: v.document.title,
+      reference: v.document.reference,
+      markdown: v.markdown,
+      // `original` non è selezionato di default: nome e file si salvano insieme all'upload.
+      original: v.originalName ? { name: v.originalName, type: v.originalType } : null,
+    };
+  }
+
+  async originale(user: JwtOperatorPayload, id: string): Promise<{ data: Buffer; name: string; type: string | null }> {
+    const v = await this.readable(user, id);
+    const [row] = (await this.ds.query('SELECT original FROM document_versions WHERE id = $1', [id])) as { original: Buffer | null }[];
+    if (!row?.original || !v.originalName) throw new NotFoundException('Nessun file originale per questa versione');
+    return { data: row.original, name: v.originalName, type: v.originalType };
   }
 
   async version(id: string): Promise<NormaDraft> {

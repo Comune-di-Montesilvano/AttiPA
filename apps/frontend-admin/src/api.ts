@@ -20,6 +20,7 @@ import type {
   OrgUnitInfo,
   LlmStatus,
   NormaDetail,
+  NormaTesto,
   NormaDraft,
   NormaPublishResult,
   NormaSearchResult,
@@ -213,12 +214,17 @@ export const saveRetention = (r: RetentionSettings) =>
   request<RetentionSettings>('/assistant/impostazioni/conservazione', { method: 'PUT', body: JSON.stringify(r) });
 
 /** Scarica un file del backend col nome indicato da Content-Disposition. */
-async function download(path: string, fallback: string): Promise<void> {
+async function fetchFile(path: string): Promise<Response> {
   const session = loadSession(localStorage);
   const headers = new Headers();
   if (session) headers.set('Authorization', `Bearer ${session.token}`);
   const res = await fetch(`${apiBase(window.__ATTIPA_CONFIG__)}${path}`, { headers });
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  return res;
+}
+
+async function download(path: string, fallback: string): Promise<void> {
+  const res = await fetchFile(path);
   const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallback;
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
@@ -293,6 +299,26 @@ export const deleteVersion = (id: string) => request<void>(`/fonti/versioni/${en
 export const listNorme = (q: { kind?: DocumentKind; data?: string } = {}) => request<NormaSummary[]>(`/norme${qs(q)}`);
 export const searchNorme = (q: { q: string; kind?: DocumentKind; data?: string; limit?: string; includi?: string }) =>
   request<NormaSearchResult>(`/norme/cerca${qs(q)}`);
+export const getTesto = (versionId: string) => request<NormaTesto>(`/norme/versioni/${encodeURIComponent(versionId)}/testo`);
+/**
+ * File originale di una versione. PDF aperto nel visualizzatore del browser (scheda già aperta al clic, così il blocco
+ * dei popup non interviene); gli altri formati scaricati con il loro nome.
+ */
+export async function apriOriginale(versionId: string, original: { name: string; type: string | null }): Promise<void> {
+  const path = `/norme/versioni/${encodeURIComponent(versionId)}/originale`;
+  if (original.type !== 'pdf') return download(path, original.name);
+  const tab = window.open('', '_blank');
+  try {
+    const blob = await (await fetchFile(path)).blob();
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    if (tab) tab.location.href = url;
+    else window.location.assign(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
+}
 export const getNorma = (id: string, data?: string) => request<NormaDetail>(`/norme/${encodeURIComponent(id)}${qs({ data })}`);
 export const getDraft = (id: string) => request<NormaDraft>(`/norme/versioni/${encodeURIComponent(id)}`);
 /** 201 con la legge scaricata, oppure 202 con la posizione in coda (download ancora in corso). */

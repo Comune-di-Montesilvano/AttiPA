@@ -15,6 +15,7 @@ const FonteDettaglio = lazy(() => import('./pages/FonteDettaglio').then((m) => (
 const Norme = lazy(() => import('./pages/Norme').then((m) => ({ default: m.Norme })));
 const CatalogoLeggi = lazy(() => import('./pages/CatalogoLeggi').then((m) => ({ default: m.CatalogoLeggi })));
 const NormaDettaglio = lazy(() => import('./pages/NormaDettaglio').then((m) => ({ default: m.NormaDettaglio })));
+const TestoVersione = lazy(() => import('./pages/TestoVersione').then((m) => ({ default: m.TestoVersione })));
 const Bozza = lazy(() => import('./pages/Bozza').then((m) => ({ default: m.Bozza })));
 const NoteCapitoli = lazy(() => import('./pages/NoteCapitoli').then((m) => ({ default: m.NoteCapitoli })));
 const Incarichi = lazy(() => import('./pages/Incarichi').then((m) => ({ default: m.Incarichi })));
@@ -64,6 +65,7 @@ export function App() {
           <Route path="norme" element={<Norme />} />
           <Route path="norme/bozze/:id" element={<Bozza />} />
           <Route path="norme/:id" element={<NormaDettaglio />} />
+          <Route path="testi/:id" element={<TestoVersione />} />
           <Route path="catalogo-leggi" element={<CatalogoLeggi />} />
           <Route path="note-capitoli" element={<NoteCapitoli />} />
           <Route path="incarichi" element={<Incarichi />} />

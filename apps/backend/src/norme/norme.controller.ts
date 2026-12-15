@@ -12,6 +12,7 @@ import {
   Query,
   Request,
   Res,
+  StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -25,6 +26,7 @@ import type {
   NormaQueued,
   NormaSearchResult,
   NormaSummary,
+  NormaTesto,
   CatalogResponse,
   NormaSyncStarted,
 } from '@attipa/shared-types';
@@ -37,6 +39,21 @@ import { NormeService, type UploadedDoc } from './norme.service.js';
 const MAX_UPLOAD = 20 * 1024 * 1024;
 
 type Req = { user: JwtOperatorPayload };
+
+/** Tipi dei file caricabili (docgen); altrimenti binario generico. */
+const MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  rtf: 'application/rtf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  odt: 'application/vnd.oasis.opendocument.text',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+};
+
+/** Content-Disposition con nome ASCII di ripiego e nome UTF-8 (RFC 6266). */
+export const attachment = (name: string): string =>
+  `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
 /** Leggi e regolamenti: lettura per tutti, import e pubblicazione per gli admin. */
 @Controller('norme')
@@ -58,6 +75,20 @@ export class NormeController {
   @Roles('admin')
   version(@Param('id', new ParseUUIDPipe()) id: string): Promise<NormaDraft> {
     return this.norme.version(id);
+  }
+
+  /** Testo di una versione: pubblicata per tutti, bozza solo per gli admin. */
+  @Get('versioni/:id/testo')
+  testo(@Param('id', new ParseUUIDPipe()) id: string, @Request() req: Req): Promise<NormaTesto> {
+    return this.norme.testo(req.user, id);
+  }
+
+  /** File originale caricato, sempre come allegato (mai interpretato dal browser nella pagina). */
+  @Get('versioni/:id/originale')
+  async originale(@Param('id', new ParseUUIDPipe()) id: string, @Request() req: Req, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const f = await this.norme.originale(req.user, id);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(f.data, { type: MIME[f.type ?? ''] ?? 'application/octet-stream', disposition: attachment(f.name) });
   }
 
   /** Catalogo leggi per il tipo di ente: stato dei download (lettura per tutti). */

@@ -155,6 +155,20 @@ export interface NormaDetail extends NormaSummary {
   embedded: number;
 }
 
+/** GET /norme/versioni/:id/testo: testo di una versione da leggere (bozze solo per gli admin). */
+export interface NormaTesto {
+  id: string;
+  documentId: string;
+  kind: DocumentKind;
+  status: 'draft' | 'published';
+  validFrom: string | null;
+  title: string;
+  reference: string;
+  markdown: string;
+  /** File caricato (GET /norme/versioni/:id/originale); null per i testi da Normattiva. */
+  original: { name: string; type: string | null } | null;
+}
+
 /** Bozza (o versione) in revisione: GET/PUT /norme/versioni/:id, POST /norme/upload. */
 export interface NormaDraft {
   id: string;
@@ -412,12 +426,17 @@ export interface CatalogEntry {
   perStruttura?: boolean;
 }
 
+/** Ramo di Amministrazione Trasparente delle fonti proprie dell'ente (fuori catalogo). */
+export const AT_RAMO_ALTRI = 'Altri contenuti › Dati ulteriori';
+
 /** app_settings «ente». */
 export interface EnteSettings {
   tipo: EnteTipo;
   nome: string;
   /** Home di Amministrazione Trasparente dell'ente. */
   atUrl: string | null;
+  /** Pagina di ogni ramo di Amministrazione Trasparente del catalogo (ramo → indirizzo), per «dove cercarlo». */
+  atRami?: Record<string, string>;
   /** Fine del mandato degli organi (incarichi legati al mandato). */
   fineMandato: string | null;
 }
@@ -552,7 +571,10 @@ export interface ChecklistItem {
   scoperte?: OrgUnitInfo[];
   variante?: string;
   avvisi: string[];
-  dove: { ramo: string; url?: string };
+  /** Ramo di Amministrazione Trasparente e pagina: fonte, versione, ramo dell'ente o home, in quest'ordine. */
+  dove: { ramo: string; url?: string; /** Link scelto sulla fonte (modificabile dall'admin). */ fonte?: string };
+  /** Versione di documento pubblicata della versione in vigore: GET /norme/versioni/:id/testo. */
+  testoId?: string;
   daVerificare?: string;
   /** Fonte caricata per una voce che il tipo di ente non prevede (cambio del tipo). */
   fuoriCatalogo?: boolean;

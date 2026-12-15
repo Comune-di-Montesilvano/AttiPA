@@ -1,4 +1,4 @@
-import type { CatalogEntry, EnteTipo, FonteLivello, RegolaEnte } from '@attipa/shared-types';
+import { AT_RAMO_ALTRI, type CatalogEntry, type EnteTipo, type FonteLivello, type RegolaEnte } from '@attipa/shared-types';
 
 /**
  * Catalogo delle fonti di contesto attese per tipo di ente (design: docs/superpowers/specs/
@@ -528,3 +528,6 @@ const BY_KEY = new Map(CATALOG.map((e) => [e.key, e]));
 export function catalogEntry(key: string): CatalogEntry | undefined {
   return BY_KEY.get(key);
 }
+
+/** Rami di Amministrazione Trasparente del catalogo (più quello delle fonti proprie): chiavi ammesse di `atRami`. */
+export const AT_RAMI: ReadonlySet<string> = new Set([...CATALOG.map((e) => e.at.ramo), AT_RAMO_ALTRI]);

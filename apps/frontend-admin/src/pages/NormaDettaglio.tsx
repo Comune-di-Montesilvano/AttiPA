@@ -128,6 +128,11 @@ export function NormaDettaglio() {
                     Rivedi
                   </Anchor>
                 )}
+                {v.status === 'published' && (
+                  <Anchor component={Link} to={`/testi/${v.id}`} size="sm">
+                    Leggi · originale
+                  </Anchor>
+                )}
               </Table.Td>
             </Table.Tr>
           ))}

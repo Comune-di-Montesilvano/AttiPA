@@ -66,6 +66,22 @@ describe.skipIf(!process.env.DATABASE_URL)('fonti dell\'ente', () => {
     expect((await api<EnteResponse>('/fonti/ente', operator)).body).toMatchObject({ configurato: true, ente });
   });
 
+  it('ente: pagine dei rami di Amministrazione Trasparente, usate da «dove cercarlo»', async () => {
+    const ramo = 'Disposizioni generali › Atti generali';
+    const ente = { tipo: 'comune', nome: 'Comune di Prova', atUrl: 'https://prova.example/trasparenza', fineMandato: null };
+    const rami = { [ramo]: 'https://prova.example/trasparenza/atti-generali' };
+    expect((await send('PUT', '/fonti/ente', admin, { ...ente, atRami: { [ramo]: 'javascript:alert(1)' } })).status).toBe(400);
+    expect((await send('PUT', '/fonti/ente', admin, { ...ente, atRami: { 'Ramo inventato': 'https://prova.example/x' } })).status).toBe(400);
+    expect((await send('PUT', '/fonti/ente', admin, { ...ente, atRami: ['https://prova.example/x'] })).status).toBe(400);
+    expect((await send('PUT', '/fonti/ente', admin, { ...ente, atRami: rami })).status).toBe(200);
+    expect((await api<EnteResponse>('/fonti/ente', operator)).body.ente).toMatchObject({ atRami: rami });
+    const statuto = (await api<ChecklistResponse>('/fonti/checklist', operator)).body.items.find((i) => i.key === 'statuto')!;
+    expect(statuto.dove).toEqual({ ramo, url: rami[ramo] });
+    // Senza atRami nel corpo: i rami salvati si cancellano (PUT sostituisce tutto).
+    expect((await send('PUT', '/fonti/ente', admin, ente)).status).toBe(200);
+    expect((await api<EnteResponse>('/fonti/ente', operator)).body.ente?.atRami).toEqual({});
+  });
+
   it('dati storicizzati: il catalogo usa quelli vigenti alla data', async () => {
     expect((await send('POST', '/fonti/ente/dati', admin, { asOf: '2024-12-31', population: 4800, employees: 30, source: 'ISTAT' })).status).toBe(201);
     expect((await send('POST', '/fonti/ente/dati', admin, { asOf: '2025-12-31', population: 5100, employees: 52, source: 'ISTAT' })).status).toBe(201);
