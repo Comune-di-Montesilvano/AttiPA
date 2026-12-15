@@ -47,7 +47,7 @@ export class FontiService {
   }
 
   async setEnte(dto: EnteDto, user: string): Promise<EnteSettings> {
-    const value: EnteSettings = { tipo: dto.tipo, nome: dto.nome, atUrl: dto.atUrl ?? null, fineMandato: dto.fineMandato ?? null };
+    const value: EnteSettings = { tipo: dto.tipo, nome: dto.nome, atUrl: dto.atUrl ?? null, fineMandato: dto.fineMandato ?? null, atRami: dto.atRami ?? {} };
     await this.ds.getRepository(AppSetting).save({ key: ENTE_KEY, value, updatedBy: user });
     return value;
   }

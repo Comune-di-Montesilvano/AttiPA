@@ -53,6 +53,9 @@ Ricerca per significato nelle norme: un modello di embedding sullo stesso endpoi
 Fonti dell'ente: l'admin imposta tipo e nome dell'ente (`PUT /api/fonti/ente`), poi carica gli estremi di statuto,
 regolamenti, DUP, bilancio, PIAO, incarichi; `GET /api/fonti/checklist` segnala cosa manca o è scaduto alla data.
 L'assistente e i client MCP li leggono con lo strumento `fonti_vigenti` per scrivere le premesse degli atti.
+«Dove cercarlo» punta al link della fonte, poi a quello della versione, poi alla pagina del ramo di Amministrazione
+Trasparente impostata in Ente, poi alla home. Tutti gli operatori leggono il testo di ogni versione pubblicata e ne
+aprono il file originale (`/testi/:id`).
 
 ## Produzione
 

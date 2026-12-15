@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Alert, Anchor, Badge, Button, Checkbox, FileInput, Group, List, Loader, Modal, Select, Stack, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { FONTE_AREE, type ChecklistItem, type ConfigurazioneRiepilogo, type ChecklistResponse, type FonteArea, type FonteValidita } from '@attipa/shared-types';
-import { createSource, downloadConfigurazione, errorText, getChecklist, importConfigurazione } from '../api';
+import { createSource, downloadConfigurazione, errorText, getChecklist, importConfigurazione, patchSource } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert } from '../components';
 import { AREA_LABELS, STATO_COLORS, STATO_LABELS, VALIDITA_LABELS, groupByArea, todayIso, versioneLabel } from '../fonti-format';
@@ -18,6 +18,7 @@ export function Fonti() {
   const [nuova, setNuova] = useState(false);
   const [importa, setImporta] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
+  const [link, setLink] = useState<ChecklistItem | null>(null);
   const take = useMemo(() => latestOnly(), []);
 
   const load = useCallback(async () => {
@@ -112,12 +113,22 @@ export function Fonti() {
             </Table.Thead>
             <Table.Tbody>
               {g.items.map((i) => (
-                <Riga key={i.key} item={i} admin={admin} busy={adding === i.key} onApri={() => void apri(i)} />
+                <Riga key={i.key} item={i} admin={admin} busy={adding === i.key} onApri={() => void apri(i)} onLink={() => setLink(i)} />
               ))}
             </Table.Tbody>
           </Table>
         </Stack>
       ))}
+      {link && (
+        <LinkDove
+          item={link}
+          onClose={() => setLink(null)}
+          onSaved={() => {
+            setLink(null);
+            void load();
+          }}
+        />
+      )}
       {nuova && <NuovaFonte onClose={() => setNuova(false)} onCreated={(id) => navigate(`/fonti/${id}`)} />}
       {importa && (
         <ImportaConfigurazione
@@ -132,8 +143,8 @@ export function Fonti() {
   );
 }
 
-function Riga({ item: i, admin, busy, onApri }: { item: ChecklistItem; admin: boolean; busy: boolean; onApri: () => void }) {
-  const incarico = i.area === 'incarichi' && !i.sourceId;
+function Riga({ item: i, admin, busy, onApri, onLink }: { item: ChecklistItem; admin: boolean; busy: boolean; onApri: () => void; onLink: () => void }) {
+  const incarico = i.area === 'incarichi';
   return (
     <Table.Tr>
       <Table.Td>
@@ -175,6 +186,11 @@ function Riga({ item: i, admin, busy, onApri }: { item: ChecklistItem; admin: bo
       </Table.Td>
       <Table.Td>
         {i.versione ? <Text size="sm">{versioneLabel(i.versione)}</Text> : <Text size="sm">—</Text>}
+        {i.testoId && (
+          <Anchor component={Link} to={`/testi/${i.testoId}`} size="xs">
+            leggi il testo
+          </Anchor>
+        )}
         {i.avvisi.length > 0 && (
           <List size="xs" c="orange.8">
             {i.avvisi.map((a) => (
@@ -185,11 +201,23 @@ function Riga({ item: i, admin, busy, onApri }: { item: ChecklistItem; admin: bo
       </Table.Td>
       <Table.Td>
         <Text size="xs">{i.dove.ramo}</Text>
-        {i.dove.url && (
-          <Anchor href={i.dove.url} target="_blank" rel="noreferrer" size="xs">
-            apri
-          </Anchor>
-        )}
+        <Group gap={6}>
+          {i.dove.url && (
+            <Anchor href={i.dove.url} target="_blank" rel="noreferrer" size="xs">
+              apri
+            </Anchor>
+          )}
+          {admin &&
+            (incarico ? (
+              <Anchor component={Link} to="/ente" size="xs" c="dimmed">
+                link del ramo
+              </Anchor>
+            ) : (
+              <Anchor component="button" type="button" size="xs" c="dimmed" onClick={onLink} aria-label={`Link di ${i.nome}`}>
+                modifica link
+              </Anchor>
+            ))}
+        </Group>
       </Table.Td>
       <Table.Td>
         {incarico ? (
@@ -209,6 +237,46 @@ function Riga({ item: i, admin, busy, onApri }: { item: ChecklistItem; admin: bo
         )}
       </Table.Td>
     </Table.Tr>
+  );
+}
+
+/** Link della voce: salvato sulla fonte, creata dal catalogo se non c'è ancora (anche senza alcun atto). */
+function LinkDove({ item, onClose, onSaved }: { item: ChecklistItem; onClose: () => void; onSaved: () => void }) {
+  const [url, setUrl] = useState(item.dove.fonte ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const id = item.sourceId ?? (await createSource({ catalogKey: item.key })).id;
+      await patchSource(id, { atUrl: url.trim() || null });
+      onSaved();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={`Dove cercare: ${item.nome}`}>
+      <Stack>
+        <Text size="sm" c="dimmed">
+          Pagina di Amministrazione Trasparente dove l'atto è (o dovrebbe essere) pubblicato. Vuoto = automatico: link della versione, poi
+          pagina del ramo «{item.dove.ramo}» impostata in Ente, poi la home.
+        </Text>
+        <TextInput label="Indirizzo" placeholder="https://…" value={url} onChange={(e) => setUrl(e.currentTarget.value)} data-autofocus />
+        <ErrorAlert error={error} />
+        <Group justify="end">
+          <Button variant="default" onClick={onClose}>
+            Annulla
+          </Button>
+          <Button onClick={() => void save()} loading={busy}>
+            Salva
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
   );
 }
 

@@ -1,7 +1,25 @@
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Max, MaxLength, Min, MinLength, Validate, ValidateIf } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUrl,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  Validate,
+  ValidateIf,
+  ValidatorConstraint,
+  isURL,
+  type ValidatorConstraintInterface,
+} from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ENTE_TIPI, FONTE_AREE, type EnteTipo, type AppointmentRole, type FonteArea, type FonteValidita } from '@attipa/shared-types';
 import { CalendarDate } from '../../norme/dto/norme.dto.js';
+import { AT_RAMI } from '../catalog.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -9,6 +27,21 @@ export class FontiDateQuery {
   @IsOptional()
   @Validate(CalendarDate)
   data?: string;
+}
+
+/** Pagine dei rami di Amministrazione Trasparente: solo rami del catalogo, indirizzi http(s). */
+@ValidatorConstraint({ name: 'atRami' })
+export class AtRami implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    return Object.entries(value).every(
+      ([k, v]) => AT_RAMI.has(k) && typeof v === 'string' && v.length <= 1000 && isURL(v, { protocols: ['http', 'https'], require_protocol: true }),
+    );
+  }
+
+  defaultMessage(): string {
+    return 'atRami: rami del catalogo con indirizzi http(s)';
+  }
 }
 
 export class EnteDto {
@@ -29,6 +62,10 @@ export class EnteDto {
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @Validate(CalendarDate)
   fineMandato!: string | null;
+
+  @IsOptional()
+  @Validate(AtRami)
+  atRami?: Record<string, string>;
 }
 
 export class EntityFactDto {

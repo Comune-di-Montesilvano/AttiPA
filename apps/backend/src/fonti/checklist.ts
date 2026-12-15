@@ -1,3 +1,4 @@
+import { AT_RAMO_ALTRI } from '@attipa/shared-types';
 import type {
   AppointmentRole,
   CatalogEntry,
@@ -152,11 +153,18 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
     organo: entry?.organo[ente.tipo] ?? '',
     sourceId: source?.id ?? null,
     avvisi,
-    dove: { ramo: entry?.at.ramo ?? 'Altri contenuti › Dati ulteriori' },
+    dove: { ramo: entry?.at.ramo ?? AT_RAMO_ALTRI },
     ...(entry?.daVerificare ? { daVerificare: entry.daVerificare } : {}),
   };
-  const url = source?.atUrl ?? ente.atUrl;
-  if (url) item.dove.url = url;
+  const rows = source ? input.versions.filter((v) => v.sourceId === source.id) : [];
+  const setDove = (version?: VersionRow) => {
+    const conLink = [...rows].filter((v) => v.atUrl).sort((a, b) => (a.validFrom < b.validFrom ? 1 : -1))[0];
+    const url = source?.atUrl ?? version?.atUrl ?? conLink?.atUrl ?? ente.atRami?.[item.dove.ramo] ?? ente.atUrl;
+    if (url) item.dove.url = url;
+    else delete item.dove.url;
+    if (source?.atUrl) item.dove.fonte = source.atUrl;
+  };
+  setDove();
 
   if (source?.notApplicableReason) {
     item.stato = 'non_applicabile';
@@ -178,7 +186,6 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
     return { item, attivi: r.attivi };
   }
 
-  const rows = source ? input.versions.filter((v) => v.sourceId === source.id) : [];
   const published = (v: VersionRow) => !source!.textRequired || (!!v.documentVersionId && input.documentsPublished.has(v.documentVersionId));
   // Solo testi mancanti di versioni non ancora sostituite da una versione pubblicata.
   const superseded = (v: VersionRow) =>
@@ -228,7 +235,11 @@ function evaluate(entry: CatalogEntry | null, source: SourceRow | undefined, liv
     version = atti[0]?.row;
     if (atti.length > 1) avvisi.push(`${atti.length} atti nell'esercizio ${year}`);
   }
-  if (version) item.versione = toVigente(version);
+  if (version) {
+    item.versione = toVigente(version);
+    setDove(version);
+    if (version.documentVersionId && input.documentsPublished.has(version.documentVersionId)) item.testoId = version.documentVersionId;
+  }
 
   if (item.stato === 'mancante' && livello !== 'obbligatorio') {
     item.stato = 'facoltativa';

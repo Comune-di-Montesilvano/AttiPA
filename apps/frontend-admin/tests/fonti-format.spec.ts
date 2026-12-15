@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChecklistItem, FonteVersione } from '@attipa/shared-types';
+import { AT_RAMO_ALTRI, type CatalogoItem, type ChecklistItem, type FonteVersione } from '@attipa/shared-types';
 import {
   AREA_LABELS,
   ROLE_LABELS_UI,
@@ -13,6 +13,8 @@ import {
   groupByArea,
   itDate,
   parseItDate,
+  ramiDelCatalogo,
+  ramiToDto,
   replacesField,
   versionFormFrom,
   linkTextDto,
@@ -163,5 +165,19 @@ describe('replacesField', () => {
     expect(replacesField('periodo')!.description).toMatch(/stesso periodo/);
     expect(replacesField('atto_annuale')!.description).toMatch(/solo l'atto che sostituisce/);
     expect(replacesField('incarico')).toBeNull();
+  });
+});
+
+describe('rami di Amministrazione Trasparente', () => {
+  const voceCat = (ramo: string) => ({ at: { ramo } }) as CatalogoItem;
+  it('elenco dei rami del catalogo, senza doppioni, ordinati, con quello delle fonti proprie', () => {
+    expect(ramiDelCatalogo([voceCat('Bilanci › B'), voceCat('Disposizioni generali › A'), voceCat('Bilanci › B')])).toEqual([
+      AT_RAMO_ALTRI,
+      'Bilanci › B',
+      'Disposizioni generali › A',
+    ]);
+  });
+  it('salvataggio: indirizzi senza spazi, vuoti tolti', () => {
+    expect(ramiToDto({ 'Bilanci › B': '  https://at.example/b ', 'Disposizioni generali › A': '   ' })).toEqual({ 'Bilanci › B': 'https://at.example/b' });
   });
 });

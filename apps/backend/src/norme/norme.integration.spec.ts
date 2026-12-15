@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary } from '@attipa/shared-types';
+import type { NormaSyncStarted, CatalogResponse, AuthResponse, NormaDetail, NormaDraft, NormaPublishResult, NormaSearchResult, NormaSummary, NormaTesto } from '@attipa/shared-types';
 import { createTempDatabase, migrateTestDatabase } from '../../vitest.global-setup.js';
 import { DataSource } from 'typeorm';
 import { CHUNKER_VERSION } from './chunks.js';
@@ -254,6 +254,45 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
     expect((await api<NormaSummary[]>('/norme', operator)).body.find((n) => n.id === doc)).toMatchObject({ draft: false });
     expect((await publish(dup.body.id, '2025-01-01')).status).toBe(409);
     expect((await api(`/norme/versioni/${dup.body.id}`, admin, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('testo e originale di una versione: bozza solo per gli admin, pubblicata per tutti, archiviata no', async () => {
+    const up = await upload(admin, 'Regolamento prova.rtf');
+    const testo = (token: string) => api<NormaTesto>(`/norme/versioni/${up.body.id}/testo`, token);
+    const originale = (token: string) => fetch(`${base}/norme/versioni/${up.body.id}/originale`, { headers: { Authorization: `Bearer ${token}` } });
+    expect((await testo(operator)).status).toBe(404);
+    expect((await originale(operator)).status).toBe(404);
+    expect((await testo(admin)).body).toMatchObject({ id: up.body.id, status: 'draft', original: { name: 'Regolamento prova.rtf', type: 'rtf' } });
+
+    await publish(up.body.id, '2025-03-01');
+    const t = await testo(operator);
+    expect(t.status).toBe(200);
+    expect(t.body).toMatchObject({ id: up.body.id, documentId: up.body.documentId, status: 'published', validFrom: '2025-03-01', kind: 'regolamento' });
+    expect(t.body.markdown).toContain('Il fondo incentivi è ripartito.');
+    const f = await originale(operator);
+    expect(f.status).toBe(200);
+    expect(f.headers.get('content-type')).toContain('application/rtf');
+    expect(f.headers.get('content-disposition')).toContain('attachment');
+    expect(f.headers.get('content-disposition')).toContain("filename*=UTF-8''Regolamento%20prova.rtf");
+    expect(f.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await f.arrayBuffer()).toString()).toBe('{\\rtf1 prova}');
+
+    expect((await post(`/norme/${up.body.documentId}/archivia`, admin)).status).toBe(204);
+    expect((await testo(operator)).status).toBe(404);
+    expect((await originale(operator)).status).toBe(404);
+    expect((await api(`/norme/versioni/00000000-0000-4000-8000-000000000000/testo`, admin)).status).toBe(404);
+  });
+
+  it('testo di una versione senza file originale (Normattiva): original null, originale 404', async () => {
+    const urn = 'urn:nir:stato:legge:2000-01-09;9';
+    fake.laws.set(urn, law(urn, 'T', '20260101'));
+    const r = await post<NormaDetail>('/norme/normattiva', admin, { ref: urn });
+    const t = await api<NormaTesto>(`/norme/versioni/${r.body.versionId}/testo`, operator);
+    expect(t.status).toBe(200);
+    expect(t.body.original).toBeNull();
+    expect((await fetch(`${base}/norme/versioni/${r.body.versionId}/originale`, { headers: { Authorization: `Bearer ${operator}` } })).status).toBe(404);
+    // Fuori dai conteggi dei test di aggiornamento che seguono.
+    expect((await post(`/norme/${r.body.id}/archivia`, admin)).status).toBe(204);
   });
 
   it('solo versioni con vigenza futura: in elenco con la data di inizio', async () => {

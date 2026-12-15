@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActionIcon, Button, Group, Loader, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Anchor, Button, Group, Loader, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
 import { ENTE_TIPI, type EnteResponse, type EnteSettings, type EnteTipo } from '@attipa/shared-types';
-import { addEnteFact, deleteEnteFact, errorText, getEnte, putEnte } from '../api';
+import { addEnteFact, deleteEnteFact, errorText, getCatalogo, getEnte, putEnte } from '../api';
 import { useIsAdmin } from '../admin';
 import { DateField, ErrorAlert, useConfirm } from '../components';
-import { ENTE_TIPO_LABELS, itDate, factFormToDto } from '../fonti-format';
+import { ENTE_TIPO_LABELS, itDate, factFormToDto, ramiDelCatalogo, ramiToDto } from '../fonti-format';
 
 const EMPTY: EnteSettings = { tipo: 'comune', nome: '', atUrl: null, fineMandato: null };
 const num = (n: number | null) => (n === null ? '—' : n.toLocaleString('it-IT'));
@@ -17,13 +17,15 @@ export function Ente() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rami, setRami] = useState<string[]>([]);
   const [fact, setFact] = useState({ asOf: '', population: '' as number | string, employees: '' as number | string, source: '' });
 
   const load = useCallback(async () => {
     try {
-      const r = await getEnte();
+      const [r, catalogo] = await Promise.all([getEnte(), getCatalogo()]);
       setData(r);
       setForm(r.ente ?? EMPTY);
+      setRami(ramiDelCatalogo(catalogo));
     } catch (e) {
       setError(errorText(e));
     }
@@ -37,7 +39,13 @@ export function Ente() {
     setError(null);
     setSaved(false);
     try {
-      await putEnte({ tipo: form.tipo, nome: form.nome.trim(), atUrl: form.atUrl?.trim() || null, fineMandato: form.fineMandato || null });
+      await putEnte({
+        tipo: form.tipo,
+        nome: form.nome.trim(),
+        atUrl: form.atUrl?.trim() || null,
+        fineMandato: form.fineMandato || null,
+        atRami: ramiToDto(form.atRami ?? {}),
+      });
       setSaved(true);
       await load();
     } catch (e) {
@@ -104,6 +112,47 @@ export function Ente() {
         }}
         disabled={!admin}
       />
+      <Stack gap={4}>
+        <Text size="sm" fw={500}>
+          Pagine dei rami di Amministrazione Trasparente
+        </Text>
+        <Text size="xs" c="dimmed">
+          Per «dove cercarlo» delle fonti senza link proprio, anche quando l'atto manca. Vuoto = la home qui sopra.
+        </Text>
+        <Table>
+          <Table.Tbody>
+            {rami.map((r) => (
+              <Table.Tr key={r}>
+                <Table.Td w="40%">
+                  <Text size="sm">{r}</Text>
+                </Table.Td>
+                <Table.Td>
+                  {admin ? (
+                    <TextInput
+                      size="xs"
+                      placeholder="https://…"
+                      aria-label={`Pagina del ramo ${r}`}
+                      value={form.atRami?.[r] ?? ''}
+                      onChange={(e) => {
+                        setForm({ ...form, atRami: { ...form.atRami, [r]: e.currentTarget.value } });
+                        setSaved(false);
+                      }}
+                    />
+                  ) : form.atRami?.[r] ? (
+                    <Anchor href={form.atRami[r]} target="_blank" rel="noreferrer" size="sm">
+                      apri
+                    </Anchor>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      —
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Stack>
       <DateField
         label="Fine del mandato degli organi"
         description="Per gli incarichi legati al mandato."

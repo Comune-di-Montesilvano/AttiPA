@@ -220,9 +220,14 @@ export function FonteDettaglio() {
               {v.subject && <Text size="sm">{v.subject}</Text>}
               <Group gap="xs" mt={4}>
                 {fonte.textRequired && testoBadge(v)}
+                {v.documentVersionId && v.documentVersionStatus === 'published' && (
+                  <Button component={Link} to={`/testi/${v.documentVersionId}`} size="compact-xs" variant="light" aria-label={`Leggi ${versioneLabel(v)}`}>
+                    Leggi
+                  </Button>
+                )}
                 {admin && fonte.textRequired && (
-                  <Button size="compact-xs" variant="subtle" onClick={() => setTesto(v)} aria-label={`Testo di ${versioneLabel(v)}`}>
-                    Testo
+                  <Button size="compact-xs" variant="subtle" onClick={() => setTesto(v)} aria-label={`Gestisci il testo di ${versioneLabel(v)}`}>
+                    Gestisci testo
                   </Button>
                 )}
                 {v.replacesId && (

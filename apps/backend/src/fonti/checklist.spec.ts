@@ -43,6 +43,55 @@ const ver = (sourceId: string, over: Partial<VersionRow>): VersionRow => ({
 const item = (r: ReturnType<typeof buildChecklist>, key: string) => r.items.find((i) => i.key === key);
 const D = '2026-03-10';
 
+describe('buildChecklist: dove cercarlo e testo da leggere', () => {
+  const RAMO = 'Disposizioni generali › Atti generali';
+  const rami = { [RAMO]: 'https://prova.example/at/atti-generali' };
+
+  it('senza fonte: link del ramo impostato per l’ente, poi la home', () => {
+    expect(item(buildChecklist(input({ ente: { ...comune, atRami: rami } }), D), 'statuto')?.dove).toEqual({ ramo: RAMO, url: rami[RAMO] });
+    expect(item(buildChecklist(input({ ente: { ...comune, atRami: {} } }), D), 'statuto')?.dove.url).toBe('https://prova.example/at');
+    expect(item(buildChecklist(input({ ente: { ...comune, atUrl: null } }), D), 'statuto')?.dove).toEqual({ ramo: RAMO });
+  });
+
+  it('link della versione in vigore, altrimenti dell’ultima con link, prima del ramo', () => {
+    const s = src('statuto');
+    const vecchia = ver(s.id, { validFrom: '2010-01-01', validTo: '2019-12-31', atUrl: 'https://prova.example/at/statuto-2010' });
+    const vigente = ver(s.id, { validFrom: '2020-01-01', atUrl: 'https://prova.example/at/statuto-2020' });
+    const ente = { ...comune, atRami: rami };
+    expect(item(buildChecklist(input({ ente, sources: [s], versions: [vecchia, vigente] }), D), 'statuto')?.dove.url).toBe(vigente.atUrl);
+    const senza = { ...vigente, atUrl: null };
+    expect(item(buildChecklist(input({ ente, sources: [s], versions: [vecchia, senza] }), D), 'statuto')?.dove.url).toBe(vecchia.atUrl);
+    // Fonte senza versione vigente alla data (solo una futura): link della versione futura.
+    const futura = ver(s.id, { validFrom: '2027-01-01', atUrl: 'https://prova.example/at/statuto-2027' });
+    expect(item(buildChecklist(input({ ente, sources: [s], versions: [futura] }), D), 'statuto')?.dove.url).toBe(futura.atUrl);
+  });
+
+  it('link messo sulla fonte: prevale su versioni e ramo, anche senza versioni e per gli incarichi', () => {
+    const s = src('statuto', { atUrl: 'https://prova.example/at/scelto' });
+    const v = ver(s.id, { validFrom: '2020-01-01', atUrl: 'https://prova.example/at/statuto-2020' });
+    const ente = { ...comune, atRami: rami };
+    expect(item(buildChecklist(input({ ente, sources: [s], versions: [v] }), D), 'statuto')?.dove.url).toBe(s.atUrl);
+    expect(item(buildChecklist(input({ ente, sources: [s] }), D), 'statuto')?.dove).toEqual({ ramo: RAMO, url: s.atUrl, fonte: s.atUrl });
+    const seg = src('segretario', { area: 'incarichi', validity: 'incarico', atUrl: 'https://prova.example/at/segretario' });
+    expect(item(buildChecklist(input({ ente, sources: [seg] }), D), 'segretario')?.dove.url).toBe(seg.atUrl);
+    const na = src('regolamento_polizia_locale', { notApplicableReason: 'nessun corpo', atUrl: 'https://prova.example/at/pl' });
+    expect(item(buildChecklist(input({ ente, sources: [na] }), D), 'regolamento_polizia_locale')?.dove.url).toBe(na.atUrl);
+  });
+
+  it('testo da leggere: solo la versione in vigore con testo pubblicato', () => {
+    const s = src('statuto', { textRequired: true, documentId: 'doc' });
+    const v = ver(s.id, { validFrom: '2020-01-01', documentVersionId: 'dv-pub' });
+    const r = buildChecklist(input({ sources: [s], versions: [v], documentsPublished: new Set(['dv-pub']) }), D);
+    expect(item(r, 'statuto')?.testoId).toBe('dv-pub');
+    const bozza = buildChecklist(input({ sources: [s], versions: [v] }), D);
+    expect(item(bozza, 'statuto')?.testoId).toBeUndefined();
+    // Fonte senza obbligo di testo ma con testo pubblicato collegato: leggibile anche lei.
+    const libera = src('statuto', { textRequired: false });
+    const r2 = buildChecklist(input({ sources: [libera], versions: [{ ...v, sourceId: libera.id }], documentsPublished: new Set(['dv-pub']) }), D);
+    expect(item(r2, 'statuto')?.testoId).toBe('dv-pub');
+  });
+});
+
 describe('buildChecklist', () => {
   it('ente non configurato: solo un avviso', () => {
     expect(buildChecklist(input({ ente: null }), D)).toEqual({ items: [], avvisi: ["Impostare tipo e nome dell'ente"] });

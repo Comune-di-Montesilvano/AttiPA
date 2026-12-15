@@ -1,6 +1,8 @@
 import {
+  AT_RAMO_ALTRI,
   FONTE_AREE,
   type AppointmentRole,
+  type CatalogoItem,
   type ChecklistItem,
   type EnteTipo,
   type FonteArea,
@@ -298,3 +300,13 @@ export function appointmentFormToDto(f: AppointmentForm) {
   };
 }
 export type AppointmentDtoBody = ReturnType<typeof appointmentFormToDto>;
+
+/** Rami di Amministrazione Trasparente del catalogo per la tabella dell'Ente: il ramo delle fonti proprie per primo. */
+export function ramiDelCatalogo(catalogo: Pick<CatalogoItem, 'at'>[]): string[] {
+  return [AT_RAMO_ALTRI, ...[...new Set(catalogo.map((c) => c.at.ramo))].filter((r) => r !== AT_RAMO_ALTRI).sort((a, b) => a.localeCompare(b, 'it'))];
+}
+
+/** Indirizzi dei rami da salvare: spazi tolti, rami senza indirizzo omessi. */
+export function ramiToDto(rami: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(rami).map(([k, v]) => [k, v.trim()] as const).filter(([, v]) => v));
+}

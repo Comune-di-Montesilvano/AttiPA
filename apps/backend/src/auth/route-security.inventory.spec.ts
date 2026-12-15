@@ -119,7 +119,9 @@ describe('Inventario sicurezza route', () => {
       DELETE /norme/versioni/:id | auth | roles=admin | guards=-
       GET /norme/versioni/:id | auth | roles=admin | guards=-
       PUT /norme/versioni/:id | auth | roles=admin | guards=-
+      GET /norme/versioni/:id/originale | auth | roles=- | guards=-
       POST /norme/versioni/:id/pubblica | auth | roles=admin | guards=-
+      GET /norme/versioni/:id/testo | auth | roles=- | guards=-
       GET /tinn/info | auth | roles=- | guards=-
       GET /tokens | auth | roles=- | guards=-
       POST /tokens | auth | roles=- | guards=-
