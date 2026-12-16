@@ -1,7 +1,7 @@
 # Firebird 5 embedded (librerie dall'immagine ufficiale) + Python: ripristina il backup
 # Tinn con gbak e lo espone in sola lettura sulla rete interna. Nessun server Firebird
 # in ascolto: gbak e firebird-driver lavorano direttamente sul file.
-FROM firebirdsql/firebird:5.0.3@sha256:42d7c1adf524236bdb57ba12dcbe6a9d8b2aaea4948fe93cbc2b5ad5d06f5798 AS firebird
+FROM firebirdsql/firebird:5.0.4@sha256:f3544a24d9dfec32ae58ad29445bf772c8bbc33a6583f62c444bd7bb4b5793cf AS firebird
 
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 WORKDIR /svc
