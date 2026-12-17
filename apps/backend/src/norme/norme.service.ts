@@ -44,7 +44,7 @@ import { DocgenClient, extensionOf } from './docgen.client.js';
 import { NormattivaClient, type NormattivaText, type NormattivaUpdated } from './normattiva.client.js';
 import { lawTitle, referenceFromUrn, todayRome, vigenzaDate } from './references.js';
 import { matchDocuments, normalizeArticle } from './lookup.js';
-import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, reweigh, rrf } from './search.js';
+import { CANDIDATES, FTS_EXPR, ORIGIN_WEIGHT, anyWordsQuery, reweigh, rrf } from './search.js';
 import { LAW_CATALOG, catalogByUrn, catalogFor } from './law-catalog.js';
 import { LawQueueService, type LawJobStatus } from './law-queue.service.js';
 import type { LawJobOrigin } from '../entities/law-import.entity.js';
@@ -361,6 +361,14 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
        ORDER BY ts_rank(${FTS_EXPR}, websearch_to_tsquery('italian', $3)) DESC, c.id LIMIT ${CANDIDATES}`,
       [date, kind, q, scopes, documents],
     )) as { id: string }[];
+    // Nessun passaggio con tutte le parole (domande lunghe): quelli con una parte, i più ricchi prima.
+    const partial = fts.length
+      ? []
+      : ((await this.ds.query(
+          `${scope(4)} AND ${FTS_EXPR} @@ ${anyWordsQuery('$3')}
+           ORDER BY ts_rank(${FTS_EXPR}, ${anyWordsQuery('$3')}) DESC, c.id LIMIT ${CANDIDATES}`,
+          [date, kind, q, scopes, documents],
+        )) as { id: string }[]);
     let semantic: { id: string }[] = [];
     if (this.llm.embedModel) {
       try {
@@ -385,8 +393,9 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
       for (const c of counts) excluded[c.scope] = c.n;
     }
     const byText = new Set(fts.map((r) => r.id));
+    const bySomeWords = new Set(partial.map((r) => r.id));
     const byMeaning = new Set(semantic.map((r) => r.id));
-    const ranked = rrf([fts.map((r) => r.id), semantic.map((r) => r.id)]);
+    const ranked = rrf([(fts.length ? fts : partial).map((r) => r.id), semantic.map((r) => r.id)]);
     if (ranked.length === 0) return { hits: [], excluded, alsoIn: [] };
     const rows = (await this.ds.query(
       `SELECT c.id, c.heading, c.article, c.text, c.scope, c.annex, c.version_id, v.valid_from::text AS valid_from,
@@ -421,7 +430,9 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
     for (const { id, score } of ordered) {
       const r = byId.get(id);
       if (!r) continue;
-      const words = byText.has(id);
+      const allWords = byText.has(id);
+      const someWords = bySomeWords.has(id);
+      const words = allWords || someWords;
       if (!words && meaningShown >= meaningOnly) continue;
       if (hits.length >= limit || (shown.get(r.document_id) ?? 0) >= perDocument) {
         // Solo i passaggi con le parole cercate contano come «trovato anche in».
@@ -442,7 +453,10 @@ export class NormeService implements OnModuleInit, OnApplicationShutdown {
         article: r.article,
         text: r.text,
         score,
-        matchedBy: [...(words ? ['parole' as const] : []), ...(byMeaning.has(id) ? ['significato' as const] : [])],
+        matchedBy: [
+          ...(allWords ? ['parole' as const] : someWords ? ['alcune parole' as const] : []),
+          ...(byMeaning.has(id) ? ['significato' as const] : []),
+        ],
         scope: r.scope,
         annex: r.annex,
       });

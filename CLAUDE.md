@@ -345,7 +345,8 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   a lotti di 32: la pubblicazione non aspetta il modello. Stato in `GET /norme/:id` (`chunks`, `embedded`). Endpoint
   giù o modello cambiato → `POST /norme/embedding/ricalcola`. Coseno solo tra vettori dello stesso `embedding_model`.
 - Ricerca `GET /norme/cerca?q=&data=&kind=&limit=&includi=allegati,transitorie`: `websearch_to_tsquery('italian')` +
-  coseno esatto (top 50 ciascuno), fusione RRF (k = 60). Senza modello, con l'endpoint giù o oltre
+  coseno esatto (top 50 ciascuno), fusione RRF (k = 60). Nessun passaggio con tutte le parole (domande lunghe del
+  modello) → ripiego con almeno una (`anyWordsQuery`: `&` → `|`, frasi tra virgolette intere), `matchedBy` «alcune parole». Senza modello, con l'endpoint giù o oltre
   `NORME_QUERY_EMBED_TIMEOUT_MS` (5 s): solo full-text. Di base solo `corpo`: allegati se la domanda dice
   «allegato/i» o con `includi`, transitorie se dice «transitori»/«abrogazion» o con `includi`, abrogati mai
   (`searchScopes`). Risposta `{hits, excluded:{allegato,transitorie}, alsoIn}`: pertinenti esclusi e altre leggi
@@ -357,7 +358,13 @@ Non ancora presenti (prossimi passi): Redis/BullMQ, regolamenti e norme con embe
   tetto per documento con nota «trovato anche in», conteggio degli esclusi, `corrispondenza` «solo significato» se
   le parole non ci sono, JSON mai oltre `maxChars` (risultati tolti dal fondo); `norme_articolo {documento,
   articolo, allegato?, comma?, parte?, data?}` → articolo intero se entra, altrimenti elenco dei commi, un comma o
-  pezzi (`parte`); `norme_indice {documento, sezione?}` → struttura con numero di articoli (< 2.000 caratteri
+  pezzi (`parte`); con `comma` anche i `commi_collegati` (`amendments.ts: linkedCommi`: commi che lo richiamano,
+  «di cui al comma N», o numerati `N-bis`…, non gli abrogati; nominati in nota se non entrano); comma che da una data
+  aggiorna un altro («A decorrere dal…, il divieto di cui al comma 1 è riferito a…»: `updatingCommi`) → nota «prevale»,
+  anche sull'articolo intero (`vigente_dal` è la data della versione dell'atto, non del comma). Testo che modifica
+  un'altra legge («l'articolo 5 del decreto legislativo …, n. 82, è sostituito»: `amendedTargets`) → campo `modifica`
+  in `norme_cerca` e nota in `norme_articolo`: il modello legge il testo vigente dell'articolo modificato (prompt e MCP:
+  prevale la norma più recente, un comma non basta); `norme_indice {documento, sezione?}` → struttura con numero di articoli (< 2.000 caratteri
   senza sezione); `norme_elenco {testo?, tipo?, area?, anche_da_scaricare?, pagina?}` → senza filtri conteggi per
   area del catalogo (< 1.500 caratteri), altrimenti `id | estremi | titolo`, 25 per pagina, più le voci del catalogo
   «da scaricare»; `normattiva_scarica {estremi}` (unico strumento che scrive, MCP `readOnlyHint: false`): estremi

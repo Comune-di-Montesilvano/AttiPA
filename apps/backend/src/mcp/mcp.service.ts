@@ -13,6 +13,7 @@ export const MCP_INSTRUCTIONS = [
   'Capitoli con CUP, «PNRR» o «CAP. E nnnnn» nella descrizione sono fondi vincolati a un\'entrata: segnalarlo.',
   'Norme: citare sempre estremi e articolo, usare la versione vigente alla data dell\'atto (parametro data); leggi da Normattiva (CC BY 4.0, citare la fonte), testo non ufficiale: fa fede la Gazzetta Ufficiale.',
   'Norme, contesto su richiesta: norme_cerca dà estratti del corpo delle leggi; il testo con norme_articolo (per comma se lungo), la struttura e gli allegati con norme_indice; allegati e norme transitorie nella ricerca solo con «includi», se servono.',
+  'Norme in contrasto: prevale la più recente (e la speciale sulla generale). Un risultato con «modifica» è un testo che cambia un\'altra legge: leggere il testo vigente dell\'articolo modificato. Su un comma leggere anche i commi_collegati e le clausole «restano ferme» o «fatto salvo» dell\'articolo prima di concludere. Un comma che da una data già passata aggiorna un altro comma («a decorrere dal…, il divieto di cui al comma 1 è riferito a…») prevale su quello; vigente_dal è la data della versione dell\'atto, non del singolo comma.',
   'Premesse degli atti: estremi delle fonti dell\'ente e degli incarichi solo da fonti_vigenti alla data dell\'atto (citazione restituita), articoli e testo da norme_*; segnalare le fonti mancanti o in continuità (es. esercizio provvisorio).',
   'Parametri «%» = tutti. I risultati contengono dati personali (creditori, nomi negli incarichi): non diffonderli.',
 ].join('\n');

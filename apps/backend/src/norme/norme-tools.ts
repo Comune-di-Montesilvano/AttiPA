@@ -1,6 +1,7 @@
 import { LAW_AREAS, NORMATTIVA_NOTICE, type ContextProfile, type NormaArticle, type NormaSearchHit, type NormaSearchResult } from '@attipa/shared-types';
 import type { LawCatalogEntry } from '@attipa/shared-types';
 import type { ToolDefinition } from '../llm/llm.types.js';
+import { amendedTargets, amendmentNote, linkedCommi, updatingCommi, updatingNote } from './amendments.js';
 import { excerpt, pages, splitCommi } from './excerpt.js';
 import { renderOutline, type OutlineNode } from './outline.js';
 
@@ -123,17 +124,20 @@ export const NORME_TOOLS: ToolDefinition[] = [
 
 const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max).trimEnd()}…` : s);
 
-const matchLabel = (m: NormaSearchHit['matchedBy']): string =>
-  m.includes('parole')
-    ? m.includes('significato')
-      ? 'parole e significato'
-      : 'parole'
-    : 'solo significato: il passaggio non contiene le parole cercate, verificarne la pertinenza';
+const matchLabel = (m: NormaSearchHit['matchedBy']): string => {
+  const meaning = m.includes('significato');
+  if (m.includes('parole')) return meaning ? 'parole e significato' : 'parole';
+  if (m.includes('alcune parole')) {
+    return `alcune parole${meaning ? ' e significato' : ''}: nessun passaggio con tutte le parole cercate, verificarne la pertinenza`;
+  }
+  return 'solo significato: il passaggio non contiene le parole cercate, verificarne la pertinenza';
+};
 
 /** Risultato di norme_cerca: estratti entro il profilo, note su quello che è rimasto fuori. */
 export function searchForModel(res: NormaSearchResult, query: string, profile: ContextProfile, extraNote?: string, scoped = false): string {
   const risultati = res.hits.map((h) => {
     const e = excerpt(h.text, query, profile.excerptChars);
+    const modifica = amendedTargets(h.text);
     return {
       id: h.documentId,
       documento: cut(h.title, TITLE_CHARS),
@@ -145,9 +149,15 @@ export function searchForModel(res: NormaSearchResult, query: string, profile: C
       rubrica: cut(h.heading, HEADING_CHARS),
       corrispondenza: matchLabel(h.matchedBy),
       estratto: e.text,
+      ...(modifica.length ? { modifica } : {}),
     };
   });
   const notes: string[] = extraNote ? [extraNote] : [];
+  if (risultati.some((r) => r.modifica)) {
+    notes.push(
+      "Risultati con «modifica»: testo che cambia un'altra norma, non la regola vigente; leggere con norme_articolo il testo vigente dell'articolo modificato.",
+    );
+  }
   if (res.hits.length === 0 && !extraNote) notes.push('Nessun passaggio trovato: riformulare la domanda o dire che le norme caricate non trattano l\'argomento.');
   if (res.hits.length) notes.push('Estratti: per il testo usare norme_articolo (con «allegato» se indicato), per la struttura norme_indice.');
   if (res.alsoIn.length) {
@@ -194,6 +204,7 @@ export function articleForModel(a: NormaArticle, profile: ContextProfile, opts: 
   const baseNotes = a.note ? [cut(a.note, NOTE_CHARS)] : [];
   let content = a.text;
   let comma: string | undefined;
+  let linked: { comma: string; text: string }[] = [];
   if (opts.comma !== undefined) {
     const want = normalizeComma(opts.comma);
     const found = commi.find((c) => c.comma === want);
@@ -203,12 +214,29 @@ export function articleForModel(a: NormaArticle, profile: ContextProfile, opts: 
     }
     content = found.text;
     comma = found.comma;
+    linked = linkedCommi(commi, found.comma);
   }
+  const targets = amendedTargets(content);
+  if (targets.length) baseNotes.push(amendmentNote(targets));
+  const updates = updatingCommi(commi).filter((u) => comma === undefined || u.comma === comma || u.aggiorna.includes(comma));
+  if (updates.length) baseNotes.push(updatingNote(updates));
   const avviso = a.source === 'normattiva' ? { avviso: NORMATTIVA_NOTICE } : {};
   const done = (extra: Record<string, unknown>, more: string[] = []) => {
     const notes = [...baseNotes, ...more];
     return JSON.stringify({ ...articleMeta(a), ...(comma ? { comma } : {}), ...extra, ...(notes.length ? { nota: notes.join(' ') } : {}), ...avviso });
   };
+  if (linked.length) {
+    // Comma con commi collegati (deroghe, importi aggiornati, «-bis»): insieme se entrano, altrimenti nominati.
+    const names = linked.map((c) => c.comma).join(', ');
+    if ((opts.parte ?? 1) === 1) {
+      const withText = done(
+        { testo: content, commi_collegati: linked.map((c) => ({ comma: c.comma, testo: c.text })) },
+        [`Commi collegati al comma ${comma} (lo richiamano o lo integrano): ${names}. Leggerli prima di concludere: possono derogarlo o aggiornarlo.`],
+      );
+      if (withText.length <= profile.maxChars) return withText;
+    }
+    baseNotes.push(`Commi collegati al comma ${comma}: ${names}. Leggerli con «comma» prima di concludere: possono derogarlo o aggiornarlo.`);
+  }
   const whole = done({ testo: content });
   if ((opts.parte ?? 1) === 1 && whole.length <= profile.maxChars) return whole;
   const partNote = (p: number, n: number) => `Testo lungo: parte ${p} di ${n}${p < n ? `; per il seguito «parte» ${p + 1}` : ''}.`;
