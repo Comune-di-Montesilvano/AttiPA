@@ -1,6 +1,13 @@
 /** Espressione full-text: identica a quella dell'indice IDX_document_chunks_fts (migrazione Norme). */
 export const FTS_EXPR = `to_tsvector('italian', coalesce(c.heading, '') || ' ' || c.text)`;
 
+/**
+ * tsquery con almeno una delle parole del parametro SQL `param` (le `&` di websearch_to_tsquery diventano `|`):
+ * ripiego quando nessun passaggio le contiene tutte, come capita alle domande lunghe del modello.
+ * Le frasi tra virgolette (`<->`) restano intere; ts_rank premia i passaggi con più parole.
+ */
+export const anyWordsQuery = (param: string): string => `replace(websearch_to_tsquery('italian', ${param})::text, ' & ', ' | ')::tsquery`;
+
 /** Candidati per ciascuna ricerca prima della fusione. */
 export const CANDIDATES = 50;
 

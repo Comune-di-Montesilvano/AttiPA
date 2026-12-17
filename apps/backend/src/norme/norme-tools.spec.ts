@@ -261,6 +261,37 @@ describe('strumenti norme', () => {
     expect(JSON.parse(part.text).nota).toMatch(/parte 2 di \d+/);
   });
 
+  it('norme_articolo per comma: aggiunge i commi che lo richiamano o lo integrano', async () => {
+    const text = [
+      '1. È vietato il trasferimento di contante pari o superiore a 3.000 euro.',
+      '2. Per la rimessa di denaro la soglia è di 1.000 euro.',
+      '3-bis. A decorrere dal 1° gennaio 2023, il divieto di cui al comma 1 è riferito alla cifra di 5.000 euro.',
+    ].join('\n\n');
+    const { svc } = tools({ article: vi.fn().mockResolvedValue({ ...article, text }) });
+    const one = JSON.parse((await svc.run('norme_articolo', { documento: 'x', articolo: '49', comma: '1' }, medio)).text);
+    expect(one.testo).toContain('3.000 euro');
+    expect(one.commi_collegati).toEqual([{ comma: '3-bis', testo: expect.stringContaining('5.000 euro') }]);
+    expect(one.nota).toMatch(/Commi collegati al comma 1.*3-bis/);
+    expect(one.nota).toMatch(/il comma 3-bis aggiorna il comma 1.*prevale/);
+    const whole = JSON.parse((await svc.run('norme_articolo', { documento: 'x', articolo: '49' }, medio)).text);
+    expect(whole.nota).toMatch(/il comma 3-bis aggiorna il comma 1.*vigente_dal/);
+    const two = JSON.parse((await svc.run('norme_articolo', { documento: 'x', articolo: '49', comma: '2' }, medio)).text);
+    expect(two.commi_collegati).toBeUndefined();
+  });
+
+  it('norme_articolo e norme_cerca: segnalano il testo che modifica un\'altra legge', async () => {
+    const text = '1. L\'articolo 5 del decreto legislativo 7 marzo 2005, n. 82, e\' sostituito dal seguente: «Art. 5 …».';
+    const { svc } = tools({
+      article: vi.fn().mockResolvedValue({ ...article, text }),
+      search: vi.fn().mockResolvedValue(result([hit({ text })])),
+    });
+    const art = JSON.parse((await svc.run('norme_articolo', { documento: 'x', articolo: '15' }, medio)).text);
+    expect(art.nota).toMatch(/modifica art\. 5 del decreto legislativo 7 marzo 2005, n\. 82: non è la regola vigente/);
+    const found = JSON.parse((await svc.run('norme_cerca', { domanda: 'pagamenti elettronici' }, medio)).text);
+    expect(found.risultati[0].modifica).toEqual(['art. 5 del decreto legislativo 7 marzo 2005, n. 82']);
+    expect(found.nota).toContain('«modifica»');
+  });
+
   it('norme_articolo senza commi numerati e oltre il limite: pagine, mai testo tagliato in silenzio', async () => {
     const text = Array.from({ length: 40 }, (_, i) => `Paragrafo ${i} ${'parola '.repeat(40).trim()}`).join('\n\n');
     const { svc } = tools({ article: vi.fn().mockResolvedValue({ ...article, text }) });

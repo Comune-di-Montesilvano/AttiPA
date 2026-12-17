@@ -225,8 +225,11 @@ export interface NormaSearchHit {
   article: string | null;
   text: string;
   score: number;
-  /** Come è stato trovato: parole della domanda nel testo, vicinanza di significato, o entrambe. */
-  matchedBy: ('parole' | 'significato')[];
+  /**
+   * Come è stato trovato: parole della domanda nel testo, vicinanza di significato, o entrambe. «alcune parole»:
+   * nessun passaggio con tutte le parole, trovato con una parte (ripiego del full-text).
+   */
+  matchedBy: ('parole' | 'alcune parole' | 'significato')[];
   /** Parte del documento: corpo, allegato, norme transitorie (gli abrogati non escono mai). */
   scope: NormaScope;
   /** Etichetta dell'allegato («II.14»); null fuori dagli allegati. */

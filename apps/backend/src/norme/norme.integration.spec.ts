@@ -576,10 +576,20 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
   it('ricerca: come è stato trovato ogni passaggio', async () => {
     const { hits: words } = await svc.search('funzioni tecniche', {});
     expect(words.find((h) => h.article === '4' && h.title === 'Regolamento ricerca')?.matchedBy).toContain('parole');
-    // Nessun passaggio contiene «compensi» e «tecnici»: tutti trovati solo per vicinanza.
+    // Nessun passaggio contiene «compensi» e «tecnici»: per vicinanza o, col ripiego, con una parte delle parole.
     const { hits: meaning } = await svc.search('compensi tecnici', {});
     expect(meaning.length).toBeGreaterThan(0);
-    for (const h of meaning) expect(h.matchedBy).toEqual(['significato']);
+    for (const h of meaning) expect(h.matchedBy).not.toContain('parole');
+    expect(meaning.find((h) => h.article === '4' && h.title === 'Regolamento ricerca')?.matchedBy).toContain('alcune parole');
+    // Nessuna parola presente: solo per vicinanza.
+    const { hits: none } = await svc.search('emolumenti accessori', {});
+    for (const h of none) expect(h.matchedBy).toEqual(['significato']);
+  });
+
+  it('ricerca: domanda lunga senza passaggi con tutte le parole → quelli con una parte', async () => {
+    const { hits } = await svc.search('incentivi funzioni tecniche pagamento bonifico tesoreria piattaforma', { limit: 50 });
+    const some = hits.filter((h) => h.title === 'Regolamento ricerca' && h.matchedBy.includes('alcune parole')).map((h) => h.article);
+    expect(some).toEqual(expect.arrayContaining(['4', '5']));
   });
 
   describe('ricerca: perimetro e limiti', () => {
@@ -637,7 +647,8 @@ describe.skipIf(!process.env.DATABASE_URL)('norme: leggi e regolamenti', () => {
 
     it('passaggi solo per significato limitati', async () => {
       const r = await svc.search('compensi tecnici', { meaningOnly: 1 });
-      expect(r.hits.filter((h) => !h.matchedBy.includes('parole')).length).toBeLessThanOrEqual(1);
+      // Il tetto vale per i passaggi senza nessuna delle parole; quelli con una parte («alcune parole») no.
+      expect(r.hits.filter((h) => h.matchedBy.length === 1 && h.matchedBy[0] === 'significato').length).toBeLessThanOrEqual(1);
     });
   });
 
