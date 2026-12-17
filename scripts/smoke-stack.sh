@@ -28,7 +28,7 @@ done
 version=$(curl -fsS "$ADMIN/api/version") || fail "backend non raggiungibile da $ADMIN/api/version entro ${TIMEOUT}s"
 ok "versione $version"
 
-for svc in postgres backend tinn-gateway docgen normattiva-gateway frontend-admin; do
+for svc in postgres backend tinn-gateway docgen normattiva-gateway web-gateway frontend-admin; do
   state=$($COMPOSE ps -a --format '{{.State}}' "$svc")
   [ "$state" = running ] || fail "$svc in stato '$state'"
 done
@@ -145,7 +145,20 @@ except urllib.error.HTTPError as e:
 EOF
 ok "normattiva-gateway: riferimento non valido → 400"
 
-for svc in postgres backend tinn-gateway docgen normattiva-gateway; do
+# Indirizzo fuori dai siti ammessi: 400 senza uscire in rete.
+$COMPOSE exec -T web-gateway python - <<'EOF' || fail "web-gateway /fetch"
+import json, urllib.error, urllib.request
+req = urllib.request.Request('http://localhost:8000/fetch', data=json.dumps({'url': 'https://evil.example/x', 'schemi': ['*.gov.it']}).encode(),
+                             headers={'Content-Type': 'application/json'})
+try:
+    urllib.request.urlopen(req, timeout=30)
+    raise SystemExit('atteso 400')
+except urllib.error.HTTPError as e:
+    assert e.code == 400, e.code
+EOF
+ok "web-gateway: sito non ammesso → 400"
+
+for svc in postgres backend tinn-gateway docgen normattiva-gateway web-gateway; do
   if $COMPOSE exec -T "$svc" sh -c 'touch /smoke' 2>/dev/null; then
     fail "filesystem di $svc scrivibile: read_only non applicato"
   fi

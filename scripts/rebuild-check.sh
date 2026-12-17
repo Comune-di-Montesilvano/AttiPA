@@ -18,7 +18,7 @@
 set -euo pipefail
 
 REGISTRY="ghcr.io/comune-di-montesilvano"
-APPS=(backend frontend-admin tinn-gateway docgen normattiva-gateway)
+APPS=(backend frontend-admin tinn-gateway docgen normattiva-gateway web-gateway)
 MAIN_REF="${MAIN_REF:-origin/main}"
 OUT="${GITHUB_OUTPUT:-/dev/null}"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
