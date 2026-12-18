@@ -30,7 +30,7 @@ services:
   # esce subito con successo.
   verify-images:
     <<: *hardening
-    image: ghcr.io/sigstore/cosign/cosign:v3.1.6-dev@sha256:92c6e36fa840ec72f6c54a2c064a9de5c64fd6f489ce7eaa04641c8ee84cca58
+    image: ghcr.io/sigstore/cosign/cosign:v3.1.7-dev@sha256:f63619d72bbf4afa42f7b47a501c4f8dc0e03208878e11cf8d367ce918101316
     restart: "no"
     read_only: true
     tmpfs:
@@ -260,7 +260,7 @@ services:
   # piccoli (es. qwen3:4b / qwen3:8b).
   ollama:
     <<: *hardening
-    image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
     profiles: [llm-locale]
     restart: unless-stopped
     read_only: true
