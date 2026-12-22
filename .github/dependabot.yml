@@ -46,6 +46,7 @@ updates:
       - "/services/tinn-gateway"
       - "/services/docgen"
       - "/services/normattiva-gateway"
+      - "/services/web-gateway"
     schedule:
       interval: "daily"
       time: "01:00"

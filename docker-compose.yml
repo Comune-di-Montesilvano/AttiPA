@@ -101,6 +101,7 @@ services:
       TINN_GATEWAY_URL: http://tinn-gateway:8000
       DOCGEN_URL: http://docgen:8000
       NORMATTIVA_GATEWAY_URL: http://normattiva-gateway:8000
+      WEB_GATEWAY_URL: http://web-gateway:8000
       NORME_SYNC_HOUR: ${NORME_SYNC_HOUR:-}
       NORME_QUERY_EMBED_TIMEOUT_MS: ${NORME_QUERY_EMBED_TIMEOUT_MS:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai-compatible}
@@ -199,6 +200,47 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Ricerca e lettura dei soli siti istituzionali ammessi in «Fonti web» (spenta di default nelle impostazioni).
+  # Senza stato; esce verso i siti ammessi e parla con SearXNG sulla rete websearch-net.
+  web-gateway:
+    <<: *hardening
+    image: ghcr.io/comune-di-montesilvano/attipa-web-gateway:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      SEARXNG_URL: http://searxng:8080
+    depends_on:
+      verify-images:
+        condition: service_completed_successfully
+    networks:
+      - attipa-net
+      - websearch-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Motore di ricerca per il solo web-gateway: raggiungibile solo da websearch-net, nessuna porta.
+  searxng:
+    <<: *hardening
+    image: searxng/searxng:2026.12.16-8394d4f5b@sha256:dd79ab04f65f3a68b5fcf5530b6fb51958b2e1e965c9e771318571e600fcd5f2
+    restart: unless-stopped
+    read_only: true
+    user: "977:977"
+    tmpfs:
+      - /tmp
+      - /var/cache/searxng:uid=977,gid=977
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?SEARXNG_SECRET obbligatoria (openssl rand -hex 32)}
+      FORCE_OWNERSHIP: "false"
+    volumes:
+      - ./services/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - websearch-net
 
   # Backup completo del database ogni notte (pg_dump formato custom) nel volume
   # postgres_backups, conservato BACKUP_RETENTION_DAYS giorni. Backup subito:
@@ -302,4 +344,6 @@ volumes:
 
 networks:
   attipa-net:
+    driver: bridge
+  websearch-net:
     driver: bridge

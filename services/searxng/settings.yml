@@ -1,0 +1,49 @@
+# SearXNG per il solo web-gateway (rete websearch-net, nessuna porta). Le domande arrivano già filtrate dal
+# backend e ristrette ai siti ammessi (site:); niente log delle query, niente immagini, solo JSON.
+use_default_settings:
+  engines:
+    keep_only:
+      - google
+      - bing
+      - duckduckgo
+      - brave
+# keep_only lascia i motori con lo stato predefinito (google, bing, brave spenti): accesi qui.
+engines:
+  - name: google
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: qwant
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: presearch
+    disabled: false
+general:
+  instance_name: attipa-websearch
+  enable_metrics: false
+search:
+  safe_search: 0
+  default_lang: it
+  formats:
+    - json
+server:
+  # Sostituita da SEARXNG_SECRET (compose).
+  secret_key: "sostituita-da-SEARXNG_SECRET"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: GET
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 15.0
+ui:
+  query_in_title: false

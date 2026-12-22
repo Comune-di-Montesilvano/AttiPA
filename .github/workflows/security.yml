@@ -230,6 +230,8 @@ jobs:
             dockerfile: services/docgen/Dockerfile
           - app: normattiva-gateway
             dockerfile: services/normattiva-gateway/Dockerfile
+          - app: web-gateway
+            dockerfile: services/web-gateway/Dockerfile
     steps:
       # Traffico in uscita registrato (audit, non bloccato): host contattati nel log del
       # post-step e nella pagina insights StepSecurity della run.
