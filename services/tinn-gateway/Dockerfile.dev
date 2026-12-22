@@ -1,6 +1,6 @@
 FROM firebirdsql/firebird:5.0.3@sha256:42d7c1adf524236bdb57ba12dcbe6a9d8b2aaea4948fe93cbc2b5ad5d06f5798 AS firebird
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 WORKDIR /svc
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libtommath1 libtomcrypt1 libicu76 tzdata \
