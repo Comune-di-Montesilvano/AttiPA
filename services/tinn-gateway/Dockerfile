@@ -3,7 +3,7 @@
 # in ascolto: gbak e firebird-driver lavorano direttamente sul file.
 FROM firebirdsql/firebird:5.0.3@sha256:42d7c1adf524236bdb57ba12dcbe6a9d8b2aaea4948fe93cbc2b5ad5d06f5798 AS firebird
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 WORKDIR /svc
 # PKG_REFRESH (data del giorno, da release.yml) invalida una volta al giorno il layer
 # `apt-get upgrade`, altrimenti la cache registry congela le patch Debian.
